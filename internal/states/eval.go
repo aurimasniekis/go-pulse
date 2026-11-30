@@ -374,7 +374,9 @@ func (e *Engine) applyEvent(id string, env *expr.Env) {
 	if len(e.wins[id]) > 0 {
 		// Step 0: the windows, so the expressions below see them with this event (§4.1).
 		e.pruneState(id, ts)
-		e.addToWindows(id, v, env, ts)
+		if !e.addToWindows(id, v, env, ts) {
+			return
+		}
 		env.Window = e.windowViews(id, ts)
 	}
 	src := &source{seq: env.Seq, subject: env.Subject, id: env.ID}

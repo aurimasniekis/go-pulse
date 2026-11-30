@@ -436,7 +436,7 @@ func (e *Engine) step(ctx context.Context) {
 		if e.cons != nil {
 			next += sweepSkew.Milliseconds()
 		}
-		wait = min(wait, max(time.Millisecond, time.Duration(next-e.nowMs())*time.Millisecond))
+		wait = min(wait, max(time.Millisecond, time.Duration(next-e.tickClock())*time.Millisecond))
 	}
 	if e.iter != nil && !e.blocked {
 		msg, err := e.iter.Next(jetstream.NextMaxWait(wait))

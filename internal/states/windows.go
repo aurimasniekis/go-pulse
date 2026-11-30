@@ -1,6 +1,7 @@
 package states
 
 import (
+	"cmp"
 	"container/heap"
 	"context"
 	"database/sql"
@@ -241,6 +242,18 @@ type sample struct {
 	hasKey bool
 }
 
+// checkAdd reports ErrNonFinite when add would refuse s, without changing anything.
+func (w *window) checkAdd(s sample) error {
+	sum := s.value
+	if i, found := slices.BinarySearchFunc(w.buckets, s.idx, func(b bucket, idx int64) int { return cmp.Compare(b.idx, idx) }); found {
+		sum += w.buckets[i].sum
+	}
+	if !finite(sum) {
+		return ErrNonFinite
+	}
+	return nil
+}
+
 // add merges s into its bucket and key. It returns ErrNonFinite, changing nothing, when the bucket's sum would no
 // longer be finite. grown is the memory added.
 func (w *window) add(s sample, ts int64) (grown int64, err error) {
@@ -415,11 +428,17 @@ func (e *Engine) windowViews(id string, t int64) map[string]expr.Window {
 	return out
 }
 
-// addToWindows is step 0 of §4.1: every window whose where holds adds the event to the bucket of its stream time,
-// with its value and key. An error in a window expression, or a bucket sum that would no longer be finite, is an
-// evaluation error of the state (counted, the message scrubbed): the event is not added to that window, and
-// nothing else fails.
-func (e *Engine) addToWindows(id string, v *val, env *expr.Env, ts int64) {
+// addToWindows is step 0 of §4.1. It first evaluates every window's where, value and key expression and checks that
+// no bucket sum would stop being finite; an error in any of them is one evaluation error of the state (counted once,
+// the message scrubbed) and the event is skipped for the state: it is added to no window and no rule runs. Otherwise
+// every window whose where holds adds the event to the bucket of its stream time, with its value and key. It reports
+// whether the event may go on to the rules.
+func (e *Engine) addToWindows(id string, v *val, env *expr.Env, ts int64) bool {
+	type pending struct {
+		w *window
+		s sample
+	}
+	var adds []pending
 	for _, w := range e.wins[id] {
 		idx := floorDiv(ts, w.def.widthMs)
 		if idx < w.floor {
@@ -430,7 +449,7 @@ func (e *Engine) addToWindows(id string, v *val, env *expr.Env, ts int64) {
 			ok, err := e.ev.Where(w.def.where, &env.Event)
 			if err != nil {
 				e.evalError(v, fmt.Errorf("window %s: %w", w.def.name, err), ts, env)
-				continue
+				return false
 			}
 			if !ok {
 				continue
@@ -440,7 +459,7 @@ func (e *Engine) addToWindows(id string, v *val, env *expr.Env, ts int64) {
 			f, err := e.ev.Number(w.def.value, &env.Event)
 			if err != nil {
 				e.evalError(v, fmt.Errorf("window %s: %w", w.def.name, err), ts, env)
-				continue
+				return false
 			}
 			s.value = f
 		}
@@ -448,21 +467,39 @@ func (e *Engine) addToWindows(id string, v *val, env *expr.Env, ts int64) {
 			k, err := e.ev.Key(w.def.key, &env.Event)
 			if err != nil {
 				e.evalError(v, fmt.Errorf("window %s: %w", w.def.name, err), ts, env)
-				continue
+				return false
 			}
 			s.key, s.hasKey = k, true
 		}
-		grown, err := w.add(s, ts)
-		if err != nil {
+		if err := w.checkAdd(s); err != nil {
 			e.evalError(v, fmt.Errorf("window %s: %w", w.def.name, err), ts, env)
+			return false
+		}
+		adds = append(adds, pending{w, s})
+	}
+	for _, p := range adds {
+		grown, err := p.w.add(p.s, ts)
+		if err != nil { // cannot happen after checkAdd; kept so a bucket is never made non-finite
+			e.evalError(v, fmt.Errorf("window %s: %w", p.w.def.name, err), ts, env)
 			continue
 		}
 		e.winMem += grown
-		e.schedule(id, w)
+		e.schedule(id, p.w)
 	}
+	return true
 }
 
-// tickDue reports whether a boundary may be due at engine time now (before asking the consumer).
+// tickClock is the time the decay ticks are scheduled against. With a consumer it is the wall clock, the base of the
+// consumer check's horizon (§5.9): a newest stream time ahead of the wall clock must not make a boundary look due
+// that the horizon would not release, or the loop would ask the consumer again and again.
+func (e *Engine) tickClock() int64 {
+	if e.cons != nil {
+		return e.o.Now().UnixMilli()
+	}
+	return e.nowMs()
+}
+
+// tickDue reports whether a boundary may be due at tick time now (before asking the consumer).
 func (e *Engine) tickDue(now int64) bool {
 	next := e.nextBoundary()
 	if next == 0 {
@@ -483,10 +520,10 @@ func (e *Engine) ticks(ctx context.Context) {
 	if !e.caughtUp || e.blocked {
 		return
 	}
-	now := e.nowMs()
-	if !e.tickDue(now) {
+	if !e.tickDue(e.tickClock()) {
 		return
 	}
+	now := e.nowMs()
 	if e.cons != nil {
 		horizon, ok := e.sweepHorizon(ctx)
 		if !ok {

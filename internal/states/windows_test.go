@@ -373,7 +373,7 @@ func TestWindowNonFiniteIsAnEvaluationError(t *testing.T) {
 	f.event(base+10, "evt.big.a", `{"x":1.5e308}`)
 	f.event(base+20, "evt.big.a", `{"x":1.5e308}`)
 	st := f.state("big")
-	if string(st.Current.Value) != "[1,1.5e+308,2]" || st.Current.Errors != 1 || !strings.Contains(st.Current.LastError, "non-finite") ||
+	if string(st.Current.Value) != "[1,1.5e+308,1]" || st.Current.Errors != 1 || !strings.Contains(st.Current.LastError, "non-finite") ||
 		strings.Contains(st.Current.LastError, "1.5e+308") {
 		t.Fatalf("big: %s %+v", st.Current.Value, st.Current)
 	}
@@ -386,12 +386,34 @@ func TestWindowNonFiniteIsAnEvaluationError(t *testing.T) {
 	if b, _ := f.stored("big", "s"); b != fmt.Sprintf("%d:1/1.5e+308/1.5e+308..1.5e+308 ", base/1000) {
 		t.Fatalf("stored %q", b)
 	}
-	// A window expression error is counted the same way and keeps the event out of that window only.
+	// A window expression error is counted the same way; the event stays out of every window of the state.
 	f.event(base+30, "evt.big.a", `{"x":"text"}`)
-	if st := f.state("big"); string(st.Current.Value) != "[1,1.5e+308,3]" || st.Current.Errors != 2 || strings.Contains(st.Current.LastError, "text") {
+	if st := f.state("big"); string(st.Current.Value) != "[1,1.5e+308,1]" || st.Current.Errors != 2 || strings.Contains(st.Current.LastError, "text") {
 		t.Fatalf("after a window value error: %s %+v", st.Current.Value, st.Current)
 	}
 	_ = math.MaxFloat64
+}
+
+// An evaluation error in any window expression leaves the state unchanged and is counted once: the event is added to
+// no window of the state and no rule runs (§4.1, §5.5).
+func TestWindowExpressionErrorSkipsTheEventForTheState(t *testing.T) {
+	f := newWfx(t, Input{Name: "two", Filters: []string{"evt.two.>"}, Windows: []Window{
+		{Name: "a", DurationSeconds: 60},
+		{Name: "b", DurationSeconds: 60, Where: "int(payload.s) >= 0"}},
+		Set: "true", Value: "[window.a.count, window.b.count]", Initial: json.RawMessage("[0,0]")})
+	f.event(base+10, "evt.two.a", `{"s":"1"}`)
+	if v := f.value("two"); v != "[1,1]" {
+		t.Fatalf("first: %s", v)
+	}
+	// int() fails on "zz": window b's where errors, window a (listed first) must not count it.
+	f.event(base+20, "evt.two.a", `{"s":"zz"}`)
+	st := f.state("two")
+	if string(st.Current.Value) != "[1,1]" || st.Current.Errors != 1 {
+		t.Fatalf("after a window where error: %s %+v", st.Current.Value, st.Current)
+	}
+	if a, _ := f.stored("two", "a"); a != fmt.Sprintf("%d:1/1 ", base/1000) {
+		t.Fatalf("window a stored %q", a)
+	}
 }
 
 // partial: a window whose backfill is pending (complete_from -1) is partial; with a complete_from it is partial

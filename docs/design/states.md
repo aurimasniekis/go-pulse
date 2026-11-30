@@ -798,7 +798,11 @@ Details the windows settled while implementing §5.7.1–§5.7.3; none relaxes a
   trouble or in a backfill) is ignored for that window (§5.7.2).
 - **Tick timing.** Ticks use the TTL sweep's consumer check (§5.5): only boundaries up to the check time less 1 s are
   due. Without it, an event stored just before a boundary but delivered just after the tick would be evaluated on
-  buckets the tick had already dropped, and a replay would differ from the live run.
+  buckets the tick had already dropped, and a replay would differ from the live run. The tick clock is the wall
+  clock (the base of the check's horizon), not `engine_now`: when the newest stream time is ahead of the wall clock
+  (the clock stepped back), decay pauses until wall ≥ boundary + 1 s. This deviates from §5.7.3's `engine_now` and is
+  needed for the consumer check; otherwise a boundary the horizon does not release would look due and the loop would
+  query the consumer every millisecond. Without a consumer (tests) the tick clock is `engine_now`.
 - **Catch-up.** After a pause (a restart, a lag, a stopped loop), each window drops everything that left it by engine
   time, and each affected set state evaluates once, at the latest boundary at which something left: the window content
   there equals the content at engine time, and the result is what the last live tick would have produced. The end of
@@ -806,7 +810,10 @@ Details the windows settled while implementing §5.7.1–§5.7.3; none relaxes a
 - **Errors.** A tick error is counted like an event's (`errors`, `last_error`) and keeps the value. A TTL that
   passed before a tick's time clears the state first, as the sweeper would have. `ErrNonFinite` (a bucket sum that
   would overflow) is checked in memory before the event is added, so it is an evaluation error of that state, the event
-  stays out of that window, and the commit never sees it.
+  stays out of every window, and the commit never sees it.
+  All window `where`, `value` and `key` expressions and these finiteness checks run first: an error in any of them
+  is counted once and the event is skipped for that state (no window adds, no `clear`, `set` or `value`); otherwise
+  the adds are applied and then the rules run.
 - **Disabled states are frozen**, windows included: they neither prune nor tick until enabled again.
 - **Busy windows rarely tick:** a window that gets an event in every bucket is pruned by those events. The benchmark
   forces the worst case of §5.7.5 instead (1 024 one-minute windows, each losing a non-empty bucket every second, 256

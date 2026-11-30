@@ -292,3 +292,47 @@ func TestEngineDecayWithBusyUnrelatedSubjects(t *testing.T) {
 		t.Fatal("unrelated subjects made the engine lag")
 	}
 }
+
+// A newest stream time ahead of the wall clock (a clock stepped back) must not make a boundary look due that the
+// consumer check's horizon (wall - 1 s) does not release: the engine would ask the consumer again every millisecond
+// while decay stood still. Decay waits until the wall clock is 1 s past the boundary, then resumes (§5.9).
+func TestEngineClockStepBackDoesNotSpin(t *testing.T) {
+	f := setupEngine(t)
+	f.create(t, f.svc, windowDefs()[0])
+	var calls atomic.Int64
+	sub, err := f.nc.Subscribe("$JS.API.CONSUMER.INFO.>", func(*nats.Msg) { calls.Add(1) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = sub.Unsubscribe() }()
+	var eng atomic.Pointer[Engine]
+	var armed atomic.Bool
+	var boundary atomic.Int64
+	// Runs in the engine goroutine: pushes the newest stream time past the first decay boundary, as an event stored
+	// ahead of a wall clock that stepped back would.
+	r := f.run(t, f.svc, EngineOptions{beforeSweep: func() {
+		if e := eng.Load(); e != nil && armed.Load() {
+			if b := e.nextBoundary(); b != 0 {
+				boundary.Store(b)
+				e.newestMs = b + 5000
+			}
+		}
+	}})
+	eng.Store(r.e)
+	s := f.pub(t, "evt.home.door.front", `{"state":"open"}`)
+	f.caughtUp(t, r, s)
+	f.waitFor(t, "count", func() bool { return committedValue(t, f.svc, "door.count") == "1" })
+	armed.Store(true)
+	f.waitFor(t, "newest ahead", func() bool { return boundary.Load() != 0 })
+	armed.Store(false)
+	before := calls.Load()
+	time.Sleep(time.Second)
+	if n := calls.Load() - before; n > 50 {
+		t.Fatalf("%d consumer checks in one second while the wall clock is before the boundary", n)
+	}
+	if v := committedValue(t, f.svc, "door.count"); v != "1" {
+		t.Fatalf("decayed early: %s", v)
+	}
+	f.clock.Add(70 * time.Second) // wall clock past boundary + 1 s
+	f.waitFor(t, "decay resumes", func() bool { return committedValue(t, f.svc, "door.count") == "0" })
+}
