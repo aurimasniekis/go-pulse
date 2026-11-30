@@ -89,3 +89,106 @@ func TestMigrationNullableTokenExpiry(t *testing.T) {
 		t.Fatal("unique name constraint lost")
 	}
 }
+
+// TestMigrationStates: migration 0011 applies on a database that already holds data (tokens, audit entries), leaves it
+// untouched, creates the six States tables, and cascades deletes from a state to its value, windows, buckets and keys.
+func TestMigrationStates(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "pulse.db")
+	ms, err := loadMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const before = 10 // schema version before 0011
+	if len(ms) <= before || ms[before].name != "states" {
+		t.Fatalf("migration 0011 not found: %d migrations", len(ms))
+	}
+	w, err := sql.Open("sqlite", dsn(path, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.ExecContext(ctx, `CREATE TABLE schema_migrations (
+		version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL) STRICT`); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range ms[:before] {
+		if _, err := w.ExecContext(ctx, m.sql); err != nil {
+			t.Fatalf("%04d: %v", m.version, err)
+		}
+		if _, err := w.ExecContext(ctx, "INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, 0)", m.version, m.name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := w.ExecContext(ctx, `INSERT INTO http_tokens(id, name, prefix, secret_hash, grants, expires_at, created_at)
+		VALUES ('t1', 'ci', 'aaaaaaaa', x'01', '[]', NULL, 1000)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.ExecContext(ctx, `INSERT INTO audit(ts, actor, action, target, ip, result) VALUES (1, 'admin', 'token.create', 't1', '192.0.2.1', 'ok')`); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+
+	db, err := Open(ctx, Options{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var n int
+	if err := db.R().QueryRowContext(ctx, "SELECT COUNT(*) FROM http_tokens").Scan(&n); err != nil || n != 1 {
+		t.Fatalf("tokens: %d %v", n, err)
+	}
+	if err := db.R().QueryRowContext(ctx, "SELECT COUNT(*) FROM audit").Scan(&n); err != nil || n != 1 {
+		t.Fatalf("audit: %d %v", n, err)
+	}
+	if err := db.R().QueryRowContext(ctx, "SELECT COUNT(*) FROM schema_migrations WHERE version = 11 AND name = 'states'").Scan(&n); err != nil || n != 1 {
+		t.Fatalf("version row: %d %v", n, err)
+	}
+	for _, tbl := range []string{"states", "state_values", "state_engine", "state_windows", "state_window_buckets", "state_window_keys"} {
+		if err := db.R().QueryRowContext(ctx, "SELECT COUNT(*) FROM "+tbl).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("%s: %d %v", tbl, n, err)
+		}
+	}
+
+	exec := func(q string, args ...any) error {
+		return db.Write(ctx, func(tx *sql.Tx) error { _, err := tx.ExecContext(ctx, q, args...); return err })
+	}
+	must := func(q string, args ...any) {
+		t.Helper()
+		if err := exec(q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	must(`INSERT INTO states(id, name, filters, set_expr, created_at, updated_at) VALUES ('s1', 'car.driving', '["evt.car.>"]', 'true', 1, 1)`)
+	var vis, backfill, initial string
+	var ce, ver int
+	if err := db.R().QueryRowContext(ctx, "SELECT visibility, backfill, initial, change_events, version FROM states").Scan(&vis, &backfill, &initial, &ce, &ver); err != nil ||
+		vis != "protected" || backfill != "last" || initial != "null" || ce != 1 || ver != 1 {
+		t.Fatalf("defaults: %s %s %s %d %d %v", vis, backfill, initial, ce, ver, err)
+	}
+	if err := exec(`INSERT INTO states(id, name, filters, set_expr, visibility, created_at, updated_at) VALUES ('s2', 'x', '[]', 'true', 'secret', 1, 1)`); err == nil {
+		t.Error("bad visibility accepted")
+	}
+	if err := exec(`INSERT INTO states(id, name, filters, set_expr, created_at, updated_at) VALUES ('s3', 'car.driving', '[]', 'true', 1, 1)`); err == nil {
+		t.Error("duplicate name accepted")
+	}
+	must(`INSERT INTO state_engine(id, last_seq, updated_at) VALUES (1, 0, 0)`)
+	if err := exec(`INSERT INTO state_engine(id, last_seq, updated_at) VALUES (2, 0, 0)`); err == nil {
+		t.Error("second engine row accepted")
+	}
+	if err := exec(`INSERT INTO state_values(state_id, active, value) VALUES ('nope', 0, 'null')`); err == nil {
+		t.Error("value for a missing state accepted")
+	}
+	must(`INSERT INTO state_values(state_id, active, value) VALUES ('s1', 0, 'null')`)
+	must(`INSERT INTO state_windows(state_id, window, def_hash, width_ms, complete_from) VALUES ('s1', 'w', 'h', 10000, 0)`)
+	must(`INSERT INTO state_window_buckets(state_id, window, bucket, count, sum) VALUES ('s1', 'w', 1, 1, 1.5)`)
+	must(`INSERT INTO state_window_keys(state_id, window, key, last_seen) VALUES ('s1', 'w', 'k', 1)`)
+	if err := exec(`INSERT INTO state_window_buckets(state_id, window, bucket, count, sum) VALUES ('s1', 'other', 1, 1, 1)`); err == nil {
+		t.Error("bucket for an unknown window accepted")
+	}
+	must(`DELETE FROM states WHERE id = 's1'`)
+	for _, tbl := range []string{"state_values", "state_windows", "state_window_buckets", "state_window_keys"} {
+		if err := db.R().QueryRowContext(ctx, "SELECT COUNT(*) FROM "+tbl).Scan(&n); err != nil || n != 0 {
+			t.Errorf("%s kept %d rows after the state was deleted (%v)", tbl, n, err)
+		}
+	}
+}

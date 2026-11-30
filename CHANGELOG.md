@@ -21,6 +21,12 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   `trim`) are bounded, sorted or capped. New metrics (0 until states ship): `pulse_state_eval_slow_total`
   (evaluations slower than 25 ms) and `pulse_state_eval_aborted_total{reason}` (evaluations stopped by the cost
   budget or the time limit).
+- Groundwork for States (not reachable yet): database migration 0011 (states, current values, window buckets and
+  distinct keys) and the store behind it, with validation (names, filters, windows, size limits), audit entries
+  (`state.create`, `state.update`, `state.delete`, `state.reset`) and optimistic concurrency. New settings:
+  `PULSE_STATES_MAX` (maximum number of states, default 4096, 1 to 16384), `PULSE_STATES_MAX_WINDOWS` (windows in
+  total, default 1024, at most 4 per state) and `PULSE_STATES_PUBLIC` (allow public states, default false). Lowering a
+  limit never deletes anything; it only blocks creating more.
 
 ## [0.1.7] - 2026-11-19
 

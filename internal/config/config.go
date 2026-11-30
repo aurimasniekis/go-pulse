@@ -115,8 +115,21 @@ type Config struct {
 	BackupS3AccessKey    string
 	BackupS3SecretKey    string
 
+	// States (ADR-0043)
+	StatesPublic     bool // PULSE_STATES_PUBLIC: allow public states (served without a token)
+	StatesMax        int  // PULSE_STATES_MAX: states in total (1 … 16384, default 4096)
+	StatesMaxWindows int  // PULSE_STATES_MAX_WINDOWS: windows in total (0 … 4 × StatesMax, at most 16384, default min(1024, 4 × StatesMax))
+
 	ShutdownTimeout time.Duration
 }
+
+// States limits (docs/design/states.md §5.5).
+const (
+	StatesMaxDefault        = 4096
+	StatesMaxCeiling        = 16384
+	StatesMaxWindowsDefault = 1024
+	StatesWindowsPerState   = 4
+)
 
 // Getenv abstracts os.Getenv for tests.
 type Getenv func(string) string
@@ -182,6 +195,9 @@ func Load(getenv Getenv) (*Config, error) {
 		ACMECAFile:             e.str("PULSE_ACME_CA_FILE", ""),
 		ACMENATSAddr:           e.str("PULSE_ACME_NATS_ADDR", ""),
 	}
+	c.StatesPublic = e.bool("PULSE_STATES_PUBLIC", false)
+	c.StatesMax = e.int("PULSE_STATES_MAX", StatesMaxDefault)
+	c.StatesMaxWindows = e.int("PULSE_STATES_MAX_WINDOWS", min(StatesMaxWindowsDefault, StatesWindowsPerState*c.StatesMax))
 	c.AlertInterval = e.dur("PULSE_ALERT_INTERVAL", time.Minute)
 	if v := strings.TrimSpace(getenv("PULSE_ALERT_REPEAT")); v == "off" || v == "0" {
 		c.AlertRepeat = -1
@@ -393,6 +409,12 @@ func (c *Config) Validate() error {
 	}
 	if c.BanThreshold < 2 || c.BanWindow < time.Minute || c.BanDuration < time.Minute || c.BanMax < c.BanDuration {
 		errs = append(errs, errors.New("ban settings out of range (threshold ≥ 2, window ≥ 1m, duration ≥ 1m, max ≥ duration)"))
+	}
+	if c.StatesMax < 1 || c.StatesMax > StatesMaxCeiling {
+		errs = append(errs, fmt.Errorf("PULSE_STATES_MAX must be between 1 and %d", StatesMaxCeiling))
+	} else if c.StatesMaxWindows < 0 || c.StatesMaxWindows > min(StatesWindowsPerState*c.StatesMax, StatesMaxCeiling) {
+		errs = append(errs, fmt.Errorf("PULSE_STATES_MAX_WINDOWS must be between 0 and %d (4 × PULSE_STATES_MAX, at most %d)",
+			min(StatesWindowsPerState*c.StatesMax, StatesMaxCeiling), StatesMaxCeiling))
 	}
 	if c.EventsMaxBytes < 64<<20 {
 		errs = append(errs, errors.New("PULSE_EVENTS_MAX_BYTES must be at least 64MiB"))
