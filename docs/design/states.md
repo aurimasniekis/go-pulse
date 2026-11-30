@@ -382,7 +382,9 @@ changes apply from the next event (plus backfill, §5.4).
   (a reset waits, after flushing the pending window first), and
   **engine time is the newest processed stream time**, not the wall clock; once caught up, engine time is
   `max(wall clock, newest processed stream time)` again and the deferred ticks run (§5.7.3). Reads still apply expiry
-  on the fly.
+  on the fly, at **engine time** while the engine lags (and not at all before it has processed an event of the
+  backlog): a backlog event can still renew a TTL the wall clock has passed, so a reader must never see a clear the
+  engine will not commit. Once caught up, reads use the wall clock.
 - No network I/O inside the transaction (PL-DB-004): notifications and change events go out after the commit.
 - A non-finite number (NaN, ±Inf, or a sum that overflows to ±Inf) makes the bucket write return `ErrNonFinite` before any SQL; the engine treats it as an evaluation error for that state (counted in the metrics) and never fails the commit.
 - `complete_from = -1` marks a new or rebuilt window whose backfill is pending: readers treat it as incomplete (`partial`), never as complete since the epoch; the catch-up (§5.7.4) replaces it.
@@ -515,7 +517,10 @@ An operator can also trigger a backfill from the admin API (§7).
 - **NATS down:** reads keep serving the committed values; the consumer restarts like rollup workers do.
 - **TTL sweeper:** once a second, clears set states whose `expires_at` has passed (NATS and pulsed share the host
   clock), through the normal commit path (it flushes the pending event window first and commits with its checkpoint, §5.2; it
-  waits while the engine lags), and notifies. Reads also apply
+  waits while the engine lags), and notifies. Before it clears anything it asks the consumer for its current
+  position: if an event is undelivered or not yet processed, the sweep waits for it, and it only clears expiries older
+  than that check (less one second of clock skew), so an event stored just before an expiry is applied before the
+  clear, as in a replay (no clear-and-set flap). Reads also apply
   expiry on the fly, so a late sweep is never visible. After downtime, the first sweep clears what expired meanwhile.
 - **Evaluation errors** increment `errors` and set `last_error`; the event is skipped for that state only. After 10
   consecutive errors the state shows a warning badge. It is never disabled automatically (Q7).

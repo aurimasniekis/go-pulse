@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"net/http"
 	"net/http/httptest"
@@ -129,6 +130,31 @@ func TestGitHubDeliveryPublishesEvent(t *testing.T) {
 	hdr["X-GitHub-Delivery"] = "d-2"
 	if r := post(t, srv.URL+"/hooks/github", body, hdr); r.StatusCode != http.StatusAccepted {
 		t.Fatalf("new secret: %d", r.StatusCode)
+	}
+}
+
+// A hook stored before evt.pulse.state.> was reserved never publishes there (create and update refuse it now).
+func TestHookWithReservedSubjectDoesNotPublish(t *testing.T) {
+	s, js, srv, _ := setup(t)
+	ctx := context.Background()
+	h, secret, err := s.Create(ctx, Input{Name: "legacy", Kind: KindGitHub, Enabled: true}, audit.System)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.db.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "UPDATE hooks_in SET subject = ? WHERE id = ?", "evt.pulse.state.changed.car.driving", h.ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	body := `{}`
+	hdr := map[string]string{"X-Hub-Signature-256": ghSig(secret, body), "X-GitHub-Event": "push", "X-GitHub-Delivery": "r-1"}
+	if r := post(t, srv.URL+"/hooks/legacy", body, hdr); r.StatusCode != http.StatusForbidden {
+		t.Fatalf("reserved subject: %d", r.StatusCode)
+	}
+	st, _ := js.Stream(ctx, "EVENTS")
+	if n := st.CachedInfo().State.Msgs; n != 0 {
+		t.Fatalf("%d events stored, want 0", n)
 	}
 }
 

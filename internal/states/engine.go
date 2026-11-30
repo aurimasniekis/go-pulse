@@ -61,6 +61,8 @@ type EngineOptions struct {
 	crash func(point string) bool
 	// afterMessage, when set, runs after each processed message (tests: slow the engine down to make it lag).
 	afterMessage func()
+	// beforeSweep, when set, runs at the start of every TTL sweep (tests: publish an event the engine has not seen).
+	beforeSweep func()
 }
 
 // Status is the engine's state for the admin API and metrics.
@@ -86,11 +88,13 @@ type Engine struct {
 	log *slog.Logger
 	ev  *expr.Evaluator
 
-	snap   atomic.Pointer[snapshot]
-	status atomic.Pointer[Status]
-	reqs   chan *request
-	reload chan struct{}
-	pub    *publisher
+	snap atomic.Pointer[snapshot]
+	// newestPub is newestMs for readers on other goroutines (the clock of reads while the engine lags).
+	newestPub atomic.Int64
+	status    atomic.Pointer[Status]
+	reqs      chan *request
+	reload    chan struct{}
+	pub       *publisher
 
 	// Loop state: only the goroutine running Run touches these.
 	defs       map[string]*stateDef
@@ -112,6 +116,7 @@ type Engine struct {
 	dirty      map[string]bool
 	changed    map[string]bool // states whose active/value changed since the last commit
 	reloadDue  bool
+	snapStale  bool // the definitions changed but their commit failed: the next commit rebuilds the snapshot
 	blocked    bool // the last commit failed: stop consuming until one succeeds
 	lastSweep  time.Time
 	waiting    []*request
@@ -218,8 +223,21 @@ func (e *Engine) reset(ctx context.Context, id string, also func(tx *sql.Tx, was
 			return ErrNotFound
 		}
 		was := v.active
+		saved, wasDirty, wasChanged := *v, e.dirty[id], e.changed[id]
 		e.transition(id, false, d.initial, e.nowMs(), CauseReset, nil)
-		return e.commit(ctx, "commit:reset", func(tx *sql.Tx) error { return also(tx, was) })
+		err := e.commit(ctx, "commit:reset", func(tx *sql.Tx) error { return also(tx, was) })
+		if err != nil {
+			// Neither the reset nor its audit entry was committed: the value must not reach the database with the
+			// next commit (without the audit entry), nor be announced or served as a reset.
+			*v = saved
+			if !wasDirty {
+				delete(e.dirty, id)
+			}
+			if !wasChanged {
+				delete(e.changed, id)
+			}
+		}
+		return err
 	})
 }
 
@@ -343,6 +361,10 @@ func (e *Engine) load(ctx context.Context) error {
 	e.defs, e.vals = map[string]*stateDef{}, map[string]*val{}
 	e.dirty, e.changed = map[string]bool{}, map[string]bool{}
 	if err := e.loadDefinitions(ctx); err != nil {
+		return err
+	}
+	// A definition change committed before this start (pulsed stopped before the engine reloaded) is reconciled here.
+	if err := e.reconcileInitial(ctx); err != nil {
 		return err
 	}
 	e.rebuildSnapshot()
@@ -541,6 +563,7 @@ func (e *Engine) maybeCrash(point string) {
 }
 
 func (e *Engine) setStatus(running bool) {
+	e.newestPub.Store(e.newestMs)
 	e.status.Store(&Status{Running: running, CaughtUp: e.caughtUp, Checkpoint: e.committed, Processed: e.lastSeq,
 		EngineTime: store.FromMs(e.nowMs()), Lag: e.numPending, Cover: slices.Clone(e.cover), Wide: e.wide})
 }
@@ -548,7 +571,17 @@ func (e *Engine) setStatus(running bool) {
 // sweep clears set states whose TTL has passed (§5.5), through the commit path. It runs only while caught up, and
 // the commit includes the pending event window.
 func (e *Engine) sweep(ctx context.Context) {
+	if e.o.beforeSweep != nil {
+		e.o.beforeSweep()
+	}
 	now := e.nowMs()
+	if e.cons != nil {
+		horizon, ok := e.sweepHorizon(ctx)
+		if !ok {
+			return // an event is on its way: it is processed first, the sweep follows
+		}
+		now = min(now, horizon)
+	}
 	n := 0
 	for _, id := range e.sortedIDs() {
 		v := e.vals[id]
@@ -563,6 +596,32 @@ func (e *Engine) sweep(ctx context.Context) {
 	if err := e.commit(ctx, "commit:ttl", nil); err != nil {
 		e.log.Warn("states: commit TTL sweep", "err", err)
 	}
+}
+
+// sweepSkew is the clock difference between pulsed and the NATS server that a sweep tolerates.
+const sweepSkew = time.Second
+
+// sweepHorizon confirms with the consumer that nothing matching the cover is undelivered or delivered but not yet
+// processed, and returns the engine time up to which states may expire. "Caught up" comes from the last delivered
+// message and can be stale: an event stored since then, with a stream time just before a state's expiry, would be
+// applied after the sweep had cleared the state (a clear and set flap that a replay does not have). An event stored
+// after this check has a stream time after it (less the clock skew), so every expiry up to the horizon precedes it
+// in stream order too.
+func (e *Engine) sweepHorizon(ctx context.Context) (int64, bool) {
+	t0 := store.Ms(e.o.Now())
+	info, err := e.cons.Info(ctx)
+	if err != nil {
+		return 0, false
+	}
+	e.numPending, e.pendingNP = info.NumPending, true
+	if info.NumPending > 0 {
+		e.caughtUp = false
+		return 0, false
+	}
+	if info.Delivered.Stream > e.lastSeq {
+		return 0, false
+	}
+	return t0 - sweepSkew.Milliseconds(), true
 }
 
 // expire clears a state whose TTL passed, at its expiry time: the result is the same whether the sweeper or a later

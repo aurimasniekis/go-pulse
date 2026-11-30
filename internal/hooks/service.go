@@ -305,6 +305,14 @@ func (s *Service) Handler() http.Handler {
 			http.Error(w, "not found", http.StatusNotFound)
 			return
 		}
+		if natsauth.InsideReserved(h.Subject) {
+			// Stored before the subjects were reserved for pulsed's state change events (create and update refuse them
+			// now): never publish there, whatever the hook's grants once were.
+			metrics.InboundHooks.WithLabelValues("rejected").Inc()
+			s.log.Warn("webhook subject is reserved; not publishing", "hook", h.Name)
+			http.Error(w, "hook subject is reserved", http.StatusForbidden)
+			return
+		}
 		body, err := io.ReadAll(r.Body)
 		if err != nil {
 			var mbe *http.MaxBytesError

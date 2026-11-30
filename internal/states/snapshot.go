@@ -43,19 +43,32 @@ type snapshot struct {
 	byID   map[string]*Entry
 }
 
-// Lookup returns the committed state with that name, with expiry applied at the wall clock.
+// readNow is the clock of reads (§5.2): the wall clock while the engine is caught up; while it lags, engine time (the
+// newest processed stream time), because a backlog event can still renew a TTL the wall clock has passed. Before the
+// engine has processed any event of the backlog, nothing expires on read.
+func (e *Engine) readNow() time.Time {
+	if st := e.status.Load(); st.CaughtUp {
+		return e.o.Now()
+	}
+	if ms := e.newestPub.Load(); ms > 0 {
+		return store.FromMs(ms)
+	}
+	return time.Time{}
+}
+
+// Lookup returns the committed state with that name, with expiry applied at the read clock.
 func (e *Engine) Lookup(name string) (Entry, bool) {
 	en, ok := e.snap.Load().byName[name]
 	if !ok {
 		return Entry{}, false
 	}
-	return en.At(e.o.Now()), true
+	return en.At(e.readNow()), true
 }
 
 // Entries returns every committed state (unordered), with expiry applied.
 func (e *Engine) Entries() []Entry {
 	s := e.snap.Load()
-	now := e.o.Now()
+	now := e.readNow()
 	out := make([]Entry, 0, len(s.byID))
 	for _, en := range s.byID {
 		out = append(out, en.At(now))
@@ -85,6 +98,12 @@ func (e *Engine) rebuildSnapshot() {
 func (e *Engine) updateSnapshot(ids []string) {
 	old := e.snap.Load()
 	s := &snapshot{byName: maps.Clone(old.byName), byID: maps.Clone(old.byID)}
+	if s.byName == nil {
+		s.byName = map[string]*Entry{}
+	}
+	if s.byID == nil {
+		s.byID = map[string]*Entry{}
+	}
 	for _, id := range ids {
 		d, v := e.defs[id], e.vals[id]
 		if d == nil || v == nil {

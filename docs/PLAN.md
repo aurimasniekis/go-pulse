@@ -325,7 +325,7 @@ E browser E2E · C CI/static check · S spike/perf · R restore drill · X exter
 
 - [ ] `PL-STATE-001` Definitions and naming — M17 — planned (S3)
 - [ ] `PL-STATE-002` Storage — M17 — planned (S3)
-- [ ] `PL-STATE-003` Engine — M17 — ◐ implemented and tested (S4), not reachable until the APIs (S6, S7): internal/states TestCoverFilters/TestCoverFiltersCap*, TestEngineSemantics, TestEngineCrashReplaysIdentically, TestEngineRestartResumes, TestEngineCheckpointAheadAndBehind, TestEngineReconfiguresOnFilterChange, TestEngineCrashAroundTTLAndReset, TestEngineWaitsWhileLagging, TestEngineStops, TestEngineNoLeaks ; ticks pending (S4W)
+- [ ] `PL-STATE-003` Engine — M17 — ◐ implemented and tested (S4), not reachable until the APIs (S6, S7): internal/states TestCoverFilters/TestCoverFiltersCap*, TestEngineSemantics, TestEngineCrashReplaysIdentically, TestEngineRestartResumes, TestEngineCheckpointAheadAndBehind, TestEngineReconfiguresOnFilterChange, TestEngineCrashAroundTTLAndReset, TestEngineWaitsWhileLagging, TestEngineStops, TestEngineStopsWithNATSDownAndQueuedChangeEvents, TestEngineFailedResetIsRolledBack, TestEngineInitialChangeAppliedAtStart, TestEngineSweepWaitsForUndeliveredEvent, TestEngineReadsUseEngineTimeWhileLagging, TestEngineNoLeaks ; ticks pending (S4W)
 - [ ] `PL-STATE-004` Expression sandbox — M17 — planned (S2)
 - [ ] `PL-STATE-005` Backfill — M17 — planned (S5)
 - [ ] `PL-STATE-006` TTL — M17 — ◐ implemented and tested (S4): internal/states TestEngineTTL (read on the fly, sweeper), TestEngineTTLWithBusyUnrelatedSubjects ; reads served by S6

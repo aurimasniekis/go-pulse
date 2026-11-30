@@ -17,6 +17,7 @@ import (
 	"github.com/aurimasniekis/go-pulse/internal/metrics"
 	"github.com/aurimasniekis/go-pulse/internal/states/expr"
 	"github.com/aurimasniekis/go-pulse/internal/store"
+	"github.com/aurimasniekis/go-pulse/internal/streams"
 	"github.com/aurimasniekis/go-pulse/pkg/pulse/envelope"
 )
 
@@ -152,7 +153,7 @@ func (e *Engine) loadDefinitions(ctx context.Context) error {
 		if len(cover) == 0 {
 			// Nothing to read: move the checkpoint to the stream's end, so a state created later does not start
 			// with a replay of everything published meanwhile (as on first start, §5.5).
-			if s, err := e.js.Stream(ctx, "EVENTS"); err == nil {
+			if s, err := e.js.Stream(ctx, streams.Events); err == nil {
 				if last := s.CachedInfo().State.LastSeq; last > e.lastSeq {
 					e.lastSeq = last
 					e.pendingN++
@@ -179,6 +180,17 @@ func (e *Engine) applyReload(ctx context.Context) error {
 		e.reloadDue = true
 		return err
 	}
+	if err := e.reconcileInitial(ctx); err != nil {
+		e.snapStale = true // the next successful commit rebuilds it
+		return err
+	}
+	e.rebuildSnapshot() // names, visibility and enabled may have changed
+	return nil
+}
+
+// reconcileInitial makes every cleared state report its definition's initial value, through the commit path (at start
+// and after a reload, so a changed initial survives a stop before the engine reloaded).
+func (e *Engine) reconcileInitial(ctx context.Context) error {
 	now := e.nowMs()
 	for _, id := range e.sortedIDs() {
 		d, v := e.defs[id], e.vals[id]
@@ -186,9 +198,7 @@ func (e *Engine) applyReload(ctx context.Context) error {
 			e.transition(id, false, d.initial, now, CauseBackfill, nil)
 		}
 	}
-	err := e.commit(ctx, "commit:reload", nil)
-	e.rebuildSnapshot() // names, visibility and enabled may have changed
-	return err
+	return e.commit(ctx, "commit:reload", nil)
 }
 
 // source identifies the event behind a change.
@@ -454,6 +464,7 @@ func nullStr(s string) any {
 func (e *Engine) commit(ctx context.Context, point string, also func(tx *sql.Tx) error) error {
 	acks := e.pub.takeAcks()
 	if len(e.dirty) == 0 && e.pendingN == 0 && len(acks) == 0 && also == nil && e.lastSeq == e.committed {
+		e.blocked = false // nothing is left to write (a failed reset was rolled back)
 		return nil
 	}
 	e.maybeCrash(point)
@@ -527,7 +538,10 @@ func (e *Engine) commit(ctx context.Context, point string, also func(tx *sql.Tx)
 	e.dirty, e.changed = map[string]bool{}, map[string]bool{}
 	e.pendingN, e.firstAt = 0, time.Time{}
 	e.maybeCrash("after-commit")
-	if len(ids) > 0 {
+	if e.snapStale {
+		e.snapStale = false
+		e.rebuildSnapshot() // definitions changed since the last snapshot (a failed reload commit)
+	} else if len(ids) > 0 {
 		e.updateSnapshot(ids)
 	}
 	if len(changed) > 0 {

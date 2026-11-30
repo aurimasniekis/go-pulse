@@ -19,7 +19,8 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   States ship. Every client's NATS permissions now deny publishing there, even with an `evt.>` publish grant
   (existing clients get this with the next account push, at start and every minute after). HTTP publish (single and
   batch), the request bridge and the dashboard's publish answer 403 for these subjects. New publish, request or reply
-  grants (tokens and clients) and inbound webhooks under them are refused with 422. Subscribing to them stays an
+  grants (tokens and clients) and inbound webhooks under them are refused with 422; a webhook stored earlier with such
+  a subject answers 403 and publishes nothing. Subscribing to them stays an
   ordinary `subscribe` grant.
 
 ## [0.1.8] - 2026-11-30

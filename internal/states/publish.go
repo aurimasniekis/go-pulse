@@ -84,6 +84,8 @@ type publisher struct {
 	wake  chan struct{}
 	stopc chan time.Duration
 	done  chan struct{}
+	// cancel aborts the publish in flight: stop calls it when the drain deadline passes (or at once for a crash).
+	cancel context.CancelFunc
 }
 
 func newPublisher(e *Engine) *publisher {
@@ -151,10 +153,14 @@ func (p *publisher) hasAcks() bool {
 
 func (p *publisher) run(ctx context.Context) {
 	p.stopc, p.done = make(chan time.Duration, 1), make(chan struct{})
-	go p.loop(context.WithoutCancel(ctx)) //nolint:gosec,contextcheck // stopped by stop(), after the engine's final commit
+	pctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	p.cancel = cancel
+	go p.loop(pctx) //nolint:gosec,contextcheck // stopped by stop(), after the engine's final commit
 }
 
-// stop ends the publisher, publishing what is due for at most grace first (0: at once, as a crash).
+// stop ends the publisher, publishing what is due for at most grace first (0: at once, as a crash). The grace is a hard
+// deadline, also for the publish in flight (with NATS down it would otherwise wait for its own timeout, once per
+// queued event): what is not published is republished at the next start (published_rev < revision).
 func (p *publisher) stop(grace time.Duration) {
 	if p.done == nil {
 		return
@@ -163,15 +169,22 @@ func (p *publisher) stop(grace time.Duration) {
 	case p.stopc <- grace:
 	default:
 	}
+	if grace <= 0 {
+		p.cancel()
+	} else {
+		t := time.AfterFunc(grace, p.cancel)
+		defer t.Stop()
+	}
 	<-p.done
+	p.cancel()
 }
 
 func (p *publisher) loop(ctx context.Context) {
 	defer close(p.done)
-	var deadline time.Time
+	draining := false
 	for {
-		wait := p.publishDue(ctx, !deadline.IsZero())
-		if !deadline.IsZero() && (wait < 0 || time.Now().After(deadline)) {
+		wait := p.publishDue(ctx, draining)
+		if ctx.Err() != nil || draining && wait < 0 {
 			return
 		}
 		if wait < 0 {
@@ -181,12 +194,15 @@ func (p *publisher) loop(ctx context.Context) {
 		select {
 		case <-p.wake:
 		case <-t.C:
+		case <-ctx.Done():
+			t.Stop()
+			return
 		case g := <-p.stopc:
 			if g <= 0 {
 				t.Stop()
 				return
 			}
-			deadline = time.Now().Add(g)
+			draining = true
 		}
 		t.Stop()
 	}
@@ -214,6 +230,9 @@ func (p *publisher) publishDue(ctx context.Context, draining bool) time.Duration
 	p.mu.Unlock()
 	slices.Sort(due)
 	for _, id := range due {
+		if ctx.Err() != nil {
+			return 0 // stopping: the rest is republished at the next start
+		}
 		p.mu.Lock()
 		it := p.want[id]
 		p.mu.Unlock()
@@ -221,6 +240,9 @@ func (p *publisher) publishDue(ctx context.Context, draining bool) time.Duration
 			continue
 		}
 		err := p.publish(ctx, id, it)
+		if err != nil && ctx.Err() != nil {
+			return 0 // aborted by stop, not a failure of the event
+		}
 		p.mu.Lock()
 		if err != nil {
 			metrics.StateChangeEvents.WithLabelValues("error").Inc()

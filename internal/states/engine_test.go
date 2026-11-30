@@ -960,3 +960,210 @@ func TestEngineNoLeaks(t *testing.T) {
 		goleak.IgnoreAnyFunction("github.com/nats-io/nats-server/v2/server.(*consumer).processInboundAcks"),
 		goleak.IgnoreAnyFunction("github.com/nats-io/nats-server/v2/server.(*consumer).processInboundNextMsgReqs"))
 }
+
+// PL-OPS-010: with NATS down and change events queued, Run still returns within its bound (the drain is a hard
+// deadline for the publish in flight too). What was not published is republished after the restart, once.
+func TestEngineStopsWithNATSDownAndQueuedChangeEvents(t *testing.T) {
+	f := setupEngine(t)
+	const n = 6
+	ids := make([]string, n)
+	for i := range n {
+		on, off := fmt.Sprintf("evt.dev.s%d.on", i), fmt.Sprintf("evt.dev.s%d.off", i)
+		st := f.create(t, f.svc, Input{Name: fmt.Sprintf("dev.s%d", i), Filters: []string{on, off},
+			Set: "subject == '" + on + "'", Clear: "subject == '" + off + "'", Value: "{'on': true}",
+			Initial: json.RawMessage(`{"on": false}`), ChangeEvents: true})
+		ids[i] = st.ID
+	}
+	subject := func(i int) string { return fmt.Sprintf("evt.pulse.state.changed.dev.s%d", i) }
+	r := f.run(t, f.svc, EngineOptions{ChangeEventEvery: time.Hour})
+	var s uint64
+	for i := range n {
+		s = f.pub(t, fmt.Sprintf("evt.dev.s%d.on", i), "")
+	}
+	f.caughtUp(t, r, s)
+	for i := range n {
+		f.waitFor(t, "first change events", func() bool { return len(publishedChanges(t, f, subject(i))) == 1 })
+	}
+	for i := range n {
+		s = f.pub(t, fmt.Sprintf("evt.dev.s%d.off", i), "")
+	}
+	f.caughtUp(t, r, s) // revision 2 of every state is committed and queued behind the rate limit
+	f.waitFor(t, "published revisions recorded", func() bool { return get(t, f.svc, ids[n-1]).PublishedRev == 1 })
+
+	f.env.Shutdown()
+	start := time.Now()
+	if err := r.stop(); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > 12*time.Second {
+		t.Fatalf("stop took %s with NATS down, want about the %s drain bound", d, shutdownPublish)
+	}
+	for i := range n {
+		if c := get(t, f.svc, ids[i]); c.Revision != 2 || c.PublishedRev != 1 {
+			t.Fatalf("state %d: %+v", i, c)
+		}
+	}
+
+	f.env.Restart()
+	f.run(t, f.svc, EngineOptions{ChangeEventEvery: time.Hour})
+	for i := range n {
+		f.waitFor(t, "republished", func() bool { return get(t, f.svc, ids[i]).PublishedRev == 2 })
+	}
+	for i := range n {
+		msgs := publishedChanges(t, f, subject(i))
+		if len(msgs) != 2 || msgs[0].Header.Get(envelope.HeaderID) == msgs[1].Header.Get(envelope.HeaderID) {
+			t.Fatalf("state %d: %d change events after the restart, want 2 distinct revisions", i, len(msgs))
+		}
+	}
+}
+
+// A failed reset (here: its audit entry cannot be written) is rolled back in memory: the next commit does not write it,
+// readers never see it, and no reset change is announced; a later reset is audited.
+func TestEngineFailedResetIsRolledBack(t *testing.T) {
+	f := setupEngine(t)
+	ctx := context.Background()
+	in := carDef()
+	in.Value = "{'driving': true}"
+	car := f.create(t, f.svc, in)
+	r := f.run(t, f.svc, EngineOptions{})
+	s := f.pub(t, "evt.car.driving.started", "{}")
+	f.caughtUp(t, r, s)
+	before := get(t, f.svc, car.ID)
+	if !before.Active {
+		t.Fatalf("%+v", before)
+	}
+	boom := errors.New("injected audit failure")
+	if err := r.e.reset(ctx, car.ID, func(*sql.Tx, bool) error { return boom }); !errors.Is(err, boom) {
+		t.Fatalf("reset: %v", err)
+	}
+	if en, _ := r.e.Lookup("car.driving"); !en.Active || en.Revision != before.Revision {
+		t.Fatalf("readers see the failed reset: %+v", en)
+	}
+	// An event that commits a window later must not carry the failed reset along.
+	s = f.pub(t, "evt.car.driving.started", "{}")
+	f.caughtUp(t, r, s)
+	if err := r.e.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	c := get(t, f.svc, car.ID)
+	if !c.Active || c.cause == CauseReset || c.Revision != before.Revision {
+		t.Fatalf("the failed reset landed on the next commit: %+v", c)
+	}
+	if es, _ := audit.List(ctx, f.db, audit.Filter{Action: "state.reset", Limit: 10}); len(es) != 0 {
+		t.Fatalf("audit rows after a failed reset: %+v", es)
+	}
+	// The engine is not stuck: a reset works and is audited.
+	if _, err := f.svc.Reset(ctx, car.ID, admin); err != nil {
+		t.Fatal(err)
+	}
+	c = get(t, f.svc, car.ID)
+	if c.Active || c.cause != CauseReset {
+		t.Fatalf("%+v", c)
+	}
+	if es, _ := audit.List(ctx, f.db, audit.Filter{Action: "state.reset", Limit: 10}); len(es) != 1 {
+		t.Fatalf("audit rows: %+v", es)
+	}
+}
+
+// A changed initial value that was committed while no engine ran is applied at the next start (load), not only by a
+// reload.
+func TestEngineInitialChangeAppliedAtStart(t *testing.T) {
+	f := setupEngine(t)
+	ctx := context.Background()
+	in := carDef()
+	st := f.create(t, f.svc, in)
+	r := f.run(t, f.svc, EngineOptions{})
+	f.waitFor(t, "running", func() bool { return r.e.Status().Running })
+	_ = r.stop()
+	in.Initial, in.Version, in.Enabled = json.RawMessage(`{"driving":"no"}`), st.Version, true
+	if _, err := f.svc.Update(ctx, st.ID, in, admin); err != nil {
+		t.Fatal(err)
+	}
+	if c := get(t, f.svc, st.ID); string(c.Value) != `{"driving":false}` {
+		t.Fatalf("Update wrote the value: %+v", c)
+	}
+	r = f.run(t, f.svc, EngineOptions{})
+	f.waitFor(t, "new initial", func() bool { return string(get(t, f.svc, st.ID).Value) == `{"driving":"no"}` })
+	if c := get(t, f.svc, st.ID); c.Revision != 1 || c.cause != CauseBackfill {
+		t.Fatalf("%+v", c)
+	}
+	if en, _ := r.e.Lookup("car.driving"); string(en.Value) != `{"driving":"no"}` {
+		t.Fatalf("snapshot: %+v", en)
+	}
+}
+
+// The TTL sweep cannot clear a state ahead of an event it has not seen: the event is stored (with a stream time before
+// the expiry) after the last delivered message, while the wall clock is already past the expiry. The sweep waits for
+// the consumer to be drained, so the state is renewed by the event and expires once, at the renewed expiry, as in a
+// replay.
+func TestEngineSweepWaitsForUndeliveredEvent(t *testing.T) {
+	f := setupEngine(t)
+	in := carDef()
+	in.TTLSeconds = 3600
+	car := f.create(t, f.svc, in)
+	var armed atomic.Bool
+	r := f.run(t, f.svc, EngineOptions{SweepEvery: 10 * time.Millisecond, beforeSweep: func() {
+		if armed.CompareAndSwap(true, false) {
+			m := nats.NewMsg("evt.car.driving.started")
+			m.Data = []byte(`{"trip":"b"}`)
+			if _, err := f.js.PublishMsg(context.Background(), m); err != nil {
+				t.Error(err)
+			}
+		}
+	}})
+	s := f.pub(t, "evt.car.driving.started", `{"trip":"a"}`)
+	f.caughtUp(t, r, s)
+	f.clock.Add(2 * time.Hour) // past the expiry by the wall clock; the second event's stream time is before it
+	armed.Store(true)
+	f.waitFor(t, "expired after the renewal", func() bool { return !get(t, f.svc, car.ID).Active })
+	time.Sleep(300 * time.Millisecond)
+	c := get(t, f.svc, car.ID)
+	// set (a), set (b: renewed, not cleared first), ttl: a flap would add a clear and a set.
+	if c.Revision != 3 || c.cause != CauseTTL {
+		t.Fatalf("revision %d cause %s, want 3 and ttl: the sweep ran ahead of the undelivered event", c.Revision, c.cause)
+	}
+}
+
+// While the engine lags, reads apply expiry at engine time: a backlog event can still renew the TTL the wall clock has
+// passed, so a reader must not see a clear the engine will not commit.
+func TestEngineReadsUseEngineTimeWhileLagging(t *testing.T) {
+	f := setupEngine(t)
+	in := carDef()
+	in.TTLSeconds = 10
+	car := f.create(t, f.svc, in)
+	f.create(t, f.svc, Input{Name: "busy", Filters: []string{"evt.busy.>"}, Value: "seq"})
+	r := f.run(t, f.svc, EngineOptions{})
+	s := f.pub(t, "evt.car.driving.started", "{}")
+	f.caughtUp(t, r, s)
+	_ = r.stop()
+	var last uint64
+	for range 60 {
+		last = f.pub(t, "evt.busy.x.y", "")
+	}
+	f.clock.Add(time.Hour)
+	slow := make(chan struct{})
+	r = f.run(t, f.svc, EngineOptions{SweepEvery: 5 * time.Millisecond, afterMessage: func() { <-slow }})
+	if en, _ := r.e.Lookup("car.driving"); !en.Active {
+		t.Fatalf("expired on read before any backlog event was processed: %+v", en)
+	}
+	for range 5 {
+		slow <- struct{}{}
+	}
+	if st := r.e.Status(); st.CaughtUp {
+		t.Fatalf("not lagging: %+v", st)
+	}
+	if en, _ := r.e.Lookup("car.driving"); !en.Active {
+		t.Fatalf("expired on read by the wall clock while lagging: %+v", en)
+	}
+	for _, en := range r.e.Entries() {
+		if en.Name == "car.driving" && !en.Active {
+			t.Fatalf("Entries expired by the wall clock while lagging: %+v", en)
+		}
+	}
+	close(slow)
+	f.caughtUp(t, r, last)
+	f.waitFor(t, "expired once caught up", func() bool { return !get(t, f.svc, car.ID).Active })
+	if en, _ := r.e.Lookup("car.driving"); en.Active {
+		t.Fatalf("%+v", en)
+	}
+}
