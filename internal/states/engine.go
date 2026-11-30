@@ -60,7 +60,7 @@ type EngineOptions struct {
 	// Keys verify change events already stored (the check at start before a re-publish); default: Signer's key.
 	Keys []statesig.Key
 
-	// crash, when set, is asked at each crash point ("commit:events", "commit:ttl", "commit:reset",
+	// crash, when set, is asked at each crash point ("commit:events", "commit:ttl", "commit:tick", "commit:reset",
 	// "commit:reload", "commit:acks" (a commit recording published revisions), "after-commit"); true stops Run there at once, as a crash would: nothing more is committed or
 	// published. Tests only.
 	crash func(point string) bool
@@ -126,6 +126,16 @@ type Engine struct {
 	lastSweep  time.Time
 	waiting    []*request
 	running    *request
+
+	// Windows (§5.7), by state ID in definition order, and the min-heap of their expiry boundaries (§5.7.3).
+	wins        map[string][]*window
+	expiries    expiryHeap
+	windowCount int
+	winMem      int64 // estimated bytes held by windows
+	stateMem    int64 // estimated bytes held by definitions, programs and values
+	memPub      atomic.Int64
+	winMemPub   atomic.Int64
+	tickCount   atomic.Int64 // ticks committed (tests)
 }
 
 type request struct {
@@ -375,6 +385,7 @@ func (e *Engine) load(ctx context.Context) error {
 	}
 	e.defs, e.vals = map[string]*stateDef{}, map[string]*val{}
 	e.dirty, e.changed = map[string]bool{}, map[string]bool{}
+	e.wins, e.expiries, e.windowCount, e.winMem = map[string][]*window{}, nil, 0, 0
 	if err := e.loadDefinitions(ctx); err != nil {
 		return err
 	}
@@ -420,6 +431,13 @@ func (e *Engine) step(ctx context.Context) {
 	if e.pendingN > 0 {
 		wait = min(wait, max(time.Millisecond, e.o.CommitEvery-e.o.Now().Sub(e.firstAt)))
 	}
+	if next := e.nextBoundary(); next != 0 && e.caughtUp {
+		// Wake for the next decay tick (after the clock skew the consumer check needs, §5.7.3).
+		if e.cons != nil {
+			next += sweepSkew.Milliseconds()
+		}
+		wait = min(wait, max(time.Millisecond, time.Duration(next-e.nowMs())*time.Millisecond))
+	}
 	if e.iter != nil && !e.blocked {
 		msg, err := e.iter.Next(jetstream.NextMaxWait(wait))
 		switch {
@@ -458,6 +476,8 @@ func (e *Engine) step(ctx context.Context) {
 		e.lastSweep = e.o.Now()
 		e.sweep(ctx)
 	}
+	// Decay ticks commit the pending window with their effects too (§5.7.3).
+	e.ticks(ctx)
 	if e.commitDue() {
 		if err := e.commit(ctx, "commit:events", nil); err != nil {
 			e.log.Warn("states: commit", "err", err)
@@ -579,6 +599,8 @@ func (e *Engine) maybeCrash(point string) {
 
 func (e *Engine) setStatus(running bool) {
 	e.newestPub.Store(e.newestMs)
+	e.winMemPub.Store(e.winMem)
+	e.memPub.Store(e.stateMem)
 	e.status.Store(&Status{Running: running, CaughtUp: e.caughtUp, Checkpoint: e.committed, Processed: e.lastSeq,
 		EngineTime: store.FromMs(e.nowMs()), Lag: e.numPending, Cover: slices.Clone(e.cover), Wide: e.wide})
 }

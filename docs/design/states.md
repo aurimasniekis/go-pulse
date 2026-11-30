@@ -535,7 +535,8 @@ An operator can also trigger a backfill from the admin API (§7).
   inside the PL-OPS-009 pulsed budget (448 MB, `GOMEMLIMIT=300MiB`) with room for the rest of pulsed; typical states
   (a boolean, a small document) use a few KiB, so real use is far lower. Raising either limit needs a matching memory
   budget: the operator guide gives the per-state and per-window figures, and the engine reports its live estimate in
-  `pulse_state_memory_bytes` (values, snapshot, programs) and `pulse_state_window_memory_bytes`.
+  `pulse_state_memory_bytes` (values, snapshot, programs) and `pulse_state_window_memory_bytes`. (Measured in S4W:
+  compiled programs near the node cap are larger than this assumes, see §5.9 and R-07.)
 - **Lag:** `pulse_state_lag_messages` (the filtered consumer's `num_pending`, sampled at scrape, the same measure
   as "caught up" in §5.2; the stream's last sequence minus the checkpoint would count unrelated subjects) shows whether the engine
   keeps up; the expected rate is personal (tens of events per second).
@@ -679,8 +680,9 @@ non-empty) and fires at that boundary in engine time:
 
 Boundaries where nothing leaves a window cause no tick, so a quiet 7-day window ticks at most once per bucket that
 held events, and a busy 1-minute window at most once a second. Ticks are serialized with event processing on the
-engine's loop (no concurrent writers). Reads always show the last committed value; a tick runs within ~10 ms of its
-boundary, so a read never lags decay by more than that plus the commit.
+engine's loop (no concurrent writers). Reads always show the last committed value; a tick commits once the consumer has
+confirmed that no event before its boundary is still undelivered, about 1 s after the boundary (the TTL sweep's clock
+skew allowance, §5.9), so a read lags decay by at most that plus the commit. The tick's `time` is the boundary.
 
 **Determinism:** a tick's result depends only on the committed buckets, `state` and the boundary time, so a crash
 before its commit simply repeats it. Events processed after a restart are evaluated at their own stream times with
@@ -770,9 +772,52 @@ Details the engine settled while implementing §5.1–§5.6; none relaxes a requ
 - **Reserved subjects:** the dashboard's admin publish refuses `evt.pulse.state.>` too (403), like HTTP publish and
   the request bridge. Grant checks run on create and update, not when NATS permissions are generated, so a grant
   stored before the reservation cannot block the account push; the fixed deny makes it inert.
-- **Seams left for S4W and S5:** windows read as empty and `partial` until S4W adds buckets (with `ErrNonFinite` as an
-  evaluation error of that state); "checkpoint ahead of the stream" and definition changes call the backfill seam, which
-  only logs until S5.
+- **Seam left for S5:** "checkpoint ahead of the stream" and definition changes call the backfill seam, which only
+  logs until S5; until then a new or rebuilt window starts empty with `complete_from = -1` (`partial`) and fills
+  from live events.
+
+### 5.9 Window implementation notes (S4W)
+
+Details the windows settled while implementing §5.7.1–§5.7.3; none relaxes a requirement.
+
+- **Memory layout.** A window keeps its buckets and its distinct keys as sorted slices (a map of 256 keys costs about
+  a fifth more). Measured at the caps (1 024 windows, 60 full buckets and 256 keys of 64 bytes each): 26.7 MiB, under
+  §5.5's 28 MiB; `pulse_state_window_memory_bytes` reports the engine's estimate, which the test checks against the
+  heap.
+- **Writes.** Changed buckets and keys are written as absolute rows in the engine's commit, with the values and the
+  checkpoint; buckets that left are deleted there. A window is written only while its stored row is the one its content
+  belongs to (same `def_hash`, and the state's stored filters unchanged): a definition saved through the API between
+  two engine reloads replaced the row (§5.7.4), and the old definition's buckets must not land in the new window. The
+  engine reloads changed definitions' windows from the database after committing. (A definition changed and changed
+  back within one commit window passes the check with only the pending buckets in the new row; that row is a rebuilt
+  window with `complete_from = -1`, so it reads `partial` and the S5 rebuild replaces it.)
+- **Pruning.** Every evaluation, event or tick, drops what left the state's windows at its time. A state's evaluation
+  times never go back: events come in stream order, and a tick fires only for a boundary after the state's last event
+  (an event at or after the boundary would already have dropped that bucket). So pruning never removes a bucket a
+  later evaluation needs, and an event whose bucket is below what was already dropped (only possible with clock
+  trouble or in a backfill) is ignored for that window (§5.7.2).
+- **Tick timing.** Ticks use the TTL sweep's consumer check (§5.5): only boundaries up to the check time less 1 s are
+  due. Without it, an event stored just before a boundary but delivered just after the tick would be evaluated on
+  buckets the tick had already dropped, and a replay would differ from the live run.
+- **Catch-up.** After a pause (a restart, a lag, a stopped loop), each window drops everything that left it by engine
+  time, and each affected set state evaluates once, at the latest boundary at which something left: the window content
+  there equals the content at engine time, and the result is what the last live tick would have produced. The end of
+  `partial` (§5.7.4) is a boundary too, so a value reading `partial` is re-evaluated when it turns false.
+- **Errors.** A tick error is counted like an event's (`errors`, `last_error`) and keeps the value. A TTL that
+  passed before a tick's time clears the state first, as the sweeper would have. `ErrNonFinite` (a bucket sum that
+  would overflow) is checked in memory before the event is added, so it is an evaluation error of that state, the event
+  stays out of that window, and the commit never sees it.
+- **Disabled states are frozen**, windows included: they neither prune nor tick until enabled again.
+- **Busy windows rarely tick:** a window that gets an event in every bucket is pruned by those events. The benchmark
+  forces the worst case of §5.7.5 instead (1 024 one-minute windows, each losing a non-empty bucket every second, 256
+  values re-evaluated per tick): tick plus commit p99 47–58 ms on the reference node (`BenchmarkTickLatency`;
+  `TestTickLatency` runs the same check in CI's timing gate, `make test-cost`, without the race detector).
+- **Program memory (open, R-07).** `pulse_state_memory_bytes` estimates compiled programs from their source length,
+  calibrated on expr-lang v1.18.1: about 1.6 KiB for `window.opens.count`, 8.7 KiB for the reducer of §4.3 (b), and
+  97 KiB for an expression at the 256-node cap. §5.5's "≤ ~16 KiB per state" holds for typical definitions but not for
+  one whose expressions are all near the node cap (up to 15 programs per state), so the documented worst case at 4 096
+  states is too low for such definitions. Recorded as open review item R-07; nothing changes in the limits until it is
+  decided.
 
 ## 6. Read API (public listener)
 

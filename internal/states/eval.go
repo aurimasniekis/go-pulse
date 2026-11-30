@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -32,7 +33,9 @@ type stateDef struct {
 	value      *expr.Program // nil: the value is null
 	compileErr error         // the definition does not compile: every matching event counts an error
 	initial    []byte        // canonical JSON
-	windows    map[string]expr.Window
+	winDefs    []*winDef     // in definition order
+	winLoaded  bool          // the windows' content was loaded from the database
+	size       int64         // estimated bytes of the definition and its programs
 }
 
 // val is a state's current value: the committed row plus the effects of the pending window.
@@ -66,12 +69,28 @@ func canonical(b []byte) []byte {
 }
 
 func (e *Engine) compile(st *State) *stateDef {
-	d := &stateDef{st: st, initial: canonical(st.Initial), windows: map[string]expr.Window{}}
+	d := &stateDef{st: st, initial: canonical(st.Initial)}
+	d.size = definitionBytes(st)
 	names := make([]string, 0, len(st.Windows))
 	for _, w := range st.Windows {
 		names = append(names, w.Name)
-		// Windows are S4W: until then they read as empty and partial.
-		d.windows[w.Name] = expr.Window{Partial: true, Duration: time.Duration(w.DurationSeconds) * time.Second}
+		wd := &winDef{name: w.Name, durMs: int64(w.DurationSeconds) * 1000, widthMs: w.WidthMS()}
+		d.winDefs = append(d.winDefs, wd)
+		for _, p := range []struct {
+			kind expr.Kind
+			src  string
+			dst  **expr.Program
+		}{{expr.KindWhere, w.Where, &wd.where}, {expr.KindWindowValue, w.Value, &wd.value}, {expr.KindKey, w.Key, &wd.key}} {
+			if p.src == "" {
+				continue
+			}
+			prog, err := e.ev.Compile(p.kind, p.src, expr.Options{})
+			if err != nil {
+				d.compileErr = fmt.Errorf("window %s: %w", w.Name, err)
+				return d
+			}
+			*p.dst = prog
+		}
 	}
 	opts := expr.Options{Windows: names}
 	var err error
@@ -127,7 +146,22 @@ func (e *Engine) loadDefinitions(ctx context.Context) error {
 			delete(e.changed, id)
 		}
 	}
+	for id := range e.wins {
+		if defs[id] == nil {
+			e.dropWindows(id)
+		}
+	}
 	e.defs = defs
+	// Windows of new and changed definitions are (re)loaded from the database: the caller committed the pending
+	// window first, so the windows that were kept read back what memory held (§5.7.4).
+	for _, id := range slices.Sorted(maps.Keys(defs)) {
+		if d := defs[id]; !d.winLoaded {
+			if err := e.loadWindows(ctx, d); err != nil {
+				return err
+			}
+			d.winLoaded = true
+		}
+	}
 	trie := &subjectTrie{}
 	var filters []string
 	for id, d := range defs {
@@ -259,14 +293,18 @@ func (e *Engine) handle(msg jetstream.Msg) {
 	if seq <= e.lastSeq {
 		return
 	}
-	ts := md.Timestamp.UnixMilli()
+	e.process(seq, md.Timestamp.UnixMilli(), msg.Subject(), func() *expr.Env { return buildEnv(msg, md) })
+}
+
+// process evaluates one message (sequence seq, stream time ts) for every matching state; mkEnv builds its environment
+// once a state matches.
+func (e *Engine) process(seq uint64, ts int64, subject string, mkEnv func() *expr.Env) {
 	e.newestMs = max(e.newestMs, ts)
-	subject := msg.Subject()
 	// The engine's own change events never drive a state, whatever the cover is (§5.6).
 	if !strings.HasPrefix(subject, ChangeEventPrefix) {
 		if ids := e.trie.match(subject); len(ids) > 0 {
 			slices.SortFunc(ids, func(a, b string) int { return strings.Compare(e.defs[a].st.Name, e.defs[b].st.Name) })
-			env := buildEnv(msg, md)
+			env := mkEnv()
 			metrics.StateEvents.Inc()
 			for _, id := range ids {
 				e.applyEvent(id, env)
@@ -315,7 +353,7 @@ func (v *val) stateValue() expr.StateValue {
 }
 
 // applyEvent applies §4.1 to one state: clear wins; set evaluates value and moves the expiry; an evaluation error
-// leaves the state unchanged and is counted. (Step 0, the windows, is S4W.)
+// leaves the state unchanged and is counted.
 func (e *Engine) applyEvent(id string, env *expr.Env) {
 	d, v := e.defs[id], e.vals[id]
 	if d == nil || v == nil {
@@ -332,7 +370,13 @@ func (e *Engine) applyEvent(id string, env *expr.Env) {
 		e.evalError(v, d.compileErr, ts, nil)
 		return
 	}
-	env.State, env.Window = v.stateValue(), d.windows
+	env.State, env.Window = v.stateValue(), nil
+	if len(e.wins[id]) > 0 {
+		// Step 0: the windows, so the expressions below see them with this event (§4.1).
+		e.pruneState(id, ts)
+		e.addToWindows(id, v, env, ts)
+		env.Window = e.windowViews(id, ts)
+	}
 	src := &source{seq: env.Seq, subject: env.Subject, id: env.ID}
 	if d.clear != nil {
 		c, err := e.ev.Bool(d.clear, env)
@@ -512,6 +556,9 @@ func (e *Engine) commit(ctx context.Context, point string, also func(tx *sql.Tx)
 		if _, err := tx.ExecContext(ctx, "UPDATE state_engine SET last_seq = ?, updated_at = ? WHERE id = 1", int64(cp), now); err != nil { //nolint:gosec // sequences fit int64
 			return err
 		}
+		if err := e.writeWindows(ctx, tx, ids); err != nil {
+			return err
+		}
 		if also != nil {
 			return also(tx)
 		}
@@ -534,6 +581,11 @@ func (e *Engine) commit(ctx context.Context, point string, also func(tx *sql.Tx)
 		}
 	}
 	e.committed = cp
+	for _, id := range ids {
+		for _, w := range e.wins[id] {
+			w.clean()
+		}
+	}
 	changed := e.changed
 	e.dirty, e.changed = map[string]bool{}, map[string]bool{}
 	e.pendingN, e.firstAt = 0, time.Time{}
