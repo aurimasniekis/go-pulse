@@ -29,6 +29,7 @@ import (
 	"github.com/aurimasniekis/go-pulse/internal/audit"
 	"github.com/aurimasniekis/go-pulse/internal/metrics"
 	"github.com/aurimasniekis/go-pulse/internal/netguard"
+	"github.com/aurimasniekis/go-pulse/internal/query"
 	"github.com/aurimasniekis/go-pulse/internal/secretbox"
 	"github.com/aurimasniekis/go-pulse/internal/store"
 	"github.com/aurimasniekis/go-pulse/pkg/pulse/envelope"
@@ -541,10 +542,11 @@ func (s *Service) Retry(ctx context.Context, deliveryID int64, actor audit.Actor
 	if err != nil {
 		return nil, fmt.Errorf("event %d is no longer stored: %w", seq, err)
 	}
-	if statesig.Covered(m.Subject) && statesig.Verify(m.Subject, m.Header, m.Data, s.keys) != nil {
+	subject := query.StoredSubject(m.Subject, m.Header)
+	if statesig.Covered(subject) && statesig.Verify(subject, m.Header, m.Data, s.keys) != nil {
 		return nil, fmt.Errorf("%w: event %d is a state change event that failed verification", ErrInvalid, seq)
 	}
-	e := envelope.Decode(m.Subject, m.Header, m.Data)
+	e := envelope.Decode(subject, m.Header, m.Data)
 	e.Sequence, e.Stream = seq, stream
 	d := s.attempt(ctx, r, e, 1)
 	d.Outcome = "manual"

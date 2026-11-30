@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/aurimasniekis/go-pulse/internal/audit"
@@ -389,6 +390,19 @@ func TestEventsEndpoints(t *testing.T) {
 	}
 	if resp, _ := do(t, "GET", base+"/events/EVENTS/999", "", nil); resp.StatusCode != 404 {
 		t.Fatalf("missing: %d", resp.StatusCode)
+	}
+	// An event published with metadata-like headers is returned with the stored sequence and time.
+	inj := nats.NewMsg("evt.d.copy.created")
+	inj.Header.Set("Nats-Sequence", "1")
+	inj.Header.Set("Nats-Time-Stamp", "2001-02-03T04:05:06Z")
+	inj.Data = []byte("{}")
+	ack, err := h.deps.JS.PublishMsg(context.Background(), inj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, body = do(t, "GET", base+fmt.Sprintf("/events/EVENTS/%d", ack.Sequence), "", nil)
+	if !strings.Contains(body, fmt.Sprintf(`"seq":%d`, ack.Sequence)) || strings.Contains(body, "2001-02-03") {
+		t.Fatalf("get one with injected headers: %s", body)
 	}
 	if resp, _ := do(t, "GET", base+"/events?stream=NOPE", "", nil); resp.StatusCode != 404 {
 		t.Fatalf("missing stream: %d", resp.StatusCode)

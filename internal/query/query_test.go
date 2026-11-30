@@ -323,6 +323,48 @@ func TestJSONLookup(t *testing.T) {
 	}
 }
 
+// A copy published with Nats-Sequence and Nats-Time-Stamp headers is listed with the sequence and time it is stored
+// with, in both directions and with a cursor boundary.
+func TestStoredSequenceAndTimeOnRead(t *testing.T) {
+	js, _, _ := fixture(t)
+	ctx := context.Background()
+	fake := time.Date(2001, 2, 3, 4, 5, 6, 0, time.UTC).Format(time.RFC3339Nano)
+	m := nats.NewMsg("evt.d.copy.created")
+	m.Header.Set("Nats-Sequence", "1")
+	m.Header.Set("Nats-Time-Stamp", fake)
+	m.Data = []byte("{}")
+	ack, err := js.PublishMsg(ctx, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := New(js, 4, DefaultBudget)
+	for _, dir := range []Direction{Forward, Backward} {
+		res, err := e.Run(ctx, Request{Stream: streams.Events, Dir: dir, StartSeq: ack.Sequence, Subjects: []string{"evt.d.copy.created"}, Limit: 5})
+		if err != nil || len(res.Messages) != 1 {
+			t.Fatalf("%v: %v %v", dir, res, err)
+		}
+		if got := res.Messages[0]; got.Seq != ack.Sequence || got.Time.Year() == 2001 {
+			t.Errorf("%v: seq = %d (want %d), time = %v", dir, got.Seq, ack.Sequence, got.Time)
+		}
+	}
+}
+
+func TestStoredSequenceAndTime(t *testing.T) {
+	h := nats.Header{"Nats-Sequence": {"1", "42"}, "Nats-Time-Stamp": {"2001-02-03T04:05:06Z", "2026-01-02T03:04:05Z"}}
+	if got := StoredSequence(7, h); got != 42 {
+		t.Errorf("seq = %d, want the last value", got)
+	}
+	if got := StoredTime(time.Time{}, h); got.Year() != 2026 {
+		t.Errorf("time = %v, want the last value", got)
+	}
+	if got := StoredSequence(7, nats.Header{}); got != 7 {
+		t.Errorf("no header: seq = %d", got)
+	}
+	if got := StoredTime(time.Unix(5, 0), nats.Header{"Nats-Time-Stamp": {"bad"}}); !got.Equal(time.Unix(5, 0)) {
+		t.Errorf("bad header: time = %v", got)
+	}
+}
+
 func TestStoredSubject(t *testing.T) {
 	h := nats.Header{"Nats-Subject": {"evt.copy.x.y", "evt.real.x.y"}}
 	if got := StoredSubject("fallback", h); got != "evt.real.x.y" {
