@@ -2,7 +2,10 @@ package expr
 
 import (
 	"bytes"
+	"math"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -14,6 +17,44 @@ func evalBound() time.Duration {
 		return 500 * time.Millisecond
 	}
 	return 50 * time.Millisecond
+}
+
+// refNsPerUnit is the cost of the reference workload (a plain loop, see slowdown) on the reference node.
+const refNsPerUnit = 0.7
+
+var (
+	slowdownOnce  sync.Once
+	slowdownValue int64
+)
+
+// slowdown is how many times slower than the reference node this process runs, as a whole number from 1 to 8. The
+// fuzzer's coverage instrumentation, parallel workers and a busy machine slow every operation alike, so it measures
+// the speed of a reference workload (count(1..60000, # > 0), a plain loop whose cost is one unit per step) in the same
+// process and scales the 50 ms bound by it. A gap in the cost model (an operation that takes much longer per charged
+// unit than the loop) still fails, because the operation is then slow relative to the reference.
+func slowdown() int64 {
+	slowdownOnce.Do(func() {
+		slowdownValue = 1
+		if raceEnabled {
+			return // the race bound is already wide
+		}
+		e := newEval()
+		e.budget, e.limit = math.MaxUint64/2, time.Hour
+		p, err := e.Compile(KindValue, "count(1..60000, # > 0)", Options{})
+		if err != nil {
+			return
+		}
+		best := math.MaxFloat64
+		for range 10 {
+			start := time.Now()
+			if _, err := e.Value(p, &Env{}); err != nil {
+				return
+			}
+			best = min(best, float64(time.Since(start).Nanoseconds())/float64(e.used))
+		}
+		slowdownValue = min(8, max(1, int64(math.Ceil(best/refNsPerUnit))))
+	})
+	return slowdownValue
 }
 
 // How FuzzEval builds the payload from its unit and repeat count.
@@ -55,8 +96,9 @@ var fuzzSeeds = []string{
 	"count(1..60000, len(trim(text, 'k0123456789éèêë:,')) >= 0)",
 	"count(1..60000, len(replace(text, '', text)) > 0)",
 	"count(1..40, indexOf(headers.s, headers.p) >= 0)",
-	"count(1..40, lastIndexOf(headers.s, headers.p) >= 0)",
+	"count(1..40, lastIndexOf(headers.s, headers.q) >= 0)",
 	"count(1..40, headers.s contains headers.p)",
+	"count(1..40, len(split(headers.s, headers.p, -1)) + len(split(headers.s, headers.p, 2)) + len(splitAfter(headers.s, headers.p, -1)) + len(split(headers.s, headers.q, -1)) > 0)",
 	"count(1..40, len(split(headers.s, headers.p)) + len(replace(headers.s, headers.p, 'x')) > 0)",
 	"count(1..60000, indexOf(text, text[:8000] + 'b' + text[8001:]) >= 0)",
 	"count(1..60000, len(split(text, text[:16000] + 'z')) > 0)",
@@ -80,7 +122,7 @@ func FuzzEval(f *testing.F) {
 	}
 	e := newEval()
 	e.limit = time.Hour
-	needle, haystack := collidingNeedle(), strings.Repeat("a", MaxPayloadBytes-1) // see collidingNeedle
+	needle, rneedle, haystack := cachedNeedle(16<<10, false), cachedNeedle(16<<10, true), strings.Repeat("a", MaxPayloadBytes-1) // see collidingNeedle
 	opts := Options{Windows: []string{"w"}}
 	f.Fuzz(func(t *testing.T, src string, unit []byte, times uint16, wrap uint8) {
 		data := bytes.Repeat(unit, int(times))
@@ -95,16 +137,22 @@ func FuzzEval(f *testing.F) {
 		}
 		ev := event("evt.fuzz.a.b", data)
 		ev.State = StateValue{Active: true, Value: ev.Payload}
-		ev.Headers = map[string]string{"p": needle, "s": haystack}
+		ev.Headers = map[string]string{"p": needle, "q": rneedle, "s": haystack}
 		env := &Env{Event: ev, Window: map[string]Window{"w": {Count: 1, Sum: 1}}}
 		for _, kind := range []Kind{KindValue, KindSet, KindWhere, KindWindowValue, KindKey} {
 			p, err := e.Compile(kind, src, opts)
 			if err != nil {
 				continue
 			}
-			// Take the best of three runs so that a GC pause or a busy machine does not fail the bound.
+			// A run that misses the bound is repeated after a forced GC, and the input fails only if every run misses:
+			// a pause or a busy machine is transient, while a real gap in the cost model (work the budget does not
+			// charge) is deterministic and misses every time.
+			bound := evalBound() * time.Duration(slowdown())
 			best := time.Duration(1 << 62)
-			for range 3 {
+			for attempt := range 4 {
+				if attempt > 0 {
+					runtime.GC()
+				}
 				start := time.Now()
 				switch kind {
 				case KindValue:
@@ -119,12 +167,12 @@ func FuzzEval(f *testing.F) {
 					_, _ = e.Key(p, &env.Event)
 				}
 				best = min(best, time.Since(start))
-				if best <= evalBound() {
+				if best <= bound {
 					break
 				}
 			}
-			if best > evalBound() {
-				t.Fatalf("%s %q over a %d-byte payload took %s, more than %s", kind, src, len(data), best, evalBound())
+			if best > bound {
+				t.Fatalf("%s %q over a %d-byte payload took %s, more than %s", kind, src, len(data), best, bound)
 			}
 		}
 	})

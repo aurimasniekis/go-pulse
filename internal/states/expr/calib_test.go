@@ -104,3 +104,43 @@ func TestCostCalibration(t *testing.T) {
 	}
 	t.Logf("worst %.3f ns/unit", worst)
 }
+
+// TestCostCalibrationCollision measures the charge of substring searches with a crafted colliding needle (Rabin-Karp
+// hash collisions, forward and reverse) against the real time: the cost per unit must stay in the range of the other
+// cases (about 0.7 to 1.3 ns on the reference node) for the 8 KiB and 16 KiB needles alike, so the len(s) × len(needle)
+// charge neither undercounts nor makes the search uselessly expensive.
+func TestCostCalibrationCollision(t *testing.T) {
+	if testing.Short() || raceEnabled {
+		t.Skip("timing calibration: not under -short or -race")
+	}
+	e := newEval()
+	e.budget, e.limit = math.MaxUint64/2, time.Hour
+	for _, n := range []int{8 << 10, 16 << 10} {
+		env := &Env{Event: Event{Headers: map[string]string{
+			"s": strings.Repeat("a", MaxPayloadBytes-1), "p": cachedNeedle(n, false), "q": cachedNeedle(n, true),
+		}}}
+		for name, src := range map[string]string{
+			"indexOf":     "indexOf(headers.s, headers.p) >= 0",
+			"lastIndexOf": "lastIndexOf(headers.s, headers.q) >= 0",
+			"contains":    "headers.s contains headers.p",
+			"split":       "len(split(headers.s, headers.p, -1)) > 0",
+			"replace":     "len(replace(headers.s, headers.p, 'x')) > 0",
+		} {
+			prog := mustCompile(t, e, KindSet, src, Options{})
+			best := time.Duration(math.MaxInt64)
+			for range 2 {
+				start := time.Now()
+				if _, err := e.Bool(prog, env); err != nil {
+					t.Fatalf("%s: %v", src, err)
+				}
+				best = min(best, time.Since(start))
+			}
+			r := float64(best.Nanoseconds()) / float64(e.used)
+			t.Logf("%-12s %6d-byte needle %12s %11d units %.3f ns/unit", name, n, best, e.used, r)
+			// Below the lower bound the needle did not collide (the search ran at memchr speed and the test proves nothing).
+			if r > maxNsPerUnit || r < 0.2 {
+				t.Errorf("%s with a %d-byte needle: %.3f ns per unit, want 0.2 to %.2f", name, n, r, maxNsPerUnit)
+			}
+		}
+	}
+}
