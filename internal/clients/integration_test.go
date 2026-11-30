@@ -549,17 +549,17 @@ func TestResponsesHonourFixedDenies(t *testing.T) {
 		}
 		for _, sh := range shapes {
 			for len(errs) > 0 {
-				<-errs
+				_ = <-errs
 			}
 			for len(qerrs) > 0 {
-				<-qerrs
+				_ = <-qerrs
 			}
 			if err := sh.send(target); err != nil {
 				t.Fatal(err)
 			}
 			// Reserved JetStream subjects are refused at the sender (nats-server >= 2.15.3); every other target is
 			// refused when the responder answers.
-			var violations <-chan error = errs
+			violations := (<-chan error)(errs)
 			if strings.HasPrefix(target, "$JS.") {
 				violations = qerrs
 				if sh.name == "from the responder" {
@@ -622,7 +622,7 @@ func TestJetStreamReplySubjectsRefused(t *testing.T) {
 	for _, req := range requests {
 		for _, reply := range replies {
 			for len(errs) > 0 {
-				<-errs
+				_ = <-errs
 			}
 			if err := nc.PublishRequest(req, reply, nil); err != nil {
 				t.Fatal(err)
@@ -680,7 +680,7 @@ func TestResponderReconnectsWhenRequestersChange(t *testing.T) {
 			t.Fatalf("responder did not reconnect after %s", what)
 		}
 		for len(errs) > 0 {
-			<-errs
+			_ = <-errs
 		}
 		if err := rc.Flush(); err != nil {
 			t.Fatal(err)
