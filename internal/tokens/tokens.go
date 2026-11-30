@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -39,6 +40,9 @@ var (
 // DefaultExpiry for new tokens.
 const DefaultExpiry = 365 * 24 * time.Hour
 
+// NeverExpiresMinTokens is the fewest subject tokens a never-expiring token's grant may have (evt.<domain>.<entity>.<x>).
+const NeverExpiresMinTokens = 4
+
 // Token is a stored token (never the secret).
 type Token struct {
 	ID          string           `json:"id"`
@@ -47,12 +51,14 @@ type Token struct {
 	Prefix      string           `json:"prefix" doc:"First characters of the token, for recognizing it"`
 	Grants      []natsauth.Grant `json:"grants"`
 	CIDRs       []string         `json:"cidrs" doc:"Allowed source networks; empty means any"`
-	ExpiresAt   time.Time        `json:"expires_at"`
-	CreatedAt   time.Time        `json:"created_at"`
-	LastUsedAt  time.Time        `json:"last_used_at,omitzero"`
-	LastUsedIP  string           `json:"last_used_ip,omitempty"`
-	RevokedAt   time.Time        `json:"revoked_at,omitzero"`
-	Status      string           `json:"status" enum:"active,revoked,expired"`
+	ExpiresAt   time.Time        `json:"expires_at,omitzero" doc:"Absent when never_expires is set"`
+	// NeverExpires marks a narrow publish-only token without expiry (ADR-0042); it stays active until revoked.
+	NeverExpires bool      `json:"never_expires" doc:"The token has no expiry and stays active until revoked"`
+	CreatedAt    time.Time `json:"created_at"`
+	LastUsedAt   time.Time `json:"last_used_at,omitzero"`
+	LastUsedIP   string    `json:"last_used_ip,omitempty"`
+	RevokedAt    time.Time `json:"revoked_at,omitzero"`
+	Status       string    `json:"status" enum:"active,revoked,expired"`
 }
 
 // Service manages tokens.
@@ -94,6 +100,39 @@ type CreateInput struct {
 	Grants      []natsauth.Grant
 	CIDRs       []string
 	ExpiresIn   time.Duration
+	// NeverExpires creates a token without expiry. Only narrow publish-only grants qualify (CheckNeverExpiresScope);
+	// it is exclusive with ExpiresIn.
+	NeverExpires bool
+}
+
+// CheckNeverExpiresScope reports whether grants qualify for a never-expiring token (ADR-0042): at least one grant, all
+// of them publish, each subject without '>', with at least NeverExpiresMinTokens tokens, starting with the literal
+// tokens evt.<domain>.<entity> ('*' only from the 4th token on). Every grant is also checked with Grant.Validate first,
+// so the scope check never sees a malformed subject.
+func CheckNeverExpiresScope(grants []natsauth.Grant) error {
+	if len(grants) == 0 {
+		return fmt.Errorf("%w: a never-expiring token needs at least one publish grant", ErrInvalid)
+	}
+	for i, g := range grants {
+		if err := g.Validate(); err != nil {
+			return fmt.Errorf("%w: grant %d: %w", ErrInvalid, i, err)
+		}
+		if g.Action != natsauth.ActPublish {
+			return fmt.Errorf("%w: grant %d: a never-expiring token may only have publish grants, not %s", ErrInvalid, i, g.Action)
+		}
+		toks := strings.Split(g.Subject, ".")
+		switch {
+		case slices.Contains(toks, ">"):
+			return fmt.Errorf("%w: grant %d: a never-expiring token's subject %q may not contain '>'", ErrInvalid, i, g.Subject)
+		case len(toks) < NeverExpiresMinTokens:
+			return fmt.Errorf("%w: grant %d: a never-expiring token's subject %q needs at least %d tokens (evt.<domain>.<entity>.<action>)",
+				ErrInvalid, i, g.Subject, NeverExpiresMinTokens)
+		case toks[0] != "evt" || toks[1] == "*" || toks[2] == "*":
+			return fmt.Errorf("%w: grant %d: a never-expiring token's subject %q must start with literal evt.<domain>.<entity>; '*' is allowed only from the 4th token",
+				ErrInvalid, i, g.Subject)
+		}
+	}
+	return nil
 }
 
 func normalizeCIDRs(in []string) ([]string, error) {
@@ -136,7 +175,14 @@ func (s *Service) Create(ctx context.Context, in CreateInput, actor audit.Actor)
 	if err != nil {
 		return nil, "", err
 	}
-	if in.ExpiresIn <= 0 {
+	if in.NeverExpires {
+		if in.ExpiresIn > 0 {
+			return nil, "", fmt.Errorf("%w: never_expires and expires_in_days are mutually exclusive", ErrInvalid)
+		}
+		if err := CheckNeverExpiresScope(in.Grants); err != nil {
+			return nil, "", err
+		}
+	} else if in.ExpiresIn <= 0 {
 		in.ExpiresIn = DefaultExpiry
 	}
 	secret := make([]byte, 32)
@@ -145,8 +191,12 @@ func (s *Service) Create(ctx context.Context, in CreateInput, actor audit.Actor)
 	}
 	now := s.now()
 	t := &Token{ID: strings.ToLower(ulid.MustNew(ulid.Now(), rand.Reader).String()), Name: in.Name, Description: in.Description,
-		Prefix: randomPrefix(), Grants: in.Grants, CIDRs: cidrs, ExpiresAt: now.Add(in.ExpiresIn).Truncate(time.Second),
-		CreatedAt: now, Status: "active"}
+		Prefix: randomPrefix(), Grants: in.Grants, CIDRs: cidrs, NeverExpires: in.NeverExpires, CreatedAt: now, Status: "active"}
+	var expires any // NULL: never expires
+	if !t.NeverExpires {
+		t.ExpiresAt = now.Add(in.ExpiresIn).Truncate(time.Second)
+		expires = store.Ms(t.ExpiresAt)
+	}
 	if t.Grants == nil {
 		t.Grants = []natsauth.Grant{}
 	}
@@ -156,13 +206,14 @@ func (s *Service) Create(ctx context.Context, in CreateInput, actor audit.Actor)
 	err = s.db.Write(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO http_tokens(id, name, description, prefix, secret_hash, grants, cidrs, expires_at, created_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, t.ID, t.Name, t.Description, t.Prefix, hash(full), string(g), string(c),
-			store.Ms(t.ExpiresAt), store.Ms(now)); err != nil {
+			expires, store.Ms(now)); err != nil {
 			if strings.Contains(err.Error(), "UNIQUE") {
 				return fmt.Errorf("%w: a token named %q exists", ErrInvalid, t.Name)
 			}
 			return err
 		}
-		return audit.Insert(ctx, tx, actor, "token.create", t.ID, audit.OK, map[string]any{"name": t.Name, "prefix": t.Prefix, "grants": t.Grants})
+		return audit.Insert(ctx, tx, actor, "token.create", t.ID, audit.OK, map[string]any{"name": t.Name, "prefix": t.Prefix, "grants": t.Grants,
+			"never_expires": t.NeverExpires})
 	})
 	if err != nil {
 		return nil, "", err
@@ -191,18 +242,20 @@ func (s *Service) Revoke(ctx context.Context, id string, actor audit.Actor) erro
 	})
 }
 
-// Delete removes a revoked or expired token so its name can be reused. An active token returns ErrActive.
+// Delete removes a revoked or expired token so its name can be reused. An active token, including a never-expiring one
+// that is not revoked, returns ErrActive.
 func (s *Service) Delete(ctx context.Context, id string, actor audit.Actor) error {
 	return s.db.Write(ctx, func(tx *sql.Tx) error {
 		var name string
-		var exp, revoked int64
+		var exp sql.NullInt64 // NULL: never expires
+		var revoked int64
 		err := tx.QueryRowContext(ctx, "SELECT name, expires_at, COALESCE(revoked_at, 0) FROM http_tokens WHERE id = ?", id).Scan(&name, &exp, &revoked)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			return ErrNotFound
 		case err != nil:
 			return err
-		case revoked == 0 && store.FromMs(exp).After(s.now()):
+		case revoked == 0 && (!exp.Valid || store.FromMs(exp.Int64).After(s.now())):
 			return ErrActive
 		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM http_tokens WHERE id = ?", id); err != nil {
@@ -217,7 +270,8 @@ const cols = `id, name, description, prefix, grants, cidrs, expires_at, created_
 func (s *Service) scan(row interface{ Scan(...any) error }) (*Token, error) {
 	var t Token
 	var g, c string
-	var exp, created, used, revoked int64
+	var exp sql.NullInt64 // NULL: never expires
+	var created, used, revoked int64
 	if err := row.Scan(&t.ID, &t.Name, &t.Description, &t.Prefix, &g, &c, &exp, &created, &used, &t.LastUsedIP, &revoked); err != nil {
 		return nil, err
 	}
@@ -226,11 +280,16 @@ func (s *Service) scan(row interface{ Scan(...any) error }) (*Token, error) {
 	if t.CIDRs == nil {
 		t.CIDRs = []string{}
 	}
-	t.ExpiresAt, t.CreatedAt, t.LastUsedAt, t.RevokedAt = store.FromMs(exp), store.FromMs(created), store.FromMs(used), store.FromMs(revoked)
+	t.CreatedAt, t.LastUsedAt, t.RevokedAt = store.FromMs(created), store.FromMs(used), store.FromMs(revoked)
+	if exp.Valid {
+		t.ExpiresAt = store.FromMs(exp.Int64)
+	} else {
+		t.NeverExpires = true
+	}
 	switch {
 	case revoked != 0:
 		t.Status = "revoked"
-	case !t.ExpiresAt.After(s.now()):
+	case !t.NeverExpires && !t.ExpiresAt.After(s.now()):
 		t.Status = "expired"
 	default:
 		t.Status = "active"

@@ -5,11 +5,33 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## [Unreleased]
 
+### Added
+- HTTP tokens can be created without expiry (`never_expires: true` on `POST /tokens`) for phone and IoT publishers that
+  are hard to rotate. Only publish-only tokens qualify, and every subject must start with literal
+  `evt.<domain>.<entity>`, have at least 4 tokens and no `>` (`*` from the 4th token on); other requests get 422. Such
+  a token stays active until it is revoked. Token responses gain `never_expires` and omit `expires_at` for these
+  tokens. Existing tokens and the defaults (365 days, at most 3650) are unchanged. The database migration makes
+  `http_tokens.expires_at` nullable. The dashboard's token form has a **Never expires** option (enabled only when the
+  grants qualify, with the reason when not) and the list shows **Never**; the website documents the rule.
+- Groundwork for States (not reachable yet): the sandbox that will evaluate state expressions, built on the new
+  dependency `github.com/expr-lang/expr` v1.18.1. Expressions are limited in size (2 KiB, 256 nodes), memory and
+  work (a deterministic cost budget per evaluation, with a 40 ms time limit as a backstop), and cannot read the clock
+  or use regular expressions built from event data. Only an allowlist of expression functions is available, and
+  the ones that could be slow or order-dependent (`uniq`, `keys`, `values`, `toPairs`, `toJSON`, `fromJSON`, `replace`,
+  `trim`) are bounded, sorted or capped. New metrics (0 until states ship): `pulse_state_eval_slow_total`
+  (evaluations slower than 25 ms) and `pulse_state_eval_aborted_total{reason}` (evaluations stopped by the cost
+  budget or the time limit).
+- Groundwork for States (not reachable yet): database migration 0011 (states, current values, window buckets and
+  distinct keys) and the store behind it, with validation (names, filters, windows, size limits), audit entries
+  (`state.create`, `state.update`, `state.delete`, `state.reset`) and optimistic concurrency. New settings:
+  `PULSE_STATES_MAX` (maximum number of states, default 4096, 1 to 16384), `PULSE_STATES_MAX_WINDOWS` (windows in
+  total, default 1024, at most 4 per state) and `PULSE_STATES_PUBLIC` (allow public states, default false). Lowering a
+  limit never deletes anything; it only blocks creating more.
+
 ### Security
 - A `reply` grant now answers only the clients allowed to request the subject it serves (a `request` or `publish`
   grant that overlaps it) and the HTTP request bridge. Generated client permissions no longer enable NATS response
-  permissions, so the fixed denies apply to responses too (ADR-0044). Responders reconnect once after the upgrade, and
-  again when the set of clients allowed to request from them changes. Requesters must use their Pulse inbox prefix,
+  permissions, so the fixed denies apply to responses too (ADR-0044). Requesters must use their Pulse inbox prefix,
   as the SDKs do.
 - The HTTP request bridge uses its own NATS connection and a random reply subject per request.
 - nats-server is updated to v2.15.3.

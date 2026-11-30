@@ -228,3 +228,40 @@ func TestBackups(t *testing.T) {
 		}
 	}
 }
+
+func TestStatesLimits(t *testing.T) {
+	base := map[string]string{"PULSE_MASTER_KEY_FILE": keyFile(t), "PULSE_ORIGIN_CERT_FILE": "/c", "PULSE_ORIGIN_KEY_FILE": "/k", "PULSE_AOP_CA_FILE": "/aop"}
+	with := func(kv ...string) map[string]string {
+		m := map[string]string{}
+		for k, v := range base {
+			m[k] = v
+		}
+		for i := 0; i < len(kv); i += 2 {
+			m[kv[i]] = kv[i+1]
+		}
+		return m
+	}
+	c, err := Load(env(with()))
+	if err != nil || c.StatesMax != 4096 || c.StatesMaxWindows != 1024 || c.StatesPublic {
+		t.Fatalf("defaults: %+v %v", c, err)
+	}
+	// The windows default follows a small state limit.
+	if c, err = Load(env(with("PULSE_STATES_MAX", "10", "PULSE_STATES_PUBLIC", "true"))); err != nil || c.StatesMax != 10 || c.StatesMaxWindows != 40 || !c.StatesPublic {
+		t.Fatalf("small: %+v %v", c, err)
+	}
+	if c, err = Load(env(with("PULSE_STATES_MAX", "16384", "PULSE_STATES_MAX_WINDOWS", "16384"))); err != nil || c.StatesMaxWindows != 16384 {
+		t.Fatalf("ceiling: %+v %v", c, err)
+	}
+	if c, err = Load(env(with("PULSE_STATES_MAX_WINDOWS", "0"))); err != nil || c.StatesMaxWindows != 0 {
+		t.Fatalf("zero windows: %+v %v", c, err)
+	}
+	for _, kv := range [][]string{
+		{"PULSE_STATES_MAX", "0"}, {"PULSE_STATES_MAX", "16385"}, {"PULSE_STATES_MAX", "-1"}, {"PULSE_STATES_MAX", "x"},
+		{"PULSE_STATES_MAX_WINDOWS", "-1"}, {"PULSE_STATES_MAX_WINDOWS", "16385"},
+		{"PULSE_STATES_MAX", "10", "PULSE_STATES_MAX_WINDOWS", "41"},
+	} {
+		if _, err := Load(env(with(kv...))); err == nil || !strings.Contains(err.Error(), "PULSE_STATES_MAX") {
+			t.Errorf("%v accepted: %v", kv, err)
+		}
+	}
+}

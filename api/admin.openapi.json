@@ -5566,6 +5566,7 @@
             "type": "string"
           },
           "expires_at": {
+            "description": "Absent when never_expires is set",
             "format": "date-time",
             "type": "string"
           },
@@ -5587,6 +5588,10 @@
           },
           "name": {
             "type": "string"
+          },
+          "never_expires": {
+            "description": "The token has no expiry and stays active until revoked",
+            "type": "boolean"
           },
           "prefix": {
             "description": "First characters of the token, for recognizing it",
@@ -5612,7 +5617,7 @@
           "prefix",
           "grants",
           "cidrs",
-          "expires_at",
+          "never_expires",
           "created_at",
           "status"
         ],
@@ -5642,6 +5647,7 @@
             "type": "string"
           },
           "expires_in_days": {
+            "description": "0 = 365 days",
             "format": "int64",
             "maximum": 3650,
             "minimum": 0,
@@ -5658,6 +5664,10 @@
           "name": {
             "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$",
             "type": "string"
+          },
+          "never_expires": {
+            "description": "No expiry; the token stays active until revoked. Exclusive with expires_in_days. Only publish grants on subjects starting with literal evt.\u003cdomain\u003e.\u003centity\u003e, with at least 4 tokens, no '\u003e' and '*' only from the 4th token, qualify (422 otherwise).",
+            "type": "boolean"
           }
         },
         "required": [

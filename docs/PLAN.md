@@ -155,6 +155,7 @@ Status values: `planned`, `in-progress`, `implemented`, `tested`, `externally-ve
 | M14 | Ansible (events-wan-lt) | tested locally in a Debian 13 container; VM pending | n/a (no commits in that repo) |
 | M15 | Terraform + deploy (events-wan-lt) | module tested with mocks; deploy prepared, waits for a release and the VPS | n/a |
 | M16 | Dashboard users and SSO | tested (live IdP and Cloudflare-fronted dashboard pending) | see git log |
+| M17 | States (v0.1.8; `docs/design/states.md`, ADR-0043, tasks S1–S12) | planned: design, ADR and contract accepted (S1); implementation not started | — |
 
 ## 6. Acceptance checklist (mapped to requirement IDs)
 
@@ -258,7 +259,7 @@ E browser E2E · C CI/static check · S spike/perf · R restore drill · X exter
 
 #### PL-ING — HTTP ingress
 
-- [x] `PL-ING-001` HTTP tokens — M6 — ✅ tested: internal/tokens TestLifecycle/TestExpiryAndValidation (hash, prefix, CIDR, expiry, revoke)
+- [ ] `PL-ING-001` HTTP tokens — M6 — ✅ tested: internal/tokens TestLifecycle/TestExpiryAndValidation (hash, prefix, CIDR, expiry, revoke); never-expiring narrow publish-only tokens (ADR-0042): internal/tokens TestNeverExpires/TestNeverExpiresScope, internal/api TestNeverExpiringToken, internal/store TestMigrationNullableTokenExpiry ; dashboard form (web/src/lib/tokens.test.ts, e2e access.spec.ts) and website docs done ; ◐ narrow `state` grants on never-expiring tokens (ADR-0043, PL-STATE-007) not implemented yet (S6)
 - [x] `PL-ING-002` Publish — M6 — ✅ tested: internal/api TestIngest (envelope headers, idempotency); e2e publish with issued token
 - [x] `PL-ING-003` Batch publish — M6 — ✅ tested: internal/api TestIngest batch (payload kinds, all-or-nothing authorization)
 - [x] `PL-ING-004` Request bridge — M6 — ✅ tested: internal/api TestIngest request bridge (reply, 503, 403)
@@ -319,6 +320,27 @@ E browser E2E · C CI/static check · S spike/perf · R restore drill · X exter
 - [x] `PL-OBS-006` Notifiers — M10 — ◐ tested against fakes: internal/notify (Telegram/Discord payloads, 429 retry, permanent errors, token never in errors, severity floor, rate limit + suppressed count), test button via API (internal/api TestAlertsAPI); live Telegram/Discord delivery pending (X)
 - [x] `PL-OBS-007` System page — M9/M10 — ✅ tested: internal/api TestSystemConnectionsAndRuntime, TestCertificates; e2e smoke (server stats, connections, certificates)
 - [x] `PL-OBS-008` Alloy — M10 — ✅ verified locally: alloy v1.20.1 in the dev stack scrapes pulsed (`prometheus.scrape.pulsed` target `up`); reference config `deploy/examples/config.alloy` passes `alloy fmt`; VPS run pending (M14)
+
+#### PL-STATE — States (ADR-0043)
+
+- [ ] `PL-STATE-001` Definitions and naming — M17 — planned (S3)
+- [ ] `PL-STATE-002` Storage — M17 — planned (S3)
+- [ ] `PL-STATE-003` Engine — M17 — planned (S4)
+- [ ] `PL-STATE-004` Expression sandbox — M17 — planned (S2)
+- [ ] `PL-STATE-005` Backfill — M17 — planned (S5)
+- [ ] `PL-STATE-006` TTL — M17 — planned (S4)
+- [ ] `PL-STATE-007` Protected read — M17 — planned (S6)
+- [ ] `PL-STATE-008` Public read — M17 — planned (S6)
+- [ ] `PL-STATE-009` Change notifications — M17 — planned (S4)
+- [ ] `PL-STATE-010` Admin API, permissions, audit — M17 — planned (S7)
+- [ ] `PL-STATE-011` Dashboard — M17 — planned (S8)
+- [ ] `PL-STATE-012` Metrics — M17 — planned (S4–S7)
+- [ ] `PL-STATE-013` Reducers — M17 — planned (S4)
+- [ ] `PL-STATE-014` Windows — M17 — planned (S4W)
+- [ ] `PL-STATE-015` Decay ticks — M17 — planned (S4W)
+- [ ] `PL-STATE-016` Window rebuild — M17 — planned (S5)
+- [ ] `PL-STATE-017` Change events in EVENTS — M17 — planned (S4)
+- [ ] `PL-STATE-018` Limits — M17 — planned (S3, S4W)
 
 #### PL-BAK — Backups
 

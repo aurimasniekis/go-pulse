@@ -27,6 +27,7 @@
 | PL-BAN | U (windows, escalation, never-ban) + I (advisory → ban) + Linux-only nft test (privileged container) + X |
 | PL-HOOK | U (GitHub/Stripe doc vectors, HMAC, tolerance) + I (dispatcher retries against httptest, SSRF dialer) |
 | PL-OBS | U (route labels, notifier payloads/limits/secrecy, rule validation) + I (alert transitions on SQLite, alert events on NATS, /metrics scrape of a running app) + E (Alerts and System pages) + X (live Telegram/Discord) |
+| PL-STATE | U (expression sandbox limits with one test each and a fuzz target, `coverFilters` tables incl. the 256-subject cap, §4.1 semantics and the four value shapes as tables, never-expiring `state` grant scope (incl. `pulse` as first token refused), change-event coalescing, limits from config) + I (embedded NATS: exactly once over crash and restart, backfill and catch-up hand-over with concurrent publishes, TTL, reconfiguration, ticks with a fake clock, `_sys.state` and `evt.pulse.state.changed` publishing after commit incl. re-publish after a crash, the `evt.pulse.state.>` publish deny for clients, HTTP publish and the request bridge, `_sys.state.` subscribe-only grants, crash injection between a pending event window and a tick, TTL sweep or reset, no catch-up tick before the backlog is drained, a catch-up over the 200 000 cap keeping the newest events; the read matrix (design §6.3: state × no header, invalid token, valid token without grant, with grant × switch) with headers and byte-identical 404s) + S (tick latency and memory at the default limits) + E (States page, `state` token grant, public read) |
 | PL-BAK | R (restore drill incl. timestamp preservation: TestRestoreDrill) + I (pipeline on an in-memory store: dedupe, GFS, tamper, wrong identity) + Docker S3 test against SeaweedFS (`make test-s3`) + E (Backups page) |
 | PL-UI | U (vitest) + E (Playwright smoke for every page) |
 | PL-SDK | U (conformance) + I (interop e2e) |
@@ -39,5 +40,5 @@
 - Every bug fix adds a regression test.
 - Tests that issue `$SYS.REQ.SERVER.<id>.RELOAD` run a real `nats-server` subprocess built from the version pinned in
   `go.mod` (`natstest.Options{Process: true}`): the embedded server has an internal data race during config reload with
-  the full resolver (nats-server 2.15.3, `diffOptions` vs. `DirJWTStore` expiry), which `-race` reports.
+  the full resolver (nats-server 2.15.1, `diffOptions` vs. `DirJWTStore` expiry), which `-race` reports.
 - `go test -race` must pass; goroutine leaks in long-running components are checked with `goleak` where feasible.

@@ -102,7 +102,10 @@ on the public hostname.
 - Format `pulse_<prefix>_<secret>`. Only a hash is stored; the token is shown once. The prefix identifies it in the UI
   and the audit log.
 - **Source networks**: limit a token to IPs or CIDRs (`198.51.100.7`, `203.0.113.0/24`). Empty means any.
-- Tokens expire and can be revoked. Last use time and address are shown.
+- Tokens expire (365 days by default) and can be revoked. Last use time and address are shown.
+- **Never expires** is available for narrow publisher tokens (phones, IoT devices): publish grants only, and every subject must start with the literal tokens `evt.<domain>.<entity>`, have at least 4 tokens and contain no `>` (a `*` is allowed only from the 4th token on, as in `evt.phone.shortcut.*`). Such a token shows
+  **Never** as its expiry and stays active until revoked, so add source networks where the device has a stable address
+  and revoke it when the device is lost. Any other grants make the option unavailable.
 - A missing or invalid token gets 401 and counts toward a [ban](/operators/bans) for that address. A valid token without
   the grant gets 403 (no ban).
 

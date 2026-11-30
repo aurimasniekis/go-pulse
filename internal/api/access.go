@@ -252,7 +252,8 @@ type TokenInput struct {
 	Description   string           `json:"description,omitempty" maxLength:"512"`
 	Grants        []natsauth.Grant `json:"grants,omitempty" maxItems:"64" doc:"publish, subscribe or request"`
 	CIDRs         []string         `json:"cidrs,omitempty" maxItems:"32"`
-	ExpiresInDays int              `json:"expires_in_days,omitempty" minimum:"0" maximum:"3650"`
+	ExpiresInDays int              `json:"expires_in_days,omitempty" minimum:"0" maximum:"3650" doc:"0 = 365 days"`
+	NeverExpires  bool             `json:"never_expires,omitempty" doc:"No expiry; the token stays active until revoked. Exclusive with expires_in_days. Only publish grants on subjects starting with literal evt.<domain>.<entity>, with at least 4 tokens, no '>' and '*' only from the 4th token, qualify (422 otherwise)."`
 }
 
 func registerTokens(api huma.API, d *Deps) {
@@ -274,7 +275,7 @@ func registerTokens(api huma.API, d *Deps) {
 			}
 		}, error) {
 			t, secret, err := d.Tokens.Create(ctx, tokens.CreateInput{Name: in.Body.Name, Description: in.Body.Description, Grants: in.Body.Grants,
-				CIDRs: in.Body.CIDRs, ExpiresIn: days(in.Body.ExpiresInDays)}, d.actor(ctx))
+				CIDRs: in.Body.CIDRs, ExpiresIn: days(in.Body.ExpiresInDays), NeverExpires: in.Body.NeverExpires}, d.actor(ctx))
 			if errors.Is(err, tokens.ErrInvalid) {
 				return nil, huma.Error422UnprocessableEntity(err.Error())
 			}

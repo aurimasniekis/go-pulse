@@ -2,6 +2,7 @@ package tokens
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -86,5 +87,105 @@ func TestExpiryAndValidation(t *testing.T) {
 	}
 	if _, _, err := s.Create(ctx, CreateInput{Name: "short"}, audit.System); !errors.Is(err, ErrInvalid) {
 		t.Fatal("duplicate name accepted")
+	}
+}
+
+// TestNeverExpires: a narrow publish-only token can be created without expiry; it authenticates with the clock far in
+// the future, cannot be deleted while active, and revocation still works (ADR-0042).
+func TestNeverExpires(t *testing.T) {
+	s := svc(t)
+	ctx := context.Background()
+	grants := []natsauth.Grant{{Action: natsauth.ActPublish, Subject: "evt.car.driving.*"}, {Action: natsauth.ActPublish, Subject: "evt.car.driving.started.home"}}
+	tok, secret, err := s.Create(ctx, CreateInput{Name: "phone", Grants: grants, NeverExpires: true}, audit.System)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !tok.NeverExpires || !tok.ExpiresAt.IsZero() || tok.Status != "active" {
+		t.Fatalf("created %+v", tok)
+	}
+	var exp sql.NullInt64
+	if err := s.db.R().QueryRowContext(ctx, "SELECT expires_at FROM http_tokens WHERE id = ?", tok.ID).Scan(&exp); err != nil || exp.Valid {
+		t.Fatalf("stored expires_at %v %v", exp, err)
+	}
+	s.now = func() time.Time { return time.Now().AddDate(200, 0, 0) }
+	got, err := s.Authenticate(ctx, secret, "203.0.113.7")
+	if err != nil || got.ID != tok.ID || !got.NeverExpires || got.Status != "active" {
+		t.Fatalf("auth in 200 years: %+v %v", got, err)
+	}
+	if ts, _ := s.List(ctx); len(ts) != 1 || !ts[0].NeverExpires || ts[0].Status != "active" {
+		t.Fatalf("list %+v", ts)
+	}
+	if err := s.Delete(ctx, tok.ID, audit.System); !errors.Is(err, ErrActive) {
+		t.Fatalf("delete active never-expiring token: %v", err)
+	}
+	es, err := audit.List(ctx, s.db, audit.Filter{Action: "token.create", Target: tok.ID, Limit: 10})
+	if err != nil || len(es) != 1 || es[0].Details["never_expires"] != true {
+		t.Fatalf("audit %+v %v", es, err)
+	}
+	if err := s.Revoke(ctx, tok.ID, audit.System); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Authenticate(ctx, secret, "203.0.113.7"); !errors.Is(err, ErrUnauthenticated) {
+		t.Fatal("revoked never-expiring token authenticated")
+	}
+	if got, _ := s.Get(ctx, tok.ID); got.Status != "revoked" {
+		t.Fatalf("status %s", got.Status)
+	}
+	if err := s.Delete(ctx, tok.ID, audit.System); err != nil {
+		t.Fatalf("delete revoked: %v", err)
+	}
+
+	// An ordinary token keeps its default expiry.
+	plain, _, err := s.Create(ctx, CreateInput{Name: "plain", Grants: grants}, audit.System)
+	if err != nil || plain.NeverExpires || plain.ExpiresAt.Sub(s.now()) < DefaultExpiry-time.Minute || plain.ExpiresAt.Sub(s.now()) > DefaultExpiry {
+		t.Fatalf("plain %+v %v", plain, err)
+	}
+}
+
+// TestNeverExpiresScope: every rule of the qualifying scope is enforced on the server.
+func TestNeverExpiresScope(t *testing.T) {
+	s := svc(t)
+	ctx := context.Background()
+	pub := func(subj string) natsauth.Grant { return natsauth.Grant{Action: natsauth.ActPublish, Subject: subj} }
+	for _, subj := range []string{"evt.car.driving.started", "evt.car.driving.*", "evt.car.driving.*.x", "evt.a.b.*.*"} {
+		if err := CheckNeverExpiresScope([]natsauth.Grant{pub(subj)}); err != nil {
+			t.Errorf("%s refused: %v", subj, err)
+		}
+	}
+	// CheckNeverExpiresScope validates the grants itself, so a malformed one is refused rather than panicking or passing.
+	for name, g := range map[string]natsauth.Grant{
+		"unknown action": {Action: "bogus", Subject: "evt.car.driving.started"},
+		"empty subject":  {Action: natsauth.ActPublish, Subject: ""},
+		"bad subject":    {Action: natsauth.ActPublish, Subject: "evt..driving.started"},
+		"inbox subject":  {Action: natsauth.ActPublish, Subject: "_INBOX.a.b.c"},
+	} {
+		if err := CheckNeverExpiresScope([]natsauth.Grant{g}); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	for name, c := range map[string]struct {
+		grants    []natsauth.Grant
+		expiresIn time.Duration
+		want      string
+	}{
+		"no grants":         {nil, 0, "at least one publish grant"},
+		"subscribe grant":   {[]natsauth.Grant{pub("evt.car.driving.started"), {Action: natsauth.ActSubscribe, Subject: "evt.car.driving.started"}}, 0, "only have publish grants"},
+		"request grant":     {[]natsauth.Grant{{Action: natsauth.ActRequest, Subject: "evt.car.driving.started"}}, 0, "only have publish grants"},
+		"full wildcard":     {[]natsauth.Grant{pub("evt.>")}, 0, "'>'"},
+		"tail wildcard":     {[]natsauth.Grant{pub("evt.car.driving.>")}, 0, "'>'"},
+		"domain wildcard":   {[]natsauth.Grant{pub("evt.*.driving.started")}, 0, "literal evt.<domain>.<entity>"},
+		"entity wildcard":   {[]natsauth.Grant{pub("evt.car.*.started")}, 0, "literal evt.<domain>.<entity>"},
+		"all wildcards":     {[]natsauth.Grant{pub("evt.*.*.*")}, 0, "literal evt.<domain>.<entity>"},
+		"not under evt":     {[]natsauth.Grant{pub("_sys.alert.x.y")}, 0, "literal evt.<domain>.<entity>"},
+		"three tokens":      {[]natsauth.Grant{pub("evt.car.driving")}, 0, "at least 4 tokens"},
+		"both expiry kinds": {[]natsauth.Grant{pub("evt.car.driving.started")}, 24 * time.Hour, "mutually exclusive"},
+	} {
+		_, _, err := s.Create(ctx, CreateInput{Name: "n", Grants: c.grants, ExpiresIn: c.expiresIn, NeverExpires: true}, audit.System)
+		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if ts, _ := s.List(ctx); len(ts) != 0 {
+		t.Fatalf("refused tokens stored: %+v", ts)
 	}
 }

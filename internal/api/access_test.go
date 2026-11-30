@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 )
 
 func auditCount(t *testing.T, h *harness, action, target string) int {
@@ -140,5 +141,79 @@ func TestDeleteToken(t *testing.T) {
 	}
 	if resp, body := do(t, http.MethodDelete, base+"/tokens/"+id2, "", csrfH); resp.StatusCode != http.StatusNoContent {
 		t.Fatalf("delete expired token: %d %s", resp.StatusCode, body)
+	}
+}
+
+// TestNeverExpiringToken: never_expires creates a narrow publish-only token without expiry; requests outside the
+// qualifying scope get 422 and existing defaults are unchanged.
+func TestNeverExpiringToken(t *testing.T) {
+	h := newHarness(t)
+	base := h.admin.URL + AdminPrefix
+	resp, body := do(t, http.MethodPost, base+"/tokens", `{"name":"phone","grants":[{"action":"publish","subject":"evt.ing.phone.*"}],"never_expires":true}`, csrfH)
+	if resp.StatusCode != http.StatusCreated || !strings.Contains(body, `"never_expires":true`) || strings.Contains(body, `"expires_at"`) {
+		t.Fatalf("create: %d %s", resp.StatusCode, body)
+	}
+	var out struct {
+		Token struct {
+			ID string `json:"id"`
+		} `json:"token"`
+		Secret string `json:"secret"`
+	}
+	_ = json.Unmarshal([]byte(body), &out)
+	if resp, body := do(t, "POST", h.public.URL+PublicPrefix+"/publish/evt.ing.phone.unlocked", "x", bearer(out.Secret, nil)); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("publish: %d %s", resp.StatusCode, body)
+	}
+	if resp, _ := do(t, "POST", h.public.URL+PublicPrefix+"/publish/evt.ing.other.unlocked", "x", bearer(out.Secret, nil)); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("publish outside the grant: %d", resp.StatusCode)
+	}
+	if _, body := do(t, http.MethodGet, base+"/tokens", "", nil); !strings.Contains(body, `"never_expires":true`) || !strings.Contains(body, `"status":"active"`) {
+		t.Fatalf("list: %s", body)
+	}
+	if resp, _ := do(t, http.MethodDelete, base+"/tokens/"+out.Token.ID, "", csrfH); resp.StatusCode != http.StatusPreconditionFailed {
+		t.Fatalf("delete active never-expiring token: %d", resp.StatusCode)
+	}
+	if resp, _ := do(t, http.MethodPost, base+"/tokens/"+out.Token.ID+"/revoke", "", csrfH); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("revoke: %d", resp.StatusCode)
+	}
+	if resp, _ := do(t, "POST", h.public.URL+PublicPrefix+"/publish/evt.ing.phone.unlocked", "x", bearer(out.Secret, nil)); resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("revoked token: %d", resp.StatusCode)
+	}
+
+	for name, c := range map[string]struct{ body, want string }{
+		"subscribe grant": {`[{"action":"subscribe","subject":"evt.ing.phone.x"}]`, "only have publish grants"},
+		"request grant":   {`[{"action":"request","subject":"evt.ing.phone.x"}]`, "only have publish grants"},
+		"full wildcard":   {`[{"action":"publish","subject":"evt.ing.>"}]`, "may not contain '>'"},
+		"wildcard 1-3":    {`[{"action":"publish","subject":"evt.*.phone.x"}]`, "must start with literal"},
+		"three tokens":    {`[{"action":"publish","subject":"evt.ing.phone"}]`, "at least 4 tokens"},
+		"no grants":       {`[]`, "at least one publish grant"},
+	} {
+		resp, body := do(t, http.MethodPost, base+"/tokens", `{"name":"bad","never_expires":true,"grants":`+c.body+`}`, csrfH)
+		if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, c.want) {
+			t.Errorf("%s: %d %s", name, resp.StatusCode, body)
+		}
+	}
+	resp, body = do(t, http.MethodPost, base+"/tokens", `{"name":"bad","never_expires":true,"expires_in_days":30,"grants":[{"action":"publish","subject":"evt.ing.phone.x"}]}`, csrfH)
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "mutually exclusive") {
+		t.Fatalf("both fields: %d %s", resp.StatusCode, body)
+	}
+
+	// Defaults unchanged: 365 days without never_expires, at most 3650 days.
+	resp, body = do(t, http.MethodPost, base+"/tokens", `{"name":"plain","grants":[{"action":"publish","subject":"evt.ing.>"}]}`, csrfH)
+	var plain struct {
+		Token struct {
+			ExpiresAt    time.Time `json:"expires_at"`
+			NeverExpires bool      `json:"never_expires"`
+		} `json:"token"`
+	}
+	_ = json.Unmarshal([]byte(body), &plain)
+	if left := time.Until(plain.Token.ExpiresAt); resp.StatusCode != http.StatusCreated || plain.Token.NeverExpires || left < 364*24*time.Hour || left > 366*24*time.Hour {
+		t.Fatalf("default expiry: %d %s", resp.StatusCode, body)
+	}
+	if resp, _ := do(t, http.MethodPost, base+"/tokens", `{"name":"long","expires_in_days":3651,"grants":[{"action":"publish","subject":"evt.ing.>"}]}`, csrfH); resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("3651 days: %d", resp.StatusCode)
+	}
+	var n int
+	if err := h.db.R().QueryRow("SELECT COUNT(*) FROM audit WHERE action = 'token.create' AND target = ? AND details LIKE '%\"never_expires\":true%'", out.Token.ID).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("audit entry with the flag: %d %v", n, err)
 	}
 }

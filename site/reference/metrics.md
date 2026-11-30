@@ -35,6 +35,8 @@ The public listener has its own liveness routes, `GET /healthz` and `GET /api/v1
 | `pulse_notifications_total` | counter | `notifier`, `result`: `sent`, `failed`, `suppressed` |
 | `pulse_certificate_not_after_timestamp_seconds` | gauge | `certificate` |
 | `pulse_acme_attempts_total` | counter | `result`: `ok`, `error` |
+| `pulse_state_eval_slow_total` | counter | — (state expression evaluations that took longer than 25 ms) |
+| `pulse_state_eval_aborted_total` | counter | `reason`: `cost` (the evaluation's cost budget ran out), `deadline` (the 40 ms time limit) |
 | `pulse_backups_total` | counter | `result`: `ok`, `failed` |
 | `pulse_backup_uploaded_bytes_total` | counter | — (encrypted bytes, after deduplication) |
 | `pulse_tail_sessions` | gauge | — |
