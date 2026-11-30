@@ -19,6 +19,10 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   `verified` for these subjects, and the new metric `pulse_state_events_unverified_total{via}` with the built-in alert
   `state_unverified` reports failures. The public keys are at `GET /api/admin/v1/states/keys` (new permission
   `states.read`, held by every role). The Go SDK adds `pulse.VerifyStateChange` and the `statesig` package.
+- The Go SDK verifies state change events by default: a subscription drops every message under `evt.pulse.state.>`
+  whose signature does not verify and reports it to `OnError` as `pulse.ErrStateUnverified`. Supply the keys with
+  `pulse.StateKeys` or `pulse.StateKeysFunc` (with `pulse.FetchStateKeys` for `GET /api/admin/v1/states/keys`);
+  `pulse.UnverifiedStateChanges()` opts out. Without keys these events are not delivered.
 
 ### Changed
 - A client can now hold up to 256 grants (was 64), in the API and the OpenAPI document, so a client with one durable

@@ -45,6 +45,7 @@ type subOptions struct {
 	maxDeliver int
 	onError    func(Event, error)
 	stream     string
+	state      stateVerify
 }
 
 // SubOption configures Subscribe.
@@ -78,6 +79,22 @@ func OnError(fn func(Event, error)) SubOption { return func(o *subOptions) { o.o
 
 // FromStream subscribes to another stream than the client's default.
 func FromStream(name string) SubOption { return func(o *subOptions) { o.stream = name } }
+
+// StateKeys supplies the public keys that verify state change events (see VerifyStateChange). A subscription verifies
+// every message on evt.pulse.state.> by default; the keys come from pulsed's GET /api/admin/v1/states/keys.
+func StateKeys(keys ...StateKey) SubOption {
+	return func(o *subOptions) { o.state.keys = append(o.state.keys, keys...) }
+}
+
+// StateKeysFunc is StateKeys with keys fetched on demand (for example with FetchStateKeys). The result is cached;
+// when a message does not verify, fn is called again (at most once a minute) so a rotated key is picked up.
+func StateKeysFunc(fn func(ctx context.Context) ([]StateKey, error)) SubOption {
+	return func(o *subOptions) { o.state.fetch = fn }
+}
+
+// UnverifiedStateChanges opts out of state change verification: events under evt.pulse.state.> reach the handler
+// whether or not their signature verifies. Only for tools that inspect or debug these events and don't act on them.
+func UnverifiedStateChanges() SubOption { return func(o *subOptions) { o.state.off = true } }
 
 // Subscription is a running subscription.
 type Subscription struct {
@@ -196,9 +213,19 @@ func (c *Client) Subscribe(ctx context.Context, filter string, h Handler, opts .
 		return nil, err
 	}
 	durable := o.durable != ""
+	sv := &o.state
 	cc, err := cons.Consume(func(m jetstream.Msg) {
 		e := toEvent(m)
-		herr := h(subCtx, e)
+		var herr error
+		if verr := sv.check(subCtx, e); verr != nil {
+			// A copy that does not verify is dropped: acked (durable) so it is not redelivered, and reported.
+			report(e, verr)
+			if durable {
+				_ = m.Ack()
+			}
+			return
+		}
+		herr = h(subCtx, e)
 		if !durable {
 			if herr != nil {
 				report(e, herr)

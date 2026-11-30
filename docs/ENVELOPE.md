@@ -50,6 +50,17 @@ sub, err := c.Subscribe(ctx, "evt.home.>", pulse.Handle(func(ctx context.Context
 }), pulse.Since(time.Now().Add(-24*time.Hour)))
 ```
 
+State change events (`evt.pulse.state.>`) are signed by pulsed, and the Go SDK verifies them by default: a
+subscription delivers only those that verify and reports the rest to `OnError` as `pulse.ErrStateUnverified`. Without
+keys it delivers none of them.
+
+```go
+keys, err := pulse.FetchStateKeys(ctx, nil, "https://events.example.com", adminToken) // GET /api/admin/v1/states/keys
+sub, err := c.Subscribe(ctx, "evt.pulse.state.changed.>", handler, pulse.StateKeys(keys...))
+// or pulse.StateKeysFunc(fn) to fetch on demand (re-fetched, at most once a minute, when a message fails to verify);
+// pulse.UnverifiedStateChanges() opts out for tools that only inspect these events.
+```
+
 CLI:
 
 ```sh
