@@ -81,3 +81,36 @@ func TestReservedStateSubjects(t *testing.T) {
 		t.Errorf("subscribe grant on the change events: %d %s", resp.StatusCode, out)
 	}
 }
+
+// _sys.alert.> is subscribe-only: publish and request grants are refused (422) on tokens and clients, and the HTTP
+// publish and the request bridge refuse the subjects whatever the token's grants.
+func TestReservedAlertSubjects(t *testing.T) {
+	h := newHarness(t)
+	pub := h.public.URL + PublicPrefix
+	for _, a := range []string{"publish", "request", "reply"} {
+		g := `{"action":"` + a + `","subject":"_sys.alert.>"}`
+		if a != "reply" {
+			if resp, out := do(t, "POST", h.admin.URL+AdminPrefix+"/tokens", `{"name":"bad","grants":[`+g+`]}`, csrfH); resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(out, "subscribe-only") {
+				t.Errorf("token %s grant: %d %s", a, resp.StatusCode, out)
+			}
+		}
+		if resp, out := do(t, "POST", h.admin.URL+AdminPrefix+"/clients", `{"name":"bad","grants":[`+g+`]}`, csrfH); resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(out, "subscribe-only") {
+			t.Errorf("client %s grant: %d %s", a, resp.StatusCode, out)
+		}
+	}
+	if resp, out := do(t, "POST", h.admin.URL+AdminPrefix+"/tokens", `{"name":"reader","grants":[{"action":"subscribe","subject":"_sys.alert.>"}]}`, csrfH); resp.StatusCode != http.StatusCreated {
+		t.Errorf("subscribe grant: %d %s", resp.StatusCode, out)
+	}
+	if resp, out := do(t, "POST", h.admin.URL+AdminPrefix+"/clients", `{"name":"reader","grants":[{"action":"subscribe","subject":"_sys.alert.>"}]}`, csrfH); resp.StatusCode != http.StatusCreated {
+		t.Errorf("client subscribe grant: %d %s", resp.StatusCode, out)
+	}
+	wide := h.token(t, `{"name":"wide","grants":[{"action":"publish","subject":"evt.>"},{"action":"request","subject":"evt.>"}]}`)
+	for _, s := range []string{"_sys.alert.cert_expiry", "_sys.alert.a.b"} {
+		if resp, _ := do(t, "POST", pub+"/publish/"+s, "{}", bearer(wide, nil)); resp.StatusCode != http.StatusForbidden {
+			t.Errorf("publish %s: %d", s, resp.StatusCode)
+		}
+		if resp, _ := do(t, "POST", pub+"/request/"+s+"?timeout_ms=300", "x", bearer(wide, nil)); resp.StatusCode != http.StatusForbidden {
+			t.Errorf("request %s: %d", s, resp.StatusCode)
+		}
+	}
+}
