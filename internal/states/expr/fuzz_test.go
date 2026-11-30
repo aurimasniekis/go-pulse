@@ -2,6 +2,7 @@ package expr
 
 import (
 	"bytes"
+	"flag"
 	"math"
 	"runtime"
 	"strings"
@@ -22,21 +23,33 @@ func evalBound() time.Duration {
 // refNsPerUnit is the cost of the reference workload (a plain loop, see slowdown) on the reference node.
 const refNsPerUnit = 0.7
 
+// maxSlowdown caps the scaling of the bound for an instrumented fuzz run.
+const maxSlowdown = 3.0
+
 var (
 	slowdownOnce  sync.Once
-	slowdownValue int64
+	slowdownValue float64
 )
 
-// slowdown is how many times slower than the reference node this process runs, as a whole number from 1 to 8. The
-// fuzzer's coverage instrumentation, parallel workers and a busy machine slow every operation alike, so it measures
-// the speed of a reference workload (count(1..60000, # > 0), a plain loop whose cost is one unit per step) in the same
-// process and scales the 50 ms bound by it. A gap in the cost model (an operation that takes much longer per charged
+// fuzzing reports whether this process is fuzzing (go test -fuzz), as opposed to running the seed corpus or the
+// plain tests: only a fuzzing process is instrumented for coverage.
+func fuzzing() bool {
+	fl := flag.Lookup("test.fuzz")
+	return fl != nil && fl.Value.String() != ""
+}
+
+// slowdown is how many times slower than the reference node this process runs, from 1 to maxSlowdown. Only a fuzzing
+// process is scaled (the race detector has its own wide bound); the plain tests and the seed corpus, which run
+// make test-cost, always get 1, so a gap in the cost model cannot hide behind a slow machine. The fuzzer's coverage
+// instrumentation and parallel workers slow every operation alike, so it measures the speed of a reference workload
+// (count(1..60000, # > 0), a plain loop whose cost is one unit per step) in the same process and scales the 50 ms
+// bound by it. A gap in the cost model (an operation that takes much longer per charged
 // unit than the loop) still fails, because the operation is then slow relative to the reference.
-func slowdown() int64 {
+func slowdown() float64 {
 	slowdownOnce.Do(func() {
 		slowdownValue = 1
-		if raceEnabled {
-			return // the race bound is already wide
+		if raceEnabled || !fuzzing() {
+			return // the race bound is already wide; a plain run is never scaled
 		}
 		e := newEval()
 		e.budget, e.limit = math.MaxUint64/2, time.Hour
@@ -52,7 +65,7 @@ func slowdown() int64 {
 			}
 			best = min(best, float64(time.Since(start).Nanoseconds())/float64(e.used))
 		}
-		slowdownValue = min(8, max(1, int64(math.Ceil(best/refNsPerUnit))))
+		slowdownValue = min(maxSlowdown, max(1, best/refNsPerUnit))
 	})
 	return slowdownValue
 }
@@ -147,7 +160,7 @@ func FuzzEval(f *testing.F) {
 			// A run that misses the bound is repeated after a forced GC, and the input fails only if every run misses:
 			// a pause or a busy machine is transient, while a real gap in the cost model (work the budget does not
 			// charge) is deterministic and misses every time.
-			bound := evalBound() * time.Duration(slowdown())
+			bound := time.Duration(float64(evalBound()) * slowdown())
 			best := time.Duration(1 << 62)
 			for attempt := range 4 {
 				if attempt > 0 {
