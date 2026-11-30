@@ -618,7 +618,8 @@
   threats T-30..T-38 in THREAT_MODEL (T-29 updated), obligations in TEST_STRATEGY, tasks S1–S12 in the design.
   The public read path does not ship before its read-matrix tests pass (S6). v0.1.8's release notes call out this
   change, including that existing `evt.>` subscribers, durables and outbound hooks start receiving
-  `evt.pulse.state.changed.*` (up to 86 400 events per day per busy state). The change events are accepted at the
+  `evt.pulse.state.changed.*` (up to 86 400 events per day per busy state); Go SDK subscribers receive them only
+  once they configure the signing keys (see the amendment below), other readers at once. The change events are accepted at the
   default because a state value derives only from `evt.>` events plus time (T-37). Ticks, TTL sweeps and resets
   flush the pending window with its checkpoint and wait until the engine is caught up, so exactly-once holds. The
   `_sys.alert.` grant gap (every action allowed) is pre-existing and tracked separately.
@@ -633,7 +634,19 @@
   - Readers verify: pulsed's outbound webhooks skip state change events that fail verification; the explorer and the
     tail return `verified` for these subjects; pulsed watches `evt.pulse.state.>` and `_sys.state.>` and counts
     failures (`pulse_state_events_unverified_total{via}`, built-in alert `state_unverified`); the Go SDK gains
-    `pulse.VerifyStateChange` (verification by default in typed handlers, and Python/TypeScript helpers, follow).
+    `pulse.VerifyStateChange`, and Python/TypeScript helpers follow.
+  - **The Go SDK verifies by default on every `Subscribe`** (typed handlers included), for `evt.pulse.state.>` and
+    `_sys.state.>`, on the message's own subject and headers. Keys come from `pulse.StateKeys` (pinned, the
+    recommended source for a remote client) or `pulse.StateKeysFunc` (e.g. `pulse.FetchStateKeys` with an admin
+    token holding `states.read`; prefetched at `Subscribe`, 10 s timeout, re-fetched only for an unknown key, at
+    most once a minute). With no keys configured these events are dropped silently and `pulse.ErrStateKeysMissing`
+    is reported once to `OnError`; so an existing SDK subscriber on `evt.>` starts receiving state change events
+    only once keys are configured. `pulse.UnverifiedStateChanges()` opts out (inspection tools). A durable
+    subscription terms an event that definitely fails (unsigned, malformed, bad signature). With `StateKeysFunc` it naks
+    one it cannot judge yet (unknown key, keys not fetchable) for redelivery with backoff; with a static `StateKeys` list
+    an unknown key is terminated and reported on every event, so pin the new key before pulsed rotates (rotation keeps
+    the old keys listed). An ordered subscription drops and reports both.
+    A public keys endpoint for remote clients is a separate follow-up.
   - Public keys: `GET /api/admin/v1/states/keys` under a new `states.read` permission (every role, as planned for the
     States admin API). Rotation keeps earlier public keys listed so history keeps verifying.
   - The reserved-subject publish deny and the grant, hook and filter refusals stay; nothing is relaxed.

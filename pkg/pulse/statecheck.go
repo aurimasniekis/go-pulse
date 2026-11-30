@@ -1,0 +1,145 @@
+package pulse
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+
+	"github.com/nats-io/nats.go"
+
+	"github.com/aurimasniekis/go-pulse/pkg/pulse/statesig"
+)
+
+// ErrStateUnverified is reported to OnError for a state change event that was not delivered because its signature is
+// missing, malformed or does not verify against the keys, or because the keys needed to check it could not be
+// obtained (a durable subscription redelivers the latter later). Test with errors.Is.
+var ErrStateUnverified = errors.New("pulse: state change event not verified")
+
+// ErrStateKeysMissing is reported to OnError once per subscription when state change events arrive but no keys are
+// configured (StateKeys, StateKeysFunc). Those events are dropped without a report each; supply keys, or opt out with
+// UnverifiedStateChanges.
+var ErrStateKeysMissing = errors.New("pulse: state change events dropped: no state keys configured (see StateKeys, StateKeysFunc, UnverifiedStateChanges)")
+
+// Variables only so tests can shorten the first two (SetStateKeyIntervals).
+var (
+	stateKeyRefresh = time.Minute      // earliest re-fetch after a successful fetch, when a key is unknown
+	stateKeyBackoff = 10 * time.Second // earliest new attempt after a failed fetch
+)
+
+const stateKeyTimeout = 10 * time.Second // bound on one fetch
+
+// stateAction is what a subscription does with a message after its check.
+type stateAction int
+
+const (
+	stateDeliver stateAction = iota // hand it to the handler
+	stateDrop                       // definite failure: never deliver (durable: term)
+	stateRetry                      // transient failure: not deliverable now (durable: nak with delay)
+)
+
+// stateVerify holds the verification settings and key cache of one subscription.
+type stateVerify struct {
+	keys  []StateKey
+	fetch func(ctx context.Context) ([]StateKey, error)
+	off   bool
+
+	now         func() time.Time // time.Now unless a test sets it
+	missingOnce sync.Once
+
+	mu      sync.Mutex // guards the fields below; never held across a fetch
+	fetched []StateKey
+	last    time.Time // last successful fetch
+	retryAt time.Time // no fetch before this (failure backoff, or another fetch in flight)
+}
+
+func (s *stateVerify) clock() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
+// check classifies one message. The error, when set, is what to report; a nil error with stateDrop is a silent drop.
+// subject and h are the message's own (m.Subject(), m.Headers()), not rebuilt from the decoded envelope.
+func (s *stateVerify) check(ctx context.Context, subject string, h nats.Header, data []byte) (stateAction, error) {
+	if s.off || !statesig.Covered(subject) {
+		return stateDeliver, nil
+	}
+	if len(s.keys) == 0 && s.fetch == nil {
+		var first error
+		s.missingOnce.Do(func() { first = ErrStateKeysMissing })
+		return stateDrop, first
+	}
+	keys, fetchErr := s.keysFor(ctx, false)
+	err := statesig.Verify(subject, h, data, keys)
+	if s.fetch != nil && errors.Is(err, statesig.ErrUnknownKey) {
+		// Unknown key (possibly rotated): re-fetch, within the bounds of keysFor. Only this case re-fetches.
+		var ferr error
+		if keys, ferr = s.keysFor(ctx, true); fetchErr == nil {
+			fetchErr = ferr
+		}
+		err = statesig.Verify(subject, h, data, keys)
+	}
+	switch {
+	case err == nil:
+		return stateDeliver, nil
+	case s.fetch != nil && errors.Is(err, statesig.ErrUnknownKey):
+		// The key may appear at the next fetch; a failed fetch is the same situation.
+		if fetchErr != nil {
+			return stateRetry, fmt.Errorf("%w: %s: %w (state keys: %w)", ErrStateUnverified, subject, err, fetchErr)
+		}
+		return stateRetry, fmt.Errorf("%w: %s: %w", ErrStateUnverified, subject, err)
+	}
+	return stateDrop, fmt.Errorf("%w: %s: %w", ErrStateUnverified, subject, err)
+}
+
+// keysFor returns the static keys plus the fetched ones. It fetches when nothing has been fetched yet, or, with
+// refresh, when the last successful fetch is at least stateKeyRefresh old; after a failed fetch it waits
+// stateKeyBackoff first. The error is the failure of a fetch made now, or the one still in backoff.
+func (s *stateVerify) keysFor(ctx context.Context, refresh bool) ([]StateKey, error) {
+	if s.fetch == nil {
+		return s.keys, nil
+	}
+	now := s.clock()
+	s.mu.Lock()
+	due := now.After(s.retryAt) || now.Equal(s.retryAt)
+	if due && !s.last.IsZero() {
+		due = refresh && now.Sub(s.last) >= stateKeyRefresh
+	}
+	if due {
+		s.retryAt = now.Add(stateKeyBackoff) // claim the fetch so a concurrent caller does not repeat it
+	}
+	s.mu.Unlock()
+
+	var ferr error
+	if due {
+		fctx, cancel := context.WithTimeout(ctx, stateKeyTimeout)
+		ks, err := s.fetch(fctx)
+		cancel()
+		s.mu.Lock()
+		if err == nil {
+			s.fetched, s.last, s.retryAt = ks, s.clock(), time.Time{}
+		} else {
+			s.retryAt = s.clock().Add(stateKeyBackoff)
+			ferr = err
+		}
+		s.mu.Unlock()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if ferr == nil && s.last.IsZero() && !due {
+		ferr = errors.New("pulse: state keys not fetched yet (retrying)")
+	}
+	return append(append([]StateKey(nil), s.keys...), s.fetched...), ferr
+}
+
+// prefetch loads the keys when the subscription starts, so the first events find them. A failure is not fatal: it
+// starts the backoff and the keys are fetched again when they are needed.
+func (s *stateVerify) prefetch(ctx context.Context) {
+	if s.off || s.fetch == nil {
+		return
+	}
+	_, _ = s.keysFor(ctx, false)
+}

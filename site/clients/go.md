@@ -84,6 +84,9 @@ first. The filter must be under `evt.>` when subscribing to `EVENTS`.
 | `AckWait(d)` | Durable only: time before an unacknowledged event is redelivered (default 30 s). |
 | `MaxDeliver(n)` | Durable only: limit redeliveries (default unlimited). |
 | `OnError(fn)` | Receives handler errors, decode failures and consumer errors. Default: ignored. |
+| `StateKeys(keys...)` | Pin the public keys that verify state change events (`evt.pulse.state.>`). Every subscription verifies them; without keys they are dropped and `ErrStateKeysMissing` is reported once to `OnError`. Pin the new key before pulsed rotates (rotation keeps the old keys listed), or events signed with it are terminated and reported to OnError as ErrStateUnverified (wrapping statesig.ErrUnknownKey). |
+| `StateKeysFunc(fn)` | Keys from a function (for example `FetchStateKeys`); fetched at `Subscribe`, re-fetched only for an unknown key, at most once a minute. |
+| `UnverifiedStateChanges()` | Opt out of verification, for tools that only inspect state change events. |
 | `FromStream(name)` | Subscribe to another stream than the client's default (the grant must name it). |
 
 **Without `Durable`**, the subscription is an ordered consumer: in order, no acknowledgements, recreated automatically
@@ -96,6 +99,8 @@ after a reconnect. Nothing is kept on the server when the tool stops; the next s
 - `pulse.Terminal(err)` (and decode failures from `Handle`) terminates it: no redelivery, reported to `OnError`;
 - `Since`, `FromSeq` and `OnlyNew` only apply the first time the consumer is created. Later subscriptions resume
   from the stored position.
+
+With `StateKeysFunc`, a key fetch that keeps failing leaves a state change event with an unknown key unacknowledged and redelivering, so it is parked rather than terminated. On a durable whose filter is mixed (for example `evt.>`), set `MaxDeliver` or use a narrower filter so parked events are not redelivered indefinitely.
 
 `sub.Stop()` stops delivery at once; a durable keeps its position. An event delivered while `Stop` is in progress is
 not acked, so the server redelivers it only after AckWait. `sub.Drain(ctx)` is the graceful alternative: it stops
