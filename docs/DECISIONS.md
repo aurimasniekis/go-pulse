@@ -528,6 +528,7 @@
 
 - **Status:** accepted (operator decision, 2026-11-30, option A of the never-expiring-token question). Weakens PL-ING-001
   ("bearer tokens with grants, expiry and optional source CIDRs") for tokens that opt in and stay inside a narrow scope.
+  Extended by ADR-0043: narrow `state` read grants also qualify.
 - **Context:** phone and IoT publishers (e.g. iOS Shortcuts automations, small sensors) hold an HTTP token in a place that
   is awkward to update: every rotation means editing each device or automation by hand. With a mandatory expiry (at most
   3650 days) such tokens either expire unnoticed, silently dropping events, or are created with the maximum lifetime
@@ -554,6 +555,69 @@
   grants on narrow subjects, revocation (immediate on the next request), the 401 ban detector against guessing, optional
   source CIDRs, last-use time and address on the token, and the audit log. Consumers of those subjects should treat
   them as coming from a device-class publisher. Documented in THREAT_MODEL T-29.
+
+### ADR-0043 — States: event-derived values with protected and public HTTP reads — **security-relevant change**
+
+- **Status:** accepted (operator decision, 2026-11-30, on the design in `docs/design/states.md`: the recommended
+  defaults for its open questions, except the three changes A, B and C below). Weakens PL-ING-007 (every public API
+  route needs a token) for public state reads, and ADR-0042 / PL-ING-001 (never-expiring tokens are publish-only) for
+  narrow `state` read grants; makes state values readable from `EVENTS`.
+- **Context:** the operator wants to answer questions like "am I driving right now?" or "how many spaces are active?"
+  with one plain HTTP `GET`, from widgets, Shortcuts and scripts, either for anyone or for token holders. Nothing in
+  Pulse serves a last value over HTTP: replay is oldest first, `$KV.>` is denied to clients and tokens, and the values
+  wanted are derived (counters, aggregates over the last X minutes) rather than stored events.
+- **Decision:**
+  - A **state** is a named value (`car.driving`; 1–4 tokens of `[a-z0-9_-]+`, `pulse.` reserved) that pulsed derives
+    from events matching 1–8 filters under `evt.>`, with sandboxed expr-lang rules (`set`, `clear`, `value`) over the
+    event, the previous value (reducers) and up to 4 sliding windows of 60 buckets each (count, sum, min, max, avg,
+    distinct over 1 min … 7 d) that decay at bucket boundaries without new events. TTL, backfill (`last`, `replay`,
+    `none`) and window rebuilds keep it consistent.
+  - Definitions, values, window buckets and the engine checkpoint live in **SQLite** (migration 0011, ADR-0024 holds).
+    One ordered consumer on `EVENTS` evaluates every state; values and checkpoint commit in one transaction, so
+    evaluation is exactly once and deterministic over crashes and restarts.
+  - **Reads:** `GET /api/v1/states/{name}` and `…/{name}/value` on the public listener, answered from memory.
+    *Protected* states need an HTTP token with a new grant action **`state`**, whose subject is one state name or a
+    pattern with NATS wildcards, like publish grants (**operator decision A**); a valid token without a matching grant
+    gets 404. *Public* states are readable **without a token**, only while the server runs with
+    `PULSE_STATES_PUBLIC=true` (default false) and the state is marked public (re-authentication to set); misses are
+    identical 404s, a dedicated 2 req/s per-IP limit applies, and responses are `no-store` for every cache.
+    `state` grants are valid on HTTP tokens only and do not change NATS permissions.
+  - **Never-expiring tokens** (ADR-0042) may also carry narrow `state` grants (**operator decision A**): a literal
+    state name, or a pattern without `>` of at least 2 tokens whose first token is literal (`car.*`). The publish rule
+    is unchanged (literal `evt.<domain>.<entity>` prefix, at least 4 tokens, no `>`); `subscribe`, `request` and
+    every other action still disqualify the token. A token with only narrow `state` grants qualifies.
+  - **Change announcements:** every committed change is published on core NATS as `_sys.state.<name>`
+    (`pulse.state.changed.v1`, not stored; `_sys.state.>` becomes grantable for `subscribe`), and, for states with
+    `change_events` on (the default), **also stored in `EVENTS`** as `evt.pulse.state.changed.<name>` with the same
+    versioned type and document (**operator decision B**), at most once per state per second (coalesced to the latest
+    value), with `Nats-Msg-Id` `state-<id>-<revision>` and a re-publish of the latest value after a crash. Ordinary
+    `subscribe` grants, hooks, replay and backups see them. `evt.pulse.state.>` is reserved for pulsed: fixed publish
+    deny for every client, 403 on HTTP publish, refused as a grant, hook or state filter subject; the engine skips it,
+    so there is no feedback loop.
+  - **Limits:** `PULSE_STATES_MAX` states, **4096 by default** (1 … 16 384, **operator decision C**), and
+    `PULSE_STATES_MAX_WINDOWS` windows in total, 1 024 by default, with 8 filters, 4 KiB values and 4 windows per
+    state, 256 distinct keys per window, expression limits (2 KiB source, 256 nodes, a VM memory budget, `now` and
+    `repeat` disabled, literal regular expressions only, 64 KiB payload parse cap). Worst case at the defaults about
+    92 MiB (64 MiB values and programs, 28 MiB windows), inside the pulsed memory budget; reported as metrics.
+  - Admin API (`states.read`/`states.write`), dashboard page, Terraform resource; every definition change is audited
+    with its full expressions.
+- **What it weakens and what holds:** PL-ING-007 gains an exception for public state reads. PL-ING-001 / ADR-0042 gain
+  `state` read grants on never-expiring tokens: a leaked one now also discloses the states it names, forever until
+  revoked (still no events, requests or wide publishing). Protected state values become readable by `EVENTS` readers
+  whose grants cover `evt.pulse.state.changed.<name>`, unless the state turns `change_events` off. G-1 holds: NATS
+  permissions change only by the opt-in `_sys.state` subscribe grant and the new `evt.pulse.state.>` publish deny. G-5
+  and G-6 hold (the routes sit behind AOP and the real-IP rules). "No anonymous dashboard" is unaffected.
+- **Alternatives:** protected reads only (the operator wants public reads); a separate hostname or a Cloudflare Worker
+  for public states (more infrastructure, same exposure); a KV bucket through the WebSocket proxy (weakens the `$KV.>`
+  deny for every client); expiring tokens only for state readers (the devices in question cannot rotate); change
+  notifications on core NATS only (the operator wants stored, replayable changes); a fixed limit of 100 states (too low
+  for the operator's use).
+- **Consequences:** a public state discloses its value and its transition times to anyone and is as trustworthy as its
+  publishers; a public count also discloses the event rate on its subjects. Change events add up to
+  `PULSE_STATES_MAX` events per second to `EVENTS` in the worst case. Requirements PL-STATE-001..018 in GOAL,
+  threats T-30..T-38 in THREAT_MODEL (T-29 updated), obligations in TEST_STRATEGY, tasks S1–S12 in the design.
+  The public read path does not ship before its read-matrix tests pass (S6), and v0.1.8's release notes call out this
+  change.
 
 ## 2. Open review items
 

@@ -20,7 +20,7 @@ operator ──ssh -L / sign-in──▶ admin UI ──────────
 The product is the `pulsed` server (NATS bootstrap, API, embedded dashboard, rollups, edge TLS, bans, webhooks,
 backups, alerts), the `pulse` CLI, and SDKs for Go, Python and TypeScript. It ships as one distroless container image
 plus the official NATS image. Events live in NATS JetStream. pulsed's own state (clients, tokens, webhooks, bans, audit,
-alerts, rollups, subject index, settings, backup catalog) lives in a local SQLite database owned by pulsed.
+alerts, rollups, subject index, states, settings, backup catalog) lives in a local SQLite database owned by pulsed.
 
 ## 2. Scope
 
@@ -41,6 +41,9 @@ In scope for v1.0:
 11. SDKs (Go, Python, TypeScript for node and browser) and the `pulse` CLI.
 12. Packaging: multi-arch distroless image on GHCR, CI with security scanning, SBOM and provenance, a dev compose stack,
     and a documented env/secret contract for the deployment repository.
+13. States (ADR-0043): named values derived from events by sandboxed expr-lang rules, reducers and time-windowed
+    aggregates, readable over HTTP (protected with a `state` grant, or public), announced on `_sys.state.<name>` and
+    stored as change events in `EVENTS`.
 
 ## 3. Non-goals (v1.0)
 
@@ -101,7 +104,8 @@ TB-9 host root ↔ data volume (SQLite, NATS store) and master key · TB-10 bana
 | Untyped event | An event without `ce-type`, e.g. from raw `nats pub`. Accepted and shown as "untyped". |
 | Client | A tool identity in the APP account: one NATS user JWT plus grants, metadata and status. |
 | Grant | A permission statement on a client: action (`publish`, `subscribe`, `request`, `reply`, `durable`, `blobs`) × subject pattern. |
-| HTTP token | A bearer token for the public HTTP API, scoped by grants like a client. |
+| HTTP token | A bearer token for the public HTTP API, scoped by grants like a client, plus `state` read grants (ADR-0043). |
+| State | A named value pulsed derives from events with set/clear/value rules, reducers and windows, stored in SQLite and readable over HTTP; public or protected (ADR-0043). |
 | Inbound hook | A named endpoint `/hooks/<name>` with a verifier that publishes verified requests to a subject. |
 | Outbound hook | A subscription (subject filter → URL) that delivers events with retries, HMAC signing and a delivery log. |
 | Rollup | Per-minute, per-hour and per-day counts by subject prefix and `ce-type`, stored in SQLite. |
@@ -227,13 +231,13 @@ Requirement IDs are stable: `PL-<AREA>-NNN`. They are never reused or renumbered
 
 | ID | Requirement |
 |---|---|
-| PL-ING-001 | **HTTP tokens.** The operator creates bearer tokens with grants, expiry and optional source CIDRs. The secret is shown once and stored as a SHA-256 hash with a prefix for identification. A token may be created without expiry only when it is publish-only and every subject starts with the literal `evt.<domain>.<entity>`, has at least 4 tokens and no `>` (ADR-0042); it stays active until revoked. |
+| PL-ING-001 | **HTTP tokens.** The operator creates bearer tokens with grants, expiry and optional source CIDRs. The secret is shown once and stored as a SHA-256 hash with a prefix for identification. A token may be created without expiry only when its grants are narrow: publish grants whose subjects start with the literal `evt.<domain>.<entity>`, have at least 4 tokens and no `>` (ADR-0042), and `state` read grants that are a literal state name or a pattern without `>` of at least 2 tokens with a literal first token (ADR-0043, PL-STATE-007); it stays active until revoked. |
 | PL-ING-002 | **Publish.** `POST /api/v1/publish/{subject}` publishes the body with envelope headers derived from request headers and returns the stream sequence. It honors `Idempotency-Key` as `Nats-Msg-Id`. |
 | PL-ING-003 | **Batch publish.** `POST /api/v1/publish` accepts up to 100 events in one JSON request. |
 | PL-ING-004 | **Request bridge.** `POST /api/v1/request/{subject}` does a NATS request with a bounded timeout (max 30 s) and returns the reply. |
 | PL-ING-005 | **HTTP replay.** `GET /api/v1/events?subject=&since=&seq=&limit=` returns events in pages with an opaque cursor. |
 | PL-ING-006 | **SSE tail.** `GET /api/v1/tail?subject=&since=` streams events as SSE with keepalives, honoring `Last-Event-ID`. |
-| PL-ING-007 | **Authorization.** Every token route checks the token grants against the subject. Failures return 403. A bad or missing token returns 401 and feeds the ban detector. |
+| PL-ING-007 | **Authorization.** Every token route checks the token grants against the subject. Failures return 403. A bad or missing token returns 401 and feeds the ban detector. Exception: state reads (PL-STATE-007/008), where a token without a matching grant gets 404 and public states need no token (ADR-0043). |
 | PL-ING-008 | **Audit.** Token creation, revocation and admin actions are written to the SQLite audit log (PL-AUD-001). |
 
 ### PL-HOOK — Webhooks
@@ -298,6 +302,29 @@ Requirement IDs are stable: `PL-<AREA>-NNN`. They are never reused or renumbered
 | PL-OBS-006 | **Notifiers.** Telegram and Discord notifiers with rate limits and a test button. Secrets come from files. |
 | PL-OBS-007 | **System page.** The dashboard shows NATS server info, JetStream usage, connections, certificates and their expiry, versions, and pulsed runtime stats. |
 | PL-OBS-008 | **Alloy.** A reference Alloy config scrapes pulsed metrics and host metrics; remote_write is a commented placeholder. |
+
+### PL-STATE — States (ADR-0043)
+
+| ID | Requirement |
+|---|---|
+| PL-STATE-001 | **Definitions and naming.** A state has a unique name of 1–4 dot-separated tokens `[a-z0-9_-]+` (≤ 128 bytes; `pulse.` reserved), 1–8 subject filters under `evt.>` (none inside `evt.pulse.state.>`), `set`/`clear`/`value` expressions, an initial value, TTL, visibility (`protected` default, `public`), `public_times`, `change_events`, backfill mode, up to 4 windows and an enabled flag, with optimistic versioning. |
+| PL-STATE-002 | **Storage.** Definitions, current values, window buckets and distinct keys, and the engine checkpoint live in SQLite (ADR-0024). Events are not copied: a value keeps only a reference (sequence, subject, event ID) to the event that produced it. Values are JSON of at most 4 KiB. |
+| PL-STATE-003 | **Engine.** One ordered consumer on `EVENTS` over the cover of all enabled states' filters (at most 256 filter subjects) evaluates matching events in stream order, skipping `evt.pulse.state.>`; values and the checkpoint commit in one transaction at least every 250 ms or 200 messages; evaluation uses stream times only, so a crash or restart re-derives identical values. The value is current within 1 s of the event being stored in normal operation. Reconfiguration restarts from the checkpoint; shutdown flushes within PL-OPS-010. |
+| PL-STATE-004 | **Expression sandbox.** expr-lang programs are type-checked at definition time against a fixed environment and limited to 2 KiB source, 256 AST nodes and a VM memory budget; `now` and `repeat` are disabled; regular expressions are literal only; payloads over 64 KiB or deeper than 32 levels are not parsed; results are size- and depth-checked. Evaluation errors leave the state unchanged and are counted; a state is never disabled automatically. |
+| PL-STATE-005 | **Backfill.** Creating, enabling or changing a state re-derives its value: `last` from the newest message per subject (≤ 1 000 subjects), `replay` from every matching event of the last `backfill_seconds` (≤ 7 d), `none` from the initial value; no sequence is applied twice or skipped at the hand-over to the live engine. |
+| PL-STATE-006 | **TTL.** A set state with a TTL clears itself TTL after its last `set` event (stream time); reads apply expiry on the fly and a sweeper commits it once a second. |
+| PL-STATE-007 | **Protected read.** `GET /api/v1/states/{name}` and `/value` for a protected state need an HTTP token with a `state` grant whose subject (one state name or a pattern with NATS wildcards) matches the name. `state` grants are valid on HTTP tokens only and do not change NATS permissions. A missing or invalid token gets 401 and feeds the ban detector; a valid token without a matching grant gets the same 404 as a missing state. A never-expiring token (PL-ING-001) may carry `state` grants only when each is a literal name or a pattern without `>` of at least 2 tokens whose first token is literal. |
+| PL-STATE-008 | **Public read.** A state marked public is readable without a token only while `PULSE_STATES_PUBLIC=true` (default false); otherwise it is served as protected and the admin API refuses `public`. Without a token, missing, protected and switched-off states give byte-identical 404s with equal work, which do not feed bans. Unauthenticated reads pass a 2 req/s (burst 10) per-IP limit besides the listener's. Every state response sets `no-store` for browsers and CDNs, `Vary: Authorization`, `nosniff`, `noindex` and an ETag (304 on match), and never contains source subjects, event IDs, sequences or errors; public responses contain timestamps only with `public_times`. Reads are answered from memory. |
+| PL-STATE-009 | **Change notifications.** After each committed change pulsed publishes `_sys.state.<name>` (type `pulse.state.changed.v1`) on core NATS in the APP account; `_sys.state.>` can be granted for `subscribe`. |
+| PL-STATE-010 | **Admin API, permissions, audit.** List (paged), create, get, update, delete, reset, backfill and dry-run operations behind `states.read` / `states.write`; making a state public needs re-authentication; every definition change is audited with the full expressions and visibility. |
+| PL-STATE-011 | **Dashboard.** A States page lists, edits (with a dry run against real events), resets and backfills states, warns when a state is made public or a protected state publishes change events, and the token form offers the `state` grant. |
+| PL-STATE-012 | **Metrics.** Bounded-label metrics for states, evaluations, errors, slow evaluations, reads, lag, windows, ticks, memory, change events and backfills; no state names in labels. |
+| PL-STATE-013 | **Reducers.** Expressions see the previous value (`state`) and the trigger (`event` or `tick`), so counters and toggles can be computed from successive events. |
+| PL-STATE-014 | **Windows.** Up to 4 sliding windows per state (1 min … 7 d, a multiple of 60 s) give count, sum, min, max, avg and distinct (≤ 256 keys) over 60 epoch-aligned buckets, committed with the checkpoint; the trailing edge is precise to 1/60 of the window. |
+| PL-STATE-015 | **Decay ticks.** When a non-empty bucket or key leaves a window, a set state's `value` is re-evaluated at that bucket boundary in engine time (`max(wall clock, newest stream time)`), so aggregates fall back without new events; boundaries where nothing leaves cause no tick. |
+| PL-STATE-016 | **Window rebuild.** A new window or a changed window definition is rebuilt from the stream (at most 200 000 messages or 60 s per catch-up, one at a time), with `partial` marked when history is missing. |
+| PL-STATE-017 | **Change events in EVENTS.** For a state with `change_events` on (the default), each committed change is also stored in `EVENTS` as `evt.pulse.state.changed.<name>` (type `pulse.state.changed.v1`, the notification's document), at most once per state per second (coalesced to the latest value), de-duplicated by `Nats-Msg-Id`, with the latest value re-published after a crash. Only pulsed publishes under `evt.pulse.state.>`: every client has a fixed publish deny there, HTTP publish gets 403, and grants, hooks and state filters targeting it are refused. |
+| PL-STATE-018 | **Limits.** `PULSE_STATES_MAX` (default 4096, 1 … 16 384) bounds the number of states and `PULSE_STATES_MAX_WINDOWS` (default 1 024) the windows in total; creation beyond a limit gets 422; the documented worst-case memory at the defaults (about 92 MiB) fits the pulsed budget (PL-OPS-009) and the engine reports its estimate. |
 
 ### PL-BAK — Backups
 
