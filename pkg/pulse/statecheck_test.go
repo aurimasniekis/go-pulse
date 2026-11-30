@@ -162,7 +162,7 @@ func TestStateVerifyRefetchBound(t *testing.T) {
 }
 
 func TestFetchStateKeysNilClientHasTimeout(t *testing.T) {
-	if _, err := FetchStateKeys(context.Background(), nil, "http://127.0.0.1:1", "t"); err == nil {
+	if _, err := FetchStateKeys(context.Background(), nil, "http://127.0.0.1:1"); err == nil {
 		t.Fatal("expected a connection error")
 	}
 }
@@ -170,18 +170,18 @@ func TestFetchStateKeysNilClientHasTimeout(t *testing.T) {
 func TestFetchStateKeys(t *testing.T) {
 	s, _ := statesig.GenerateSigner()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/admin/v1/states/keys" || r.Header.Get("Authorization") != "Bearer tok" {
-			http.Error(w, "no", http.StatusUnauthorized)
+		if r.URL.Path != "/api/v1/states/keys" || r.Header.Get("Authorization") != "" {
+			http.Error(w, "no", http.StatusNotFound)
 			return
 		}
 		_, _ = w.Write([]byte(`{"header":"Pulse-State-Signature","keys":[{"id":"` + s.Key().ID + `","algorithm":"Ed25519","public_key":"` + s.Key().String() + `","current":true}]}`))
 	}))
 	defer srv.Close()
-	keys, err := FetchStateKeys(context.Background(), srv.Client(), srv.URL+"/", "tok")
+	keys, err := FetchStateKeys(context.Background(), srv.Client(), srv.URL+"/")
 	if err != nil || len(keys) != 1 || keys[0].ID != s.Key().ID {
 		t.Fatalf("keys %v err %v", keys, err)
 	}
-	if _, err := FetchStateKeys(context.Background(), srv.Client(), srv.URL, "bad"); err == nil {
-		t.Fatal("expected error for 401")
+	if _, err := FetchStateKeys(context.Background(), srv.Client(), srv.URL+"/nope"); err == nil {
+		t.Fatal("expected error for 404")
 	}
 }

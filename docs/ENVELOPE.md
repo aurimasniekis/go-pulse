@@ -53,11 +53,11 @@ sub, err := c.Subscribe(ctx, "evt.home.>", pulse.Handle(func(ctx context.Context
 State change events (`evt.pulse.state.>`) are signed by pulsed, and the Go SDK verifies them by default on every
 `Subscribe`: a subscription delivers only those that verify and reports the rest to `OnError` as
 `pulse.ErrStateUnverified`. Without keys it drops them silently and reports `pulse.ErrStateKeysMissing` once. A
-remote client pins the keys it trusts with `pulse.StateKeys` (copy them from the keys endpoint once); a public keys
-endpoint is planned separately, and until then fetching needs an admin API token with `states.read`.
+remote client pins the keys it trusts with `pulse.StateKeys` (copy them from the keys endpoint once) or fetches them
+from the public keys endpoint `GET /api/v1/states/keys`, which needs no token.
 
 ```go
-keys, err := pulse.FetchStateKeys(ctx, nil, "https://events.example.com", adminToken) // GET /api/admin/v1/states/keys
+keys, err := pulse.FetchStateKeys(ctx, nil, "https://events.example.com") // GET /api/v1/states/keys, no token
 sub, err := c.Subscribe(ctx, "evt.pulse.state.changed.>", handler, pulse.StateKeys(keys...))
 // or pulse.StateKeysFunc(fn) to fetch on demand (prefetched; re-fetched only for an unknown key, at most once a minute);
 // pulse.UnverifiedStateChanges() opts out for tools that only inspect these events.

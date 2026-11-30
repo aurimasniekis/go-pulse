@@ -101,6 +101,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/states/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * State change signing keys (public)
+         * @description No token is needed: these are public keys. The public keys that verify the signature pulsed puts on every state change event (evt.pulse.state.changed.<name>) and notification (_sys.state.<name>). The signature header is v1;kid=<id>;sig=<base64url Ed25519 signature> over "pulse.state.changed.v1\n<subject>\n<Nats-Msg-Id>\n<hex sha256 of the body>". Readers should ignore messages on these subjects that do not verify.
+         */
+        get: operations["public-list-state-keys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/tail": {
         parameters: {
             query?: never;
@@ -295,6 +315,27 @@ export interface components {
             seq: number;
             stream: string;
         };
+        StateKey: {
+            /** @enum {string} */
+            algorithm: "Ed25519";
+            /** @description pulsed signs new messages with this key; the others verify earlier ones */
+            current: boolean;
+            /** @description Key ID, as in the kid field of the signature header */
+            id: string;
+            /** @description The raw public key, base64url without padding */
+            public_key: string;
+        };
+        StateKeys: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/StateKeys.json
+             */
+            readonly $schema?: string;
+            /** @description The header that carries the signature */
+            header: string;
+            keys: components["schemas"]["StateKey"][];
+        };
     };
     responses: never;
     parameters: never;
@@ -475,6 +516,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": string;
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "public-list-state-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StateKeys"];
                 };
             };
             /** @description Error */

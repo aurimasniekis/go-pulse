@@ -637,8 +637,8 @@
     `pulse.VerifyStateChange`, and Python/TypeScript helpers follow.
   - **The Go SDK verifies by default on every `Subscribe`** (typed handlers included), for `evt.pulse.state.>` and
     `_sys.state.>`, on the message's own subject and headers. Keys come from `pulse.StateKeys` (pinned, the
-    recommended source for a remote client) or `pulse.StateKeysFunc` (e.g. `pulse.FetchStateKeys` with an admin
-    token holding `states.read`; prefetched at `Subscribe`, 10 s timeout, re-fetched only for an unknown key, at
+    recommended source for a remote client) or `pulse.StateKeysFunc` (e.g. `pulse.FetchStateKeys`, which reads
+    the public keys endpoint of ADR-0045; prefetched at `Subscribe`, 10 s timeout, re-fetched only for an unknown key, at
     most once a minute). With no keys configured these events are dropped silently and `pulse.ErrStateKeysMissing`
     is reported once to `OnError`; so an existing SDK subscriber on `evt.>` starts receiving state change events
     only once keys are configured. `pulse.UnverifiedStateChanges()` opts out (inspection tools). A durable
@@ -646,7 +646,7 @@
     one it cannot judge yet (unknown key, keys not fetchable) for redelivery with backoff; with a static `StateKeys` list
     an unknown key is terminated and reported on every event, so pin the new key before pulsed rotates (rotation keeps
     the old keys listed). An ordered subscription drops and reports both.
-    A public keys endpoint for remote clients is a separate follow-up.
+    A public keys endpoint for remote clients is ADR-0045.
   - Public keys: `GET /api/admin/v1/states/keys` under a new `states.read` permission (every role, as planned for the
     States admin API). Rotation keeps earlier public keys listed so history keeps verifying.
   - The reserved-subject publish deny and the grant, hook and filter refusals stay; nothing is relaxed.
@@ -674,6 +674,29 @@
   - TEST_STRATEGY PL-AUTH obligations gain the response-scope tests.
   - Release notes: responders answer only clients that hold a matching `request`/`publish` grant and use their Pulse
     inbox prefix.
+
+### ADR-0045 — Public state signing keys endpoint — **security-relevant change**
+
+- **Status:** accepted (implementor decision, pending operator review in the PR). Adds an exception to PL-ING-007
+  (every public API route needs a token), next to the public state reads of ADR-0043.
+- **Context:** the keys that verify state change events were only at `GET /api/admin/v1/states/keys`, on the loopback
+  admin listener behind an admin API token with `states.read`, a permission that also exposes every state value. A
+  remote SDK client (which verifies by default since ADR-0043's amendment) had no way to fetch them.
+- **Decision:** `GET /api/v1/states/keys` on the public listener, **without authentication**. It returns the same
+  document as the admin route: `header` and `keys[]` with `id`, `algorithm` (Ed25519), `public_key` and `current`
+  (the current key first, retired keys listed after it so history keeps verifying). Only public key material is ever
+  in the response type. The existing public-listener protections apply (AOP, real-IP rules, bans, per-IP rate limit,
+  `no-store`). `pulse.FetchStateKeys` reads it and no longer takes a token (its signature changes; it is unreleased).
+- **Why no token:** the keys are public by nature; a token (any valid one) would add no confidentiality, would force
+  every verifier to hold a credential it needs for nothing else, and a missing or bad token would feed the ban
+  detector for a harmless read. A token-gated variant would not make the verification more trustworthy.
+- **What it weakens and what holds:** anyone can learn the key ids and public keys, which they could not verify as
+  coming from pulsed anyway; this discloses nothing secret and does not let anyone forge a signature. G-1 is
+  unchanged. Trust in fetched keys is only as good as the TLS connection to the host, so pinning with
+  `pulse.StateKeys` remains the safest source (ADR-0043 amendment).
+- **Alternatives:** any valid token (credential for nothing); a new read-only token grant (more surface, same data);
+  keeping the admin route only (SDK clients cannot use it).
+- **Consequences:** admin route unchanged. OpenAPI (public) regenerated; CHANGELOG, API and SDK docs updated.
 
 ## 2. Open review items
 

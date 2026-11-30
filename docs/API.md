@@ -75,7 +75,7 @@ Administration: `/users`, `/users/{id}` (+ `/reset-link`, `/sessions`, `/identit
 | GET/POST | `/tokens` | List / create an HTTP token (secret returned once). `expires_in_days` (default 365, max 3650) or `never_expires: true` (exclusive; ADR-0042): only publish grants whose subjects start with literal `evt.<domain>.<entity>`, have at least 4 tokens and no `>` (`*` only from the 4th token on) qualify, else 422. A never-expiring token returns `never_expires: true` and no `expires_at` |
 | POST | `/tokens/{id}/revoke` | Revoke a token |
 | DELETE | `/tokens/{id}` | Delete a revoked or expired token so the name can be reused (412 while active) |
-| GET | `/states/keys` | Public keys that verify state change events and notifications (`states.read`): `header`, `keys[]` (`id`, `algorithm` Ed25519, `public_key` base64url, `current`) |
+| GET | `/states/keys` | Public keys that verify state change events and notifications (`states.read`; the same list is public at `/api/v1/states/keys`): `header`, `keys[]` (`id`, `algorithm` Ed25519, `public_key` base64url, `current`) |
 | GET | `/audit` | Audit log, newest first; filters `action` (exact or `prefix.`), `actor`, `target`, `result`, `since`, `until`, `before_id` |
 
 ### Explorer (`GET /events`)
@@ -118,6 +118,7 @@ source networks.
 | GET | `/api/v1/events?subject=&since=&seq=&limit=&cursor=` | subscribe | Replay oldest first, paged. `subject` must be within a grant. |
 | GET | `/api/v1/tail?subject=&since=` | subscribe | SSE live events; resume with `Last-Event-ID`. |
 | GET | `/api/v1/health` | none | Liveness. |
+| GET | `/api/v1/states/keys` | none | Public keys that verify state change events and notifications (ADR-0045): `header`, `keys[]` (`id`, `algorithm` Ed25519, `public_key` base64url, `current`; current key first, retired keys after it). Public key material only. |
 
 Payloads above ~1 MiB get 413: store them as blobs (NATS clients) and publish a reference.
 

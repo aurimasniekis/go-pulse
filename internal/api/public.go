@@ -53,6 +53,7 @@ func NewPublicAPI(mux *http.ServeMux, d *Deps) huma.API {
 			return out, nil
 		})
 	registerIngest(api, d)
+	registerPublicStates(api, d)
 	return api
 }
 
