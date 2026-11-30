@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -72,29 +73,89 @@ func attackEnv() *Env {
 	mp.WriteString("}")
 	ev := event("evt.a.b.c", []byte(mp.String()))
 	ev.State.Value, _ = ParsePayload([]byte("[" + strings.Repeat("1,", 32000) + "1]"))
-	ev.Headers = map[string]string{"p": collidingNeedle(), "s": strings.Repeat("a", MaxPayloadBytes-1)}
+	ev.Headers = map[string]string{"p": cachedNeedle(16<<10, false), "q": cachedNeedle(16<<10, true), "s": strings.Repeat("a", MaxPayloadBytes-1)}
 	return &Env{Event: ev}
 }
 
-// collidingNeedle is 16 KiB of "a" with six bytes changed so that its Rabin-Karp hash (the fallback of strings.Index
-// for long needles: h = h×16777619 + b, mod 2^32) equals that of 16 KiB of "a". Searching it in a long run of "a"
-// verifies a candidate at every position, and every one differs only at the end: len(s) × len(needle) work.
-func collidingNeedle() string {
-	b := []byte(strings.Repeat("a", 16<<10))
-	for pos, c := range map[int]byte{16284: 'a' - 9, 16304: 'a' - 39, 16324: 'a' + 28, 16344: 'a' - 38, 16364: 'a' + 10, 16383: 'a' + 32} {
-		b[pos] = c
+// collidingNeedle is n bytes of "a" with six bytes changed so that its Rabin-Karp hash equals that of n bytes of "a"
+// (strings.Index and friends fall back to it for long needles: h = h×16777619 + b, mod 2^32; LastIndex hashes from the
+// end, so rev builds the needle for the reverse hash). Searching it in a long run of "a" verifies a candidate at every
+// position, and every one differs only near the end: len(s) × len(needle) work. The six changed bytes sit in the last
+// 100 bytes; their deltas are found by a meet in the middle over two triples.
+func collidingNeedle(n int, rev bool) string {
+	const prime = 16777619
+	offs := [6]int{0, 20, 40, 60, 80, 99}
+	var w [6]uint32 // the weight of each changed position in the hash
+	for i, o := range offs {
+		pos := n - 100 + o
+		exp := n - 1 - pos // forward: the last byte has weight 1
+		if rev {
+			exp = pos // reverse: the first byte has weight 1
+		}
+		w[i] = 1
+		for range exp {
+			w[i] *= prime
+		}
 	}
-	return string(b)
+	const span = 40               // deltas in [-span, span] except 0
+	delta := func(k int) uint32 { // k in [0, 2×span)
+		if k >= span {
+			return uint32(k - span + 1)
+		}
+		return uint32(-(span - k))
+	}
+	left := make(map[uint32]uint32, 1<<19)
+	for x := range 2 * span {
+		for y := range 2 * span {
+			for z := range 2 * span {
+				h := delta(x)*w[0] + delta(y)*w[1] + delta(z)*w[2]
+				left[h] = uint32(x<<16 | y<<8 | z)
+			}
+		}
+	}
+	b := []byte(strings.Repeat("a", n))
+	for x := range 2 * span {
+		for y := range 2 * span {
+			for z := range 2 * span {
+				h := delta(x)*w[3] + delta(y)*w[4] + delta(z)*w[5]
+				l, ok := left[-h]
+				if !ok {
+					continue
+				}
+				ks := [6]int{int(l >> 16), int(l >> 8 & 0xff), int(l & 0xff), x, y, z}
+				for i, k := range ks {
+					b[n-100+offs[i]] = byte(int('a') + int(int32(delta(k))))
+				}
+				return string(b)
+			}
+		}
+	}
+	panic("no colliding needle")
+}
+
+var needleCache sync.Map // "n/rev" -> string
+
+func cachedNeedle(n int, rev bool) string {
+	key := fmt.Sprint(n, rev)
+	if v, ok := needleCache.Load(key); ok {
+		return v.(string)
+	}
+	v := collidingNeedle(n, rev)
+	needleCache.Store(key, v)
+	return v
 }
 
 // collisionAttacks are substring searches with the colliding needle, one per charged operation.
 var collisionAttacks = map[string]string{
-	"indexOf":     "count(1..40, indexOf(headers.s, headers.p) >= 0)",
-	"lastIndexOf": "count(1..40, lastIndexOf(headers.s, headers.p) >= 0)",
-	"contains":    "count(1..40, headers.s contains headers.p)",
-	"split":       "count(1..40, len(split(headers.s, headers.p)) > 0)",
-	"splitAfter":  "count(1..40, len(splitAfter(headers.s, headers.p)) > 0)",
-	"replace":     "count(1..40, len(replace(headers.s, headers.p, 'x')) > 0)",
+	"indexOf":       "count(1..40, indexOf(headers.s, headers.p) >= 0)",
+	"lastIndexOf":   "count(1..40, lastIndexOf(headers.s, headers.q) >= 0)",
+	"contains":      "count(1..40, headers.s contains headers.p)",
+	"split":         "count(1..40, len(split(headers.s, headers.p)) > 0)",
+	"splitAfter":    "count(1..40, len(splitAfter(headers.s, headers.p)) > 0)",
+	"split -1":      "count(1..40, len(split(headers.s, headers.p, -1)) > 0)",
+	"split 2":       "count(1..40, len(split(headers.s, headers.p, 2)) > 0)",
+	"splitAfter -1": "count(1..40, len(splitAfter(headers.s, headers.p, -1)) > 0)",
+	"replace":       "count(1..40, len(replace(headers.s, headers.p, 'x')) > 0)",
 }
 
 const n60k = "1..60000"

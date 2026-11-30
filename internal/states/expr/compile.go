@@ -498,7 +498,8 @@ func (p *patcher) Visit(node *ast.Node) {
 		}
 		switch n.Name {
 		case "indexOf", "lastIndexOf", "split", "splitAfter":
-			if len(n.Arguments) == 2 {
+			// split and splitAfter also take a third argument (the limit); every arity is charged.
+			if len(n.Arguments) >= 2 {
 				p.pairNode(&n.Arguments[0], &n.Arguments[1])
 			}
 		}
