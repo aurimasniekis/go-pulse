@@ -69,7 +69,7 @@ Administration: `/users`, `/users/{id}` (+ `/reset-link`, `/sessions`, `/identit
 | GET | `/subjects/info` | One indexed subject with sampled JSON keys |
 | GET/POST | `/clients` | List clients (with live connection counts) / create a client and return its `.creds` once |
 | GET/PUT/DELETE | `/clients/{id}` | Read / update name, description, tags (optimistic `version`) / delete a revoked client's record so the name can be reused (412 while not revoked; the revocation stays in force) |
-| PUT | `/clients/{id}/grants` | Replace grants (no new creds; NATS reconnects live sessions) |
+| PUT | `/clients/{id}/grants` | Replace grants (no new creds; NATS reconnects live sessions). At most 256 grants per client (HTTP tokens: 64); all clients share one account size limit (roughly 1,400 durable grants in total) and a change over it is refused with 422 |
 | POST | `/clients/{id}/rotate` · `/revoke` · `/kick` | New creds (old revoked) · permanent revoke · disconnect |
 | GET | `/clients/{id}/connections` | Live connections from CONNZ |
 | GET/POST | `/tokens` | List / create an HTTP token (secret returned once). `expires_in_days` (default 365, max 3650) or `never_expires: true` (exclusive; ADR-0042): only publish grants whose subjects start with literal `evt.<domain>.<entity>`, have at least 4 tokens and no `>` (`*` only from the 4th token on) qualify, else 422. A never-expiring token returns `never_expires: true` and no `expires_at` |
