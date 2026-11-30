@@ -354,3 +354,83 @@ func TestGrantEditReconnectsConnectedClient(t *testing.T) {
 	_ = nc.Publish("evt.live.a.b", nil)
 	expectNoViolation(t, errs)
 }
+
+// ADR-0044: a reply grant answers the inboxes of clients allowed to request the subject and the request bridge's
+// inbox; any other reply subject is refused.
+func TestResponsesReachRequesterInboxes(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	create := func(name string, gs ...natsauth.Grant) (*Client, []byte) {
+		t.Helper()
+		c, creds, err := f.svc.Create(ctx, CreateInput{Name: name, Grants: gs}, admin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c, creds
+	}
+	_, rCreds := create("responder", natsauth.Grant{Action: natsauth.ActReply, Subject: "svc.echo.>"})
+	q, qCreds := create("requester", natsauth.Grant{Action: natsauth.ActRequest, Subject: "svc.echo.ping"})
+	p, pCreds := create("publisher", natsauth.Grant{Action: natsauth.ActPublish, Subject: "svc.*.ping"})
+	o, _ := create("other", natsauth.Grant{Action: natsauth.ActRequest, Subject: "svc.other"})
+
+	eh, errs := errCollector()
+	rc, err := f.env.ConnectCreds(rCreds, eh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+	if _, err := rc.Subscribe("svc.echo.>", func(m *nats.Msg) { _ = m.Respond(append([]byte("echo:"), m.Data...)) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := rc.Flush(); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, c := range []struct {
+		client *Client
+		creds  []byte
+	}{{q, qCreds}, {p, pCreds}} {
+		nc, err := f.env.ConnectCreds(c.creds, nats.CustomInboxPrefix(c.client.InboxPrefix()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply, err := nc.Request("svc.echo.ping", []byte(c.client.Name), 3*time.Second)
+		nc.Close()
+		if err != nil || string(reply.Data) != "echo:"+c.client.Name {
+			t.Fatalf("%s: request: %v", c.client.Name, err)
+		}
+	}
+	expectNoViolation(t, errs)
+
+	bridge := f.env.BridgeConn()
+	inbox := natsauth.BridgeInboxPrefix + ".0123456789abcdef"
+	sub, err := bridge.SubscribeSync(inbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bridge.PublishRequest("svc.echo.ping", inbox, []byte("bridge")); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := sub.NextMsg(3 * time.Second); err != nil || string(m.Data) != "echo:bridge" {
+		t.Fatalf("bridge request: %v", err)
+	}
+	expectNoViolation(t, errs)
+
+	// Reply subjects outside the authorized inboxes are refused, fixed denies included.
+	pulsed := f.env.AppConn()
+	for _, reply := range []string{o.InboxPrefix() + ".x", "_INBOX.x", "evt.other.x", "$KV.b.k", "$SYS.x"} {
+		watch, err := pulsed.SubscribeSync(reply)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = pulsed.Flush()
+		if err := pulsed.PublishRequest("svc.echo.ping", reply, nil); err != nil {
+			t.Fatal(err)
+		}
+		expectViolation(t, errs, reply)
+		if m, err := watch.NextMsg(200 * time.Millisecond); err == nil {
+			t.Fatalf("answer delivered to %s: %q", reply, m.Data)
+		}
+		_ = watch.Unsubscribe()
+	}
+}
