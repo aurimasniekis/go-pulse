@@ -443,6 +443,15 @@ So `internal/states/expr` adds a **deterministic cost budget**:
   string, 8 plus the elements (and keys) per array or map, counted deeply but never past the remaining budget. Weight:
   4 by default, higher for operations that cost more per byte (`==`/`!=`/`in` 16 for deep equality, `replace` 24,
   `toJSON` 32, `fromJSON` 48, `keys`/`values`/`toPairs`/`median` 24, …), and for `matches` 8 × the pattern's compiled instruction count (at least 64).
+- **Substring search is charged by needle size.** Go's `strings.Index` is linear only on average: with a crafted needle
+  its Rabin-Karp hash collides at every position and the search costs *len(s) × len(needle)* (a 16 KiB needle with six
+  crafted bytes took about 45 times the calibrated time per unit). `indexOf`, `lastIndexOf`, `split`, `splitAfter`,
+  `replace` and `contains` over two strings are therefore charged *len(s) × len(needle) / 64* units on top of the
+  operand charges, unless the needle is a string literal of at most 64 bytes. The alternative, refusing needles over
+  64 bytes, was rejected: a long dynamic needle becomes a cost, not an error. `hasPrefix`/`hasSuffix`/`startsWith`/
+  `endsWith` compare at most the needle and are not charged this way; `in` is not a substring search (expr-lang
+  refuses it on two strings). A test with a colliding needle at the production limits is part of the per-builtin
+  attacks and the fuzz seeds.
 - Operands are charged **before** the operation runs, so an expensive operation is refused before it starts.
 - When the budget is spent the run stops with `cost budget exceeded`, an ordinary evaluation error (state unchanged,
   counted in `pulse_state_eval_aborted_total{reason="cost"}`). The same expression over the same environment stops at

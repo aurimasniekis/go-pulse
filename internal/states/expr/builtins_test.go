@@ -3,6 +3,8 @@ package expr
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -19,11 +21,17 @@ func TestBuiltinClassification(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var table strings.Builder // the rows of the builtin table only, not the prose around it
+	for _, line := range strings.Split(string(doc), "\n") {
+		if strings.HasPrefix(line, "//\t|") {
+			table.WriteString(line)
+		}
+	}
 	knownDisabled := map[string]bool{"now": true, "repeat": true, "date": true, "timezone": true, "type": true}
 	for _, f := range builtin.Builtins {
 		switch {
 		case allowedBuiltins[f.Name]:
-			if !strings.Contains(string(doc), "`"+f.Name+"`") {
+			if !strings.Contains(table.String(), "`"+f.Name+"`") {
 				t.Errorf("allowed builtin %s is not in the table of doc.go", f.Name)
 			}
 			if _, ok := builtinAttacks[f.Name]; !ok {
@@ -64,7 +72,29 @@ func attackEnv() *Env {
 	mp.WriteString("}")
 	ev := event("evt.a.b.c", []byte(mp.String()))
 	ev.State.Value, _ = ParsePayload([]byte("[" + strings.Repeat("1,", 32000) + "1]"))
+	ev.Headers = map[string]string{"p": collidingNeedle(), "s": strings.Repeat("a", MaxPayloadBytes-1)}
 	return &Env{Event: ev}
+}
+
+// collidingNeedle is 16 KiB of "a" with six bytes changed so that its Rabin-Karp hash (the fallback of strings.Index
+// for long needles: h = h×16777619 + b, mod 2^32) equals that of 16 KiB of "a". Searching it in a long run of "a"
+// verifies a candidate at every position, and every one differs only at the end: len(s) × len(needle) work.
+func collidingNeedle() string {
+	b := []byte(strings.Repeat("a", 16<<10))
+	for pos, c := range map[int]byte{16284: 'a' - 9, 16304: 'a' - 39, 16324: 'a' + 28, 16344: 'a' - 38, 16364: 'a' + 10, 16383: 'a' + 32} {
+		b[pos] = c
+	}
+	return string(b)
+}
+
+// collisionAttacks are substring searches with the colliding needle, one per charged operation.
+var collisionAttacks = map[string]string{
+	"indexOf":     "count(1..40, indexOf(headers.s, headers.p) >= 0)",
+	"lastIndexOf": "count(1..40, lastIndexOf(headers.s, headers.p) >= 0)",
+	"contains":    "count(1..40, headers.s contains headers.p)",
+	"split":       "count(1..40, len(split(headers.s, headers.p)) > 0)",
+	"splitAfter":  "count(1..40, len(splitAfter(headers.s, headers.p)) > 0)",
+	"replace":     "count(1..40, len(replace(headers.s, headers.p, 'x')) > 0)",
 }
 
 const n60k = "1..60000"
@@ -148,7 +178,11 @@ func TestBuiltinsEndByBudget(t *testing.T) {
 	e := newEval()
 	e.limit = time.Hour
 	env := attackEnv()
-	for name, src := range builtinAttacks {
+	attacks := maps.Clone(builtinAttacks)
+	for name, src := range collisionAttacks {
+		attacks["collision "+name] = src
+	}
+	for name, src := range attacks {
 		p, err := e.Compile(KindSet, src, Options{})
 		if err != nil {
 			p, err = e.Compile(KindValue, src, Options{})
@@ -172,6 +206,27 @@ func TestBuiltinsEndByBudget(t *testing.T) {
 		}
 		if took > evalBound() {
 			t.Errorf("%s: %q took %s, more than %s (budget stopped: %v)", name, src, took, evalBound(), runErr != nil)
+		}
+	}
+}
+
+// TestUniqKeys: values of different types never collapse into one element, equal numbers do.
+func TestUniqKeys(t *testing.T) {
+	e := newEval()
+	env := &Env{Event: Event{Payload: map[string]any{"big": int64(1<<53 + 1), "f": float64(1 << 53), "nan": math.NaN()}}}
+	for src, want := range map[string]string{
+		"len(uniq(['NaN', payload.nan]))":                     "2",
+		"len(uniq([payload.nan, payload.nan]))":               "1",
+		"len(uniq([payload.f, 9007199254740993]))":            "2", // above 2^53 an integer is not the float next to it
+		"len(uniq([9007199254740993, 9007199254740993]))":     "1",
+		"len(uniq([duration('1s'), 1000000000]))":             "2",
+		"len(uniq([duration('1s'), duration('1000ms')]))":     "1",
+		"len(uniq([1, 1.0, 2.5, 2.5]))":                       "2",
+		"len(uniq([true, 1, 'true', nil, 'nil', '', false]))": "7",
+	} {
+		got, err := e.Value(mustCompile(t, e, KindValue, src, Options{}), env)
+		if err != nil || string(got) != want {
+			t.Errorf("%s = %s (%v), want %s", src, got, err, want)
 		}
 	}
 }
