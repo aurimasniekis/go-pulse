@@ -11,10 +11,10 @@ import (
 
 // FetchStateKeys reads the state signing keys from pulsed's admin API (GET /api/admin/v1/states/keys). baseURL is
 // the dashboard URL (https://events.example.com), token an admin API token with states.read. A nil client uses
-// http.DefaultClient. Use it with StateKeysFunc, or pass the result to StateKeys.
+// one with a 10 second timeout. Use it with StateKeysFunc, or pass the result to StateKeys.
 func FetchStateKeys(ctx context.Context, client *http.Client, baseURL, token string) ([]StateKey, error) {
 	if client == nil {
-		client = http.DefaultClient
+		client = &http.Client{Timeout: stateKeyTimeout}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(baseURL, "/")+"/api/admin/v1/states/keys", nil)
 	if err != nil {

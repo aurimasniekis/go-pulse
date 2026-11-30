@@ -608,7 +608,7 @@ data:         the notification's document (see Payload below)
   and warns when a protected state does (§6.4, T-37).
 - Never-expiring tokens cannot read change events: they carry no `subscribe` grants (§6.2).
 - **Upgrade effect:** every existing `evt.>` subscriber, durable consumer and outbound hook whose filter covers
-  `evt.pulse.state.changed.*` starts receiving these events once a state publishes them (the default). The release notes
+  `evt.pulse.state.changed.*` starts receiving these events once a state publishes them (the default); a Go SDK subscriber only once it has configured the signing keys, since the SDK verifies by default. The release notes
   and the CHANGELOG say so (S9, S12), and the operator guide shows how to exclude them (a narrower filter, or
   `change_events: false`).
 

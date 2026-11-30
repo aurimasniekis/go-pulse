@@ -74,20 +74,28 @@ func AckWait(d time.Duration) SubOption { return func(o *subOptions) { o.ackWait
 // MaxDeliver bounds redeliveries for durable subscriptions (default unlimited).
 func MaxDeliver(n int) SubOption { return func(o *subOptions) { o.maxDeliver = n } }
 
-// OnError receives handler errors (and decode failures). Default: ignored.
+// OnError receives handler errors and decode failures, and the reasons state change events were not delivered:
+// ErrStateUnverified (not signed, bad signature, or the keys could not be fetched; test with errors.Is) and, once per
+// subscription, ErrStateKeysMissing. Default: ignored.
 func OnError(fn func(Event, error)) SubOption { return func(o *subOptions) { o.onError = fn } }
 
 // FromStream subscribes to another stream than the client's default.
 func FromStream(name string) SubOption { return func(o *subOptions) { o.stream = name } }
 
-// StateKeys supplies the public keys that verify state change events (see VerifyStateChange). A subscription verifies
-// every message on evt.pulse.state.> by default; the keys come from pulsed's GET /api/admin/v1/states/keys.
+// StateKeys pins the public keys that verify state change events (see VerifyStateChange). Every Subscribe verifies
+// the messages on evt.pulse.state.> (and _sys.state.>) by default and delivers only those that verify; with no keys
+// configured they are dropped, and ErrStateKeysMissing is reported to OnError once. The keys are pulsed's, listed at
+// GET /api/admin/v1/states/keys (an admin API token with states.read; FetchStateKeys reads them). A remote client
+// pins them once, at deploy time, instead of fetching them with a token; a durable key list is the safest source,
+// since keys fetched over the network are only as trustworthy as that connection.
 func StateKeys(keys ...StateKey) SubOption {
 	return func(o *subOptions) { o.state.keys = append(o.state.keys, keys...) }
 }
 
-// StateKeysFunc is StateKeys with keys fetched on demand (for example with FetchStateKeys). The result is cached;
-// when a message does not verify, fn is called again (at most once a minute) so a rotated key is picked up.
+// StateKeysFunc is StateKeys with keys fetched by fn (for example with FetchStateKeys). Subscribe calls it once up
+// front (10 second limit, never holding up delivery on failure); the result is cached. When a message names an unknown
+// key, fn is called again, at most once a minute (once every 10 seconds after a failure), so a rotated key is picked
+// up. A durable subscription naks such a message until the key is known; an ordered one drops it and reports it.
 func StateKeysFunc(fn func(ctx context.Context) ([]StateKey, error)) SubOption {
 	return func(o *subOptions) { o.state.fetch = fn }
 }
@@ -214,18 +222,25 @@ func (c *Client) Subscribe(ctx context.Context, filter string, h Handler, opts .
 	}
 	durable := o.durable != ""
 	sv := &o.state
+	sv.prefetch(subCtx)
 	cc, err := cons.Consume(func(m jetstream.Msg) {
 		e := toEvent(m)
-		var herr error
-		if verr := sv.check(subCtx, e); verr != nil {
-			// A copy that does not verify is dropped: acked (durable) so it is not redelivered, and reported.
-			report(e, verr)
+		// Verified on the message itself (its subject and headers), not on the decoded envelope.
+		act, verr := sv.check(subCtx, m.Subject(), m.Headers(), m.Data())
+		if act != stateDeliver {
+			if verr != nil {
+				report(e, verr)
+			}
 			if durable {
-				_ = m.Ack()
+				if act == stateRetry {
+					_ = m.NakWithDelay(backoffFor(m)) // keys may arrive: not a verdict on the message
+				} else {
+					_ = m.Term() // a verdict: never redelivered
+				}
 			}
 			return
 		}
-		herr = h(subCtx, e)
+		herr := h(subCtx, e)
 		if !durable {
 			if herr != nil {
 				report(e, herr)

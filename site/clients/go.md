@@ -84,6 +84,9 @@ first. The filter must be under `evt.>` when subscribing to `EVENTS`.
 | `AckWait(d)` | Durable only: time before an unacknowledged event is redelivered (default 30 s). |
 | `MaxDeliver(n)` | Durable only: limit redeliveries (default unlimited). |
 | `OnError(fn)` | Receives handler errors, decode failures and consumer errors. Default: ignored. |
+| `StateKeys(keys...)` | Pin the public keys that verify state change events (`evt.pulse.state.>`). Every subscription verifies them; without keys they are dropped and `ErrStateKeysMissing` is reported once to `OnError`. |
+| `StateKeysFunc(fn)` | Keys from a function (for example `FetchStateKeys`); fetched at `Subscribe`, re-fetched only for an unknown key, at most once a minute. |
+| `UnverifiedStateChanges()` | Opt out of verification, for tools that only inspect state change events. |
 | `FromStream(name)` | Subscribe to another stream than the client's default (the grant must name it). |
 
 **Without `Durable`**, the subscription is an ordered consumer: in order, no acknowledgements, recreated automatically

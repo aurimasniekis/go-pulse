@@ -84,7 +84,7 @@ func TestStateChangeVerification(t *testing.T) {
 	}
 	publish("evt.pulse.state.changed.door", "genuine-2", `{"name":"door","value":6}`, signer.SignMsg)
 
-	collect := func(opts ...pulse.SubOption) (ids []string, errs []error) {
+	collect := func(total int, opts ...pulse.SubOption) (ids []string, errs []error) {
 		t.Helper()
 		got := make(chan pulse.Event, 16)
 		errCh := make(chan error, 16)
@@ -95,7 +95,7 @@ func TestStateChangeVerification(t *testing.T) {
 		}
 		defer sub.Stop()
 		deadline := time.After(10 * time.Second)
-		for len(ids)+len(errs) < 5 {
+		for len(ids)+len(errs) < total {
 			select {
 			case e := <-got:
 				ids = append(ids, e.ID)
@@ -108,7 +108,7 @@ func TestStateChangeVerification(t *testing.T) {
 		return ids, errs
 	}
 
-	ids, errs := collect(pulse.StateKeys(signer.Key()))
+	ids, errs := collect(5, pulse.StateKeys(signer.Key()))
 	if len(ids) != 2 || ids[0] != "genuine-1" || ids[1] != "genuine-2" || len(errs) != 3 {
 		t.Fatalf("verified: delivered %v, errors %v", ids, errs)
 	}
@@ -119,15 +119,15 @@ func TestStateChangeVerification(t *testing.T) {
 	}
 	// Keys from a source (the keys endpoint in production).
 	fetch := func(context.Context) ([]pulse.StateKey, error) { return []pulse.StateKey{signer.Key()}, nil }
-	if ids, errs = collect(pulse.StateKeysFunc(fetch)); len(ids) != 2 || len(errs) != 3 {
+	if ids, errs = collect(5, pulse.StateKeysFunc(fetch)); len(ids) != 2 || len(errs) != 3 {
 		t.Fatalf("keys func: delivered %v, errors %v", ids, errs)
 	}
-	// No keys configured: nothing verifies, so nothing is delivered.
-	if ids, errs = collect(); len(ids) != 0 || len(errs) != 5 {
+	// No keys configured: nothing is delivered, and ErrStateKeysMissing is reported once, not per event.
+	if ids, errs = collect(1); len(ids) != 0 || len(errs) != 1 || !errors.Is(errs[0], pulse.ErrStateKeysMissing) {
 		t.Fatalf("no keys: delivered %v, errors %v", ids, errs)
 	}
 	// Opt-out delivers everything.
-	if ids, errs = collect(pulse.UnverifiedStateChanges()); len(ids) != 5 || len(errs) != 0 {
+	if ids, errs = collect(5, pulse.UnverifiedStateChanges()); len(ids) != 5 || len(errs) != 0 {
 		t.Fatalf("opt-out: delivered %v, errors %v", ids, errs)
 	}
 }
