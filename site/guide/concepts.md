@@ -48,11 +48,11 @@ A new client can do nothing until you add **grants**:
 | `subscribe` on a filter | replay and follow events matching the filter, through ordered consumers it creates itself |
 | `durable` on a filter, with a name | keep a durable consumer named `<client-id>_<name>` whose position survives restarts |
 | `request` on a subject | send NATS requests (request/reply services) |
-| `reply` on a subject | serve requests on that subject |
+| `reply` on a subject | serve requests on that subject and answer the clients that hold a matching `request` or `publish` grant |
 | `blobs` | read and write the `blobs` object store |
 
 Grants become NATS permissions on a per-client signing key, so editing grants never needs new `.creds`: connected
-tools reconnect with the new permissions. Each client also gets its own inbox prefix (`_INBOX_<client-id>`), and stream
+tools reconnect with the new permissions. Each client also gets its own inbox prefix (`_INBOX_<client-id>`), which requesters use and responders answer to, and stream
 administration, unfiltered reads and KV access are always denied. See [Clients and grants](/operators/clients).
 
 **Rotate** issues new `.creds` and revokes the old ones. **Revoke** is permanent. Either disconnects the tool within

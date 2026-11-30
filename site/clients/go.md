@@ -121,7 +121,7 @@ name.
 reply, err := c.Request(ctx, "svc.weather.now", []byte(`{"city":"Vilnius"}`))   // needs a request grant
 ```
 
-Serving requests needs a `reply` grant on the subject; use the plain connection:
+Serving requests needs a `reply` grant on the subject. The responder answers only clients that hold a matching `request` or `publish` grant; use the plain connection:
 
 ```go
 _, err := c.Conn().Subscribe("svc.weather.now", func(m *nats.Msg) { _ = m.Respond([]byte(`{"temp":7}`)) })

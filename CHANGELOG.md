@@ -12,6 +12,12 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   again when the set of clients allowed to request from them changes. Requesters must use their Pulse inbox prefix,
   as the SDKs do.
 - The HTTP request bridge uses its own NATS connection and a random reply subject per request.
+- nats-server is updated to v2.15.3.
+
+### Changed
+- Responders (clients with a `reply` grant) reconnect once after the upgrade, and again when the set of clients
+  allowed to request from them changes. A responder that answers a reply subject outside those clients' inboxes now
+  gets a permissions violation.
 
 ## [0.1.7] - 2026-11-19
 
