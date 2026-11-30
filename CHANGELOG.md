@@ -5,6 +5,14 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## [Unreleased]
 
+### Security
+- A `reply` grant now answers only the clients allowed to request the subject it serves (a `request` or `publish`
+  grant that overlaps it) and the HTTP request bridge. Generated client permissions no longer enable NATS response
+  permissions, so the fixed denies apply to responses too (ADR-0044). Responders reconnect once after the upgrade, and
+  again when the set of clients allowed to request from them changes. Requesters must use their Pulse inbox prefix,
+  as the SDKs do.
+- The HTTP request bridge uses its own NATS connection and a random reply subject per request.
+
 ## [0.1.7] - 2026-11-19
 
 Includes every change from 0.1.6, which was tagged but not published: its image failed the release's vulnerability

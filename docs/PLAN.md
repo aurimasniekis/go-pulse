@@ -199,7 +199,7 @@ E browser E2E · C CI/static check · S spike/perf · R restore drill · X exter
 - [x] `PL-AUTH-002` Client records — M6 — ✅ tested: internal/clients; internal/api TestClientsAndAuditAPI
 - [x] `PL-AUTH-003` Least privilege — M2 — ✅ tested: natsauth TestPermissionsNoGrants (sentinel); clients TestCredsConnectAndLeastPrivilege
 - [x] `PL-AUTH-004` Credentials once — M6 — ✅ tested: creds returned once by create/rotate (internal/api); seed never stored (clients table has keys only); e2e show-once modal
-- [x] `PL-AUTH-005` Grants to permissions — M2 — ✅ tested: natsauth TestPermissionsByAction; pkg/pulse durable/ordered/blobs with real permissions
+- [x] `PL-AUTH-005` Grants to permissions — M2 — ✅ tested: natsauth TestPermissionsByAction; pkg/pulse durable/ordered/blobs with real permissions. Reply grants limited to requester inboxes (ADR-0044): natsauth TestReplyGrantTargets, TestOverlaps, TestPermissionsNeverSetResponsePermissions, TestGeneratedJWTsCarryNoResponsePermissions; clients TestResponsesReachRequesterInboxes; api TestIngest (bridge to a client responder)
 - [x] `PL-AUTH-006` Explicit denies — M2 — ✅ tested: natsauth TestPermissionsNoGrants; clients least-privilege violations ($JS stream delete, $KV)
 - [x] `PL-AUTH-007` Revocation — M6 — ✅ tested: internal/clients TestRevokeDisconnects (< 5 s); API + e2e revoke
 - [x] `PL-AUTH-008` Rotation — M6 — ✅ tested: internal/clients TestRotate; API + e2e rotate
