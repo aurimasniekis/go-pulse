@@ -642,8 +642,10 @@
     most once a minute). With no keys configured these events are dropped silently and `pulse.ErrStateKeysMissing`
     is reported once to `OnError`; so an existing SDK subscriber on `evt.>` starts receiving state change events
     only once keys are configured. `pulse.UnverifiedStateChanges()` opts out (inspection tools). A durable
-    subscription terms an event that definitely fails (unsigned, malformed, bad signature) and naks one it cannot
-    judge yet (unknown key, keys not fetchable) for redelivery with backoff; an ordered one drops and reports both.
+    subscription terms an event that definitely fails (unsigned, malformed, bad signature). With `StateKeysFunc` it naks
+    one it cannot judge yet (unknown key, keys not fetchable) for redelivery with backoff; with a static `StateKeys` list
+    an unknown key is terminated and reported on every event, so pin the new key before pulsed rotates (rotation keeps
+    the old keys listed). An ordered subscription drops and reports both.
     A public keys endpoint for remote clients is a separate follow-up.
   - Public keys: `GET /api/admin/v1/states/keys` under a new `states.read` permission (every role, as planned for the
     States admin API). Rotation keeps earlier public keys listed so history keeps verifying.

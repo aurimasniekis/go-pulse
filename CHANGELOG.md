@@ -21,7 +21,8 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   `states.read`, held by every role). The Go SDK adds `pulse.VerifyStateChange` and the `statesig` package.
 - The Go SDK verifies state change events by default on every `Subscribe`: a subscription delivers only the messages
   under `evt.pulse.state.>` whose signature verifies and reports the others to `OnError` as `pulse.ErrStateUnverified`
-  (a durable subscription terms a definite failure and naks one whose key is not known yet). Supply the keys with
+  (a durable subscription terms a definite failure; with `pulse.StateKeysFunc` it naks one whose key is not known yet,
+  and with a static `pulse.StateKeys` list it terms one with an unknown key). Supply the keys with
   `pulse.StateKeys` (pin them; the keys are listed at `GET /api/admin/v1/states/keys`) or `pulse.StateKeysFunc`
   (with `pulse.FetchStateKeys`); `pulse.UnverifiedStateChanges()` opts out. Without keys these events are dropped
   and `pulse.ErrStateKeysMissing` is reported once, so an existing SDK subscriber on `evt.>` receives state change

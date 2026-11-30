@@ -88,6 +88,8 @@ func FromStream(name string) SubOption { return func(o *subOptions) { o.stream =
 // GET /api/admin/v1/states/keys (an admin API token with states.read; FetchStateKeys reads them). A remote client
 // pins them once, at deploy time, instead of fetching them with a token; a durable key list is the safest source,
 // since keys fetched over the network are only as trustworthy as that connection.
+// Pin the new key before pulsed rotates (rotation keeps the old keys listed), or events signed with it are terminated
+// and reported to OnError as ErrStateUnverified (wrapping statesig.ErrUnknownKey).
 func StateKeys(keys ...StateKey) SubOption {
 	return func(o *subOptions) { o.state.keys = append(o.state.keys, keys...) }
 }
