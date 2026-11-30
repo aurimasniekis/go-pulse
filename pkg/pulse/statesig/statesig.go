@@ -128,13 +128,17 @@ func Covered(subject string) bool {
 }
 
 // Verify checks the signature of a state change message against keys. h must hold the Nats-Msg-Id and exactly one
-// signature header.
+// signature header; a Nats-Subject header, when present, must be a single value equal to subject.
 func Verify(subject string, h nats.Header, body []byte, keys []Key) error {
 	vals := h.Values(Header)
 	switch {
 	case len(vals) == 0:
 		return ErrUnsigned
 	case len(vals) > 1:
+		return ErrMalformed
+	}
+	// A Nats-Subject header on the message must be the one the server adds: exactly one value, equal to the subject.
+	if sv := h.Values("Nats-Subject"); len(sv) > 0 && (len(sv) != 1 || sv[0] != subject) {
 		return ErrMalformed
 	}
 	msgID := h.Get(envelope.HeaderID)

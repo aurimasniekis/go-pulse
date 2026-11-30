@@ -52,6 +52,8 @@ func TestChangeEventSignature(t *testing.T) {
 		{"two message IDs", func(m *nats.Msg) { m.Header.Add(envelope.HeaderID, "x") }, ErrMalformed},
 		{"unsigned", func(m *nats.Msg) { m.Header.Del(Header) }, ErrUnsigned},
 		{"two signatures", func(m *nats.Msg) { m.Header.Add(Header, m.Header.Get(Header)) }, ErrMalformed},
+		{"extra subject header", func(m *nats.Msg) { m.Header.Set("Nats-Subject", m.Subject); m.Header.Add("Nats-Subject", m.Subject) }, ErrMalformed},
+		{"other subject header", func(m *nats.Msg) { m.Header.Set("Nats-Subject", "evt.other.x.y") }, ErrMalformed},
 		{"unknown key", func(m *nats.Msg) { other.SignMsg(m) }, ErrUnknownKey},
 		{"forged kid", func(m *nats.Msg) {
 			m.Header.Set(Header, strings.Replace(other.Sign(m.Subject, id, m.Data), other.Key().ID, s.Key().ID, 1))

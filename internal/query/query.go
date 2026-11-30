@@ -162,6 +162,18 @@ func (x *run) exhausted() bool {
 var directGetHeaders = []string{"Nats-Stream", "Nats-Subject", "Nats-Sequence", "Nats-Time-Stamp", "Nats-Last-Sequence",
 	"Nats-Num-Pending", "Nats-UpTo-Sequence"}
 
+// StoredSubject is the subject a message is stored under, as read through direct get. The server appends its own
+// Nats-Subject header after the headers the publisher set, so the last value is the stored subject; earlier values
+// come from the publisher and are ignored. Without the header it returns fallback.
+func StoredSubject(fallback string, h nats.Header) string {
+	if vs := h[directGetSubject]; len(vs) > 0 {
+		return vs[len(vs)-1]
+	}
+	return fallback
+}
+
+const directGetSubject = "Nats-Subject"
+
 // StripReadHeaders removes direct-get metadata headers in place.
 func StripReadHeaders(h nats.Header) {
 	for _, k := range directGetHeaders {
@@ -183,6 +195,7 @@ func MessageSize(subject string, h nats.Header, data []byte) int {
 }
 
 func (x *run) consider(stream string, seq uint64, subject string, t time.Time, h nats.Header, data []byte) {
+	subject = StoredSubject(subject, h)
 	StripReadHeaders(h)
 	x.res.Scanned++
 	size := MessageSize(subject, h, data)

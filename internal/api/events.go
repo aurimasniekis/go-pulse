@@ -157,9 +157,10 @@ func registerEvents(api huma.API, d *Deps) {
 			if err != nil {
 				return nil, mapQueryErr(d, "get-event", err)
 			}
+			subject := query.StoredSubject(m.Subject, m.Header)
 			query.StripReadHeaders(m.Header)
-			return &struct{ Body EventDTO }{d.eventDTO(query.Message{Stream: in.Stream, Seq: m.Sequence, Subject: m.Subject, Time: m.Time.UTC(),
-				Headers: m.Header, Data: m.Data, Size: query.MessageSize(m.Subject, m.Header, m.Data)})}, nil
+			return &struct{ Body EventDTO }{d.eventDTO(query.Message{Stream: in.Stream, Seq: m.Sequence, Subject: subject, Time: m.Time.UTC(),
+				Headers: m.Header, Data: m.Data, Size: query.MessageSize(subject, m.Header, m.Data)})}, nil
 		})
 
 	sse.Register(api, huma.Operation{OperationID: "tail-events", Method: http.MethodGet, Path: "/tail", Summary: "Live tail (SSE)",
