@@ -141,9 +141,33 @@ func InboxPrefix(clientID string) string { return "_INBOX_" + clientID }
 // DurableName is the consumer name a durable grant allows.
 func DurableName(clientID, name string) string { return clientID + "_" + name }
 
-// FixedDenies are denied for every client regardless of grants (PL-AUTH-006).
+// ReservedStateEvents is the subject space of the States engine's change events (docs/design/states.md §5.6).
+// pulsed's internal APP user is its only publisher, so readers can trust that such an event came from the engine.
+const ReservedStateEvents = "evt.pulse.state.>"
+
+// InsideReserved reports whether every subject matched by subject (a literal subject or a pattern) lies under
+// ReservedStateEvents. Patterns that only overlap it (evt.>, evt.*.state.x) are not inside: the fixed publish deny and
+// the HTTP checks cover those.
+func InsideReserved(subject string) bool { return Subset(subject, ReservedStateEvents) }
+
+// CheckReserved refuses publish, request and reply grants inside ReservedStateEvents. It is checked when grants are
+// created or changed, not in Permissions, so a stored grant from before the reservation cannot break the account
+// push (the fixed publish deny makes such a grant inert).
+func (g Grant) CheckReserved() error {
+	switch g.Action {
+	case ActPublish, ActRequest, ActReply:
+		if InsideReserved(g.Subject) {
+			return fmt.Errorf("%s grants under %s are not allowed: the subjects are reserved for pulsed's state change events", g.Action, ReservedStateEvents)
+		}
+	}
+	return nil
+}
+
+// FixedDenies are denied for every client regardless of grants (PL-AUTH-006). ReservedStateEvents is denied too, so
+// a client with an evt.&gt; publish grant cannot forge state change events (deny wins over allow).
 func fixedPubDenies(streams []string, blobs bool) []string {
 	d := []string{
+		ReservedStateEvents,
 		"$SYS.>",
 		"$KV.>",
 		"$JS.API.STREAM.CREATE.>",

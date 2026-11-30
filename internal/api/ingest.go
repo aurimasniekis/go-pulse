@@ -49,10 +49,25 @@ func (d *Deps) authorize(ctx context.Context, authz string, action natsauth.Acti
 		}
 		return nil, unauthorized()
 	}
+	if subject != "" && (action == natsauth.ActPublish || action == natsauth.ActRequest) {
+		if err := reservedSubject(subject); err != nil {
+			return nil, err
+		}
+	}
 	if subject != "" && !natsauth.Allows(tok.Grants, action, subject) {
 		return nil, huma.Error403Forbidden("token has no " + string(action) + " grant for " + subject)
 	}
 	return tok, nil
+}
+
+// reservedSubject refuses publishing and requests under the state change events' subjects whatever the token's grants:
+// pulsed is their only publisher (docs/design/states.md §5.6). The request bridge sends on pulsed's own connection,
+// which the client publish deny does not cover, so it needs this check too.
+func reservedSubject(subject string) error {
+	if natsauth.InsideReserved(subject) {
+		return huma.Error403Forbidden(subject + " is reserved for pulsed's state change events")
+	}
+	return nil
 }
 
 // PublishOutput is the acknowledgement of one published event.
@@ -135,6 +150,9 @@ func registerIngest(api huma.API, d *Deps) {
 			}
 			payloads := make([][]byte, len(in.Body.Events))
 			for i, e := range in.Body.Events {
+				if err := reservedSubject(e.Subject); err != nil {
+					return nil, err
+				}
 				if !natsauth.Allows(tok.Grants, natsauth.ActPublish, e.Subject) {
 					return nil, huma.Error403Forbidden("token has no publish grant for " + e.Subject)
 				}

@@ -22,6 +22,7 @@ import (
 
 	"github.com/aurimasniekis/go-pulse/internal/audit"
 	"github.com/aurimasniekis/go-pulse/internal/metrics"
+	"github.com/aurimasniekis/go-pulse/internal/natsauth"
 	"github.com/aurimasniekis/go-pulse/internal/secretbox"
 	"github.com/aurimasniekis/go-pulse/internal/store"
 	"github.com/aurimasniekis/go-pulse/pkg/pulse/envelope"
@@ -110,6 +111,9 @@ func (in *Input) validate() error {
 	}
 	if err := envelope.ValidateSubject(in.Subject); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	if natsauth.InsideReserved(in.Subject) {
+		return fmt.Errorf("%w: subjects under %s are reserved for pulsed's state change events", ErrInvalid, natsauth.ReservedStateEvents)
 	}
 	if in.Config.Encoding != "" && in.Config.Encoding != "hex" && in.Config.Encoding != "base64" {
 		return fmt.Errorf("%w: encoding must be hex or base64", ErrInvalid)

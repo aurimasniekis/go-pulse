@@ -28,6 +28,14 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   total, default 1024, at most 4 per state) and `PULSE_STATES_PUBLIC` (allow public states, default false). Lowering a
   limit never deletes anything; it only blocks creating more.
 
+### Changed
+- Subjects under `evt.pulse.state.>` are reserved for pulsed, which will publish state change events there once
+  States ship. Every client's NATS permissions now deny publishing there, even with an `evt.>` publish grant
+  (existing clients get this with the next account push, at start and every minute after). HTTP publish (single and
+  batch), the request bridge and the dashboard's publish answer 403 for these subjects. New publish, request or reply
+  grants (tokens and clients) and inbound webhooks under them are refused with 422. Subscribing to them stays an
+  ordinary `subscribe` grant.
+
 ## [0.1.7] - 2026-11-19
 
 Includes every change from 0.1.6, which was tagged but not published: its image failed the release's vulnerability

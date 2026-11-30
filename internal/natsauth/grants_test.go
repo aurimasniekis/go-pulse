@@ -63,7 +63,7 @@ func TestPermissionsNoGrants(t *testing.T) {
 	if len(p.Sub.Allow) != 1 || p.Sub.Allow[0] != "_INBOX_"+cid+".>" {
 		t.Fatalf("sub allow %v", p.Sub.Allow)
 	}
-	for _, d := range []string{"$KV.>", "$O.>", "$SYS.>", "$JS.API.STREAM.DELETE.>", "$JS.API.DIRECT.GET.EVENTS", "$JS.API.STREAM.MSG.GET.>"} {
+	for _, d := range []string{"$KV.>", "$O.>", "$SYS.>", "$JS.API.STREAM.DELETE.>", "$JS.API.DIRECT.GET.EVENTS", "$JS.API.STREAM.MSG.GET.>", "evt.pulse.state.>"} {
 		if !has(p.Pub.Deny, d) {
 			t.Errorf("missing deny %s", d)
 		}
@@ -163,5 +163,47 @@ func TestSubsetAndAllows(t *testing.T) {
 	}
 	if !Allows(gs, ActRequest, "svc.weather") || Allows(gs, ActRequest, "svc.a.b") {
 		t.Error("request")
+	}
+}
+
+// The state change events' subjects are reserved for pulsed (docs/design/states.md §5.6): every client's fixed publish
+// denies include them, whatever its grants, and publish/request/reply grants inside them are refused.
+func TestReservedStateEvents(t *testing.T) {
+	p, err := Permissions(cid, []Grant{{Action: ActPublish, Subject: "evt.>"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(p.Pub.Allow, "evt.>") || !has(p.Pub.Deny, ReservedStateEvents) {
+		t.Fatalf("evt.> publish must be allowed with the reserved deny: allow %v deny %v", p.Pub.Allow, p.Pub.Deny)
+	}
+	refused := []Grant{
+		{Action: ActPublish, Subject: "evt.pulse.state.>"},
+		{Action: ActPublish, Subject: "evt.pulse.state.changed.car.driving"},
+		{Action: ActRequest, Subject: "evt.pulse.state.changed.*"},
+		{Action: ActReply, Subject: "evt.pulse.state.x.>"},
+	}
+	for _, g := range refused {
+		if err := g.CheckReserved(); err == nil {
+			t.Errorf("%+v accepted", g)
+		}
+	}
+	allowed := []Grant{
+		{Action: ActSubscribe, Subject: "evt.pulse.state.>"},
+		{Action: ActDurable, Subject: "evt.pulse.state.>", Name: "states"},
+		{Action: ActPublish, Subject: "evt.>"},
+		{Action: ActPublish, Subject: "evt.pulse.*.x"},
+		{Action: ActPublish, Subject: "evt.pulse.status.x"},
+		{Action: ActRequest, Subject: "svc.pulse.state.x"},
+	}
+	for _, g := range allowed {
+		if err := g.CheckReserved(); err != nil {
+			t.Errorf("%+v refused: %v", g, err)
+		}
+	}
+	for s, want := range map[string]bool{"evt.pulse.state.changed.a": true, "evt.pulse.state.>": true, "evt.pulse.state": false,
+		"evt.>": false, "evt.pulse.>": false, "evt.pulse.stateful.x": false} {
+		if got := InsideReserved(s); got != want {
+			t.Errorf("InsideReserved(%q) = %v, want %v", s, got, want)
+		}
 	}
 }

@@ -95,6 +95,9 @@ func registerEvents(api huma.API, d *Deps) {
 		Description: "Publishes one event into EVENTS as the operator (audited).", Tags: []string{"events"}, DefaultStatus: http.StatusCreated},
 		func(ctx context.Context, in *struct{ Body PublishInput }) (*struct{ Body PublishResult }, error) {
 			b := in.Body
+			if err := reservedSubject(b.Subject); err != nil {
+				return nil, err
+			}
 			src := b.Source
 			if src == "" {
 				src = "dashboard"

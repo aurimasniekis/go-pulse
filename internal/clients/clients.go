@@ -101,6 +101,9 @@ func validateGrants(gs []natsauth.Grant) error {
 		if err := g.Validate(); err != nil {
 			return fmt.Errorf("%w: grant %d: %w", ErrInvalid, i, err)
 		}
+		if err := g.CheckReserved(); err != nil {
+			return fmt.Errorf("%w: grant %d: %w", ErrInvalid, i, err)
+		}
 	}
 	return nil
 }
