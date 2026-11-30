@@ -120,7 +120,9 @@ A client's page has its identity, grants and live connections, with **Rotate**, 
 ### HTTP tokens
 
 Bearer tokens for tools that use the [HTTP API](/clients/http) instead of NATS. Each token has its own grants, an
-expiry and optionally a list of source networks. Tokens are stored only as hashes and shown once.
+expiry and optionally a list of source networks. Tokens are stored only as hashes and shown once. The create form's
+**Never expires** option is enabled only when the grants qualify (publish grants only, and every subject must start with the literal tokens `evt.<domain>.<entity>`, have at least 4 tokens and contain no `>` (a `*` is allowed only from the 4th token on, as in `evt.phone.shortcut.*`)); otherwise it is disabled
+with the reason. Such tokens show **Never** in the Expires column until you revoke them.
 
 <Shot name="tokens" alt="HTTP tokens with grants, networks and last use" caption="HTTP tokens" />
 

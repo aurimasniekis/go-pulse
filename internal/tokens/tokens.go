@@ -107,12 +107,16 @@ type CreateInput struct {
 
 // CheckNeverExpiresScope reports whether grants qualify for a never-expiring token (ADR-0042): at least one grant, all
 // of them publish, each subject without '>', with at least NeverExpiresMinTokens tokens, starting with the literal
-// tokens evt.<domain>.<entity> ('*' only from the 4th token on).
+// tokens evt.<domain>.<entity> ('*' only from the 4th token on). Every grant is also checked with Grant.Validate first,
+// so the scope check never sees a malformed subject.
 func CheckNeverExpiresScope(grants []natsauth.Grant) error {
 	if len(grants) == 0 {
 		return fmt.Errorf("%w: a never-expiring token needs at least one publish grant", ErrInvalid)
 	}
 	for i, g := range grants {
+		if err := g.Validate(); err != nil {
+			return fmt.Errorf("%w: grant %d: %w", ErrInvalid, i, err)
+		}
 		if g.Action != natsauth.ActPublish {
 			return fmt.Errorf("%w: grant %d: a never-expiring token may only have publish grants, not %s", ErrInvalid, i, g.Action)
 		}

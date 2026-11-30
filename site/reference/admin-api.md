@@ -126,7 +126,7 @@ more get 429.
 | POST | `/clients/{id}/revoke` | Permanent revoke |
 | POST | `/clients/{id}/kick` | Disconnect live connections |
 | GET | `/clients/{id}/connections` | Live connections |
-| GET, POST | `/tokens` | List HTTP tokens; create one (the secret is returned once) |
+| GET, POST | `/tokens` | List HTTP tokens; create one (the secret is returned once). `expires_in_days` (default 365, at most 3650) or `never_expires: true`, not both. `never_expires` needs publish grants only, and every subject must start with the literal tokens `evt.<domain>.<entity>`, have at least 4 tokens and contain no `>` (a `*` is allowed only from the 4th token on, as in `evt.phone.shortcut.*`); otherwise 422. A never-expiring token has `never_expires: true` and no `expires_at` |
 | POST | `/tokens/{id}/revoke` | Revoke a token |
 | DELETE | `/tokens/{id}` | Delete a revoked or expired token so its name can be reused |
 | GET | `/audit` | Audit log, newest first: `action` (exact, or a prefix ending in `.`), `actor`, `target`, `result`, `since`, `until`, `before_id`, `limit` |

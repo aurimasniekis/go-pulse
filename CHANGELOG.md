@@ -11,7 +11,8 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   `evt.<domain>.<entity>`, have at least 4 tokens and no `>` (`*` from the 4th token on); other requests get 422. Such
   a token stays active until it is revoked. Token responses gain `never_expires` and omit `expires_at` for these
   tokens. Existing tokens and the defaults (365 days, at most 3650) are unchanged. The database migration makes
-  `http_tokens.expires_at` nullable. Dashboard support follows.
+  `http_tokens.expires_at` nullable. The dashboard's token form has a **Never expires** option (enabled only when the
+  grants qualify, with the reason when not) and the list shows **Never**; the website documents the rule.
 
 ## [0.1.7] - 2026-11-19
 
