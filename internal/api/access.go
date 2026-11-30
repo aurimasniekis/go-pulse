@@ -34,7 +34,7 @@ type ClientInput struct {
 	Name          string           `json:"name" pattern:"^[a-z0-9][a-z0-9_.-]{0,63}$"`
 	Description   string           `json:"description,omitempty" maxLength:"512"`
 	Tags          []string         `json:"tags,omitempty" maxItems:"16"`
-	Grants        []natsauth.Grant `json:"grants,omitempty" maxItems:"64"`
+	Grants        []natsauth.Grant `json:"grants,omitempty" maxItems:"256"`
 	ExpiresInDays int              `json:"expires_in_days,omitempty" minimum:"0" maximum:"3650" doc:"0 = 365 days"`
 }
 
@@ -170,7 +170,7 @@ func registerClients(api huma.API, d *Deps) {
 		func(ctx context.Context, in *struct {
 			ID   string `path:"id" pattern:"^[a-z0-9]{6,32}$"`
 			Body struct {
-				Grants  []natsauth.Grant `json:"grants" maxItems:"64"`
+				Grants  []natsauth.Grant `json:"grants" maxItems:"256"`
 				Version int64            `json:"version"`
 			}
 		}) (*struct{ Body ClientDTO }, error) {
