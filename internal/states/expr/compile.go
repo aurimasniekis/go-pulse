@@ -18,15 +18,16 @@ import (
 
 // Limits of docs/design/states.md §5.3.
 const (
-	MaxSourceBytes  = 2048     // per expression
-	MaxNodes        = 256      // AST nodes per expression (library default 10 000)
-	MemoryBudget    = 65536    // VM memory units per run (library default 1 000 000)
-	MaxValueBytes   = 4096     // a state value as JSON
-	MaxValueDepth   = 8        // nesting of arrays and objects in a state value
-	MaxPayloadBytes = 64 << 10 // payloads larger than this are not parsed (payload == nil, text == "")
-	MaxPayloadDepth = 32       // JSON nesting beyond this leaves payload nil
-	MaxKeyBytes     = 64       // a window key
-	MaxHelperKeys   = 1024     // entries in a merge/omit result; a 4 KiB value cannot hold more
+	MaxSourceBytes  = 2048      // per expression
+	MaxNodes        = 256       // AST nodes per expression (library default 10 000)
+	MemoryBudget    = 65536     // VM memory units per run (library default 1 000 000)
+	MaxValueBytes   = 4096      // a state value as JSON
+	MaxValueDepth   = 8         // nesting of arrays and objects in a state value
+	MaxPayloadBytes = 64 << 10  // payloads larger than this are not parsed (payload == nil, text == "")
+	MaxPayloadDepth = 32        // JSON nesting beyond this leaves payload nil
+	MaxKeyBytes     = 64        // a window key
+	MaxReplaceBytes = 256 << 10 // the result of replace(); an empty pattern would otherwise copy the replacement per rune
+	MaxHelperKeys   = 1024      // entries in a merge/omit result; a 4 KiB value cannot hold more
 	SlowThreshold   = 25 * time.Millisecond
 	// CostBudget is the deterministic work budget of one evaluation, in cost units (see the package documentation
 	// for the cost model and its calibration).
@@ -57,6 +58,10 @@ var weights = map[string]int{
 	"sortBy":     24,
 	"groupBy":    16,
 	"uniq":       16,
+	"keys":       24, // sorted
+	"values":     24,
+	"toPairs":    24,
+	"median":     24,
 	"upper":      8,
 	"lower":      8,
 	"string":     32,
@@ -94,9 +99,6 @@ func weightOf(op string) int {
 	}
 	return defaultWeight
 }
-
-// disabledBuiltins are refused at compile time: now() breaks deterministic replay, repeat() amplifies input.
-var disabledBuiltins = []string{"now", "repeat"}
 
 // guardName and costName are the functions the patch inserts; expressions may not call them themselves.
 const (
@@ -219,6 +221,14 @@ func (e *Evaluator) Compile(kind Kind, src string, opts Options) (*Program, erro
 		exprlang.MaxNodes(MaxNodes),
 		exprlang.Function("merge", helperMerge, new(func(map[string]any, map[string]any) map[string]any)),
 		exprlang.Function("omit", helperOmit, new(func(map[string]any, string) map[string]any)),
+		// Replacements of builtins with a hazard (see the package documentation): bounded, charged or deterministic.
+		exprlang.Function("uniq", helperUniq, new(func(any) []any)),
+		exprlang.Function("keys", helperKeys, new(func(any) []string)),
+		exprlang.Function("values", helperValues, new(func(any) []any)),
+		exprlang.Function("toPairs", helperToPairs, new(func(any) []any)),
+		exprlang.Function("toJSON", e.toJSON, new(func(any) string)),
+		exprlang.Function("fromJSON", e.fromJSON, new(func(string) any)),
+		exprlang.Function("replace", e.replace, new(func(string, string, string) string)),
 		exprlang.Function(guardName, e.guard, new(func() bool)),
 		e.costFunction(),
 		exprlang.Patch(pt),
@@ -228,7 +238,7 @@ func (e *Evaluator) Compile(kind Kind, src string, opts Options) (*Program, erro
 	} else {
 		ops = append(ops, exprlang.Env(Env{}))
 	}
-	for _, b := range disabledBuiltins {
+	for _, b := range disabledBuiltins() {
 		ops = append(ops, exprlang.DisableBuiltin(b))
 	}
 	switch kind {
@@ -382,6 +392,15 @@ func (p *patcher) Visit(node *ast.Node) {
 		guardNode(node)
 	case *ast.BuiltinNode:
 		w := weightOf(n.Name)
+		if n.Name == "trim" && len(n.Arguments) == 2 {
+			// strings.Trim tests each end rune against the cutset: len(s) × len(cutset) in the worst case.
+			lit, ok := n.Arguments[1].(*ast.StringNode)
+			if !ok {
+				p.fail(errors.New("the cutset of trim must be a string literal"))
+				return
+			}
+			w = max(w, defaultWeight*len(lit.Value))
+		}
 		for i := range n.Arguments {
 			if _, ok := n.Arguments[i].(*ast.PredicateNode); !ok {
 				costNode(&n.Arguments[i], w)
