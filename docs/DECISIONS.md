@@ -578,12 +578,12 @@
   - **Reads:** `GET /api/v1/states/{name}` and `…/{name}/value` on the public listener, answered from memory.
     *Protected* states need an HTTP token with a new grant action **`state`**, whose subject is one state name or a
     pattern with NATS wildcards, like publish grants (**operator decision A**); a valid token without a matching grant
-    gets 404. *Public* states are readable **without a token**, only while the server runs with
+    gets 404, like a request without an `Authorization` header (an invalid token gets 401 and feeds bans; the full matrix is in the design §6.3). *Public* states are readable **without a token**, only while the server runs with
     `PULSE_STATES_PUBLIC=true` (default false) and the state is marked public (re-authentication to set); misses are
     identical 404s, a dedicated 2 req/s per-IP limit applies, and responses are `no-store` for every cache.
     `state` grants are valid on HTTP tokens only and do not change NATS permissions.
   - **Never-expiring tokens** (ADR-0042) may also carry narrow `state` grants (**operator decision A**): a literal
-    state name, or a pattern without `>` of at least 2 tokens whose first token is literal (`car.*`). The publish rule
+    state name, or a pattern without `>` of at least 2 tokens whose first token is literal and not `pulse` (`car.*`). The publish rule
     is unchanged (literal `evt.<domain>.<entity>` prefix, at least 4 tokens, no `>`); `subscribe`, `request` and
     every other action still disqualify the token. A token with only narrow `state` grants qualifies.
   - **Change announcements:** every committed change is published on core NATS as `_sys.state.<name>`
@@ -592,7 +592,7 @@
     versioned type and document (**operator decision B**), at most once per state per second (coalesced to the latest
     value), with `Nats-Msg-Id` `state-<id>-<revision>` and a re-publish of the latest value after a crash. Ordinary
     `subscribe` grants, hooks, replay and backups see them. `evt.pulse.state.>` is reserved for pulsed: fixed publish
-    deny for every client, 403 on HTTP publish, refused as a grant, hook or state filter subject; the engine skips it,
+    deny for every client, 403 on HTTP publish **and on the request bridge**, `publish`/`request`/`reply` refused as a grant (and any grant other than `subscribe` under `_sys.state.`), and refused as a hook or state filter subject; the engine skips it,
     so there is no feedback loop.
   - **Limits:** `PULSE_STATES_MAX` states, **4096 by default** (1 … 16 384, **operator decision C**), and
     `PULSE_STATES_MAX_WINDOWS` windows in total, 1 024 by default, with 8 filters, 4 KiB values and 4 windows per
@@ -616,8 +616,12 @@
   publishers; a public count also discloses the event rate on its subjects. Change events add up to
   `PULSE_STATES_MAX` events per second to `EVENTS` in the worst case. Requirements PL-STATE-001..018 in GOAL,
   threats T-30..T-38 in THREAT_MODEL (T-29 updated), obligations in TEST_STRATEGY, tasks S1–S12 in the design.
-  The public read path does not ship before its read-matrix tests pass (S6), and v0.1.8's release notes call out this
-  change.
+  The public read path does not ship before its read-matrix tests pass (S6). v0.1.8's release notes call out this
+  change, including that existing `evt.>` subscribers, durables and outbound hooks start receiving
+  `evt.pulse.state.changed.*` (up to 86 400 events per day per busy state). The change events are accepted at the
+  default because a state value derives only from `evt.>` events plus time (T-37). Ticks, TTL sweeps and resets
+  flush the pending window with its checkpoint and wait until the engine is caught up, so exactly-once holds. The
+  `_sys.alert.` grant gap (every action allowed) is pre-existing and tracked separately.
 
 ## 2. Open review items
 

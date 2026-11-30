@@ -256,7 +256,7 @@ resource "pulse_state" "phone_battery" {
 ```hcl
 resource "pulse_state" "spaces_active" {
   name             = "spaces.active"
-  filters          = ["evt.spaceman.space.started", "evt.spaceman.space.stopped"]
+  filters          = ["evt.office.room.started", "evt.office.room.stopped"]
   value            = "max(0, (state.value ?? 0) + (tokens[3] == 'started' ? 1 : -1))"
   initial          = jsonencode(0)
   backfill         = "replay"
@@ -295,7 +295,7 @@ day, combined into one document:
 ```hcl
 resource "pulse_state" "spaces" {
   name    = "spaces.summary"
-  filters = ["evt.spaceman.space.>"]
+  filters = ["evt.office.room.>"]
   window {
     name             = "starts_1h"
     duration_seconds = 3600
@@ -366,6 +366,17 @@ changes apply from the next event (plus backfill, §5.4).
   (§5.6). Readers never see uncommitted values.
 - A crash re-processes at most one window from the old checkpoint. Evaluation is deterministic (stream times, no wall
   clock, no randomness), so the result is identical; only notifications may repeat.
+- **Nothing commits around the pending window.** A tick (§5.7.3), a TTL sweep (§5.5) or a reset never writes while event
+  effects are pending: it first flushes the pending window (changed values, bucket upserts and `last_seq`) in one
+  transaction, and its own effects then commit in that same transaction or the next one, always with a checkpoint at or
+  past every event they depend on. So no event can be replayed on top of values or buckets that already include it:
+  a crash replays only events whose effects were never committed.
+- **Ticks wait until the engine has caught up.** The engine is *caught up* when it has processed every message the
+  consumer has seen (no pending messages, `num_pending == 0`, and `last_seq` equals the stream's last sequence at
+  that moment). While it lags (after a restart, a long backfill hand-over or a burst) no tick or TTL sweep fires, and
+  **engine time is the newest processed stream time**, not the wall clock; once caught up, engine time is
+  `max(wall clock, newest processed stream time)` again and the deferred ticks run (§5.7.3). Reads still apply expiry
+  on the fly.
 - No network I/O inside the transaction (PL-DB-004): notifications and change events go out after the commit.
 
 ### 5.3 expr-lang sandbox
@@ -458,7 +469,8 @@ An operator can also trigger a backfill from the admin API (§7).
   sequence; values are kept.
 - **NATS down:** reads keep serving the committed values; the consumer restarts like rollup workers do.
 - **TTL sweeper:** once a second, clears set states whose `expires_at` has passed (NATS and pulsed share the host
-  clock), through the normal commit path (own transaction, checkpoint unchanged), and notifies. Reads also apply
+  clock), through the normal commit path (it flushes the pending event window first and commits with its checkpoint, §5.2; it
+  waits while the engine lags), and notifies. Reads also apply
   expiry on the fly, so a late sweep is never visible. After downtime, the first sweep clears what expired meanwhile.
 - **Evaluation errors** increment `errors` and set `last_error`; the event is skipped for that state only. After 10
   consecutive errors the state shows a warning badge. It is never disabled automatically (Q7).
@@ -492,7 +504,10 @@ ce-source: pulsed
 data:      {"name","active","value","since","changed_at","expires_at","cause":"event|tick|ttl|reset|backfill","seq","revision"}
 ```
 
-Clients subscribe with a `subscribe` grant on `_sys.state.>` (or a narrower name). This makes `_sys.state.>` the second
+Clients subscribe with a `subscribe` grant on `_sys.state.>` (or a narrower name). **`_sys.state.` is subscribe-only:**
+`publish`, `request` and `reply` grants under it are refused (422) on clients and tokens (otherwise a client, or a token
+through the request bridge, could forge notifications), and the permission generator denies publishing there. (The
+existing `_sys.alert.` allowance for every action is a separate pre-existing gap, tracked on its own, not changed here.) This makes `_sys.state.>` the second
 grantable `_sys` prefix after `_sys.alert.>`; `internal/natsauth` and the provider's grant validation change
 accordingly. Notifications are best effort (a crash between commit and publish can repeat or lose one), so readers
 that must not miss a value read the HTTP API after (re)connecting.
@@ -523,7 +538,7 @@ data:         the notification's document (see Payload below)
 - **Rate:** at most one change event per state per commit window, and at most **one per state per second**: further
   changes within the second are coalesced and the latest value is published when the second ends (`revision` shows
   the gap). This bounds `EVENTS` growth from busy windowed states (a busy 1-minute window ticks once a second) to
-  `PULSE_STATES_MAX` events/s in the worst case. Counted in `pulse_state_change_events_total{result}` and
+  `PULSE_STATES_MAX` events/s in the worst case, and a single busy state to **86 400 change events per day**. Counted in `pulse_state_change_events_total{result}` and
   `pulse_state_change_events_coalesced_total`. The notification is not rate-limited beyond the commit window.
 - **No feedback loop:** the engine skips every message under `evt.pulse.state.>` before matching (§5.1), and a filter
   inside `evt.pulse.state.>` is refused at definition time, so a state can never be driven by change events (states do
@@ -531,15 +546,20 @@ data:         the notification's document (see Payload below)
 - **Reserved for pulsed:** nobody else may publish under `evt.pulse.state.>`, so readers can trust that such an event
   came from the engine. The permission generator adds `evt.pulse.state.>` to every client's fixed publish denies (deny
   wins over an `evt.>` allow); S4 makes existing clients receive it and tests that a client with `evt.>` publish is
-  refused there. HTTP publish (single and batch) returns 403 for those subjects whatever the token's grants, and
-  publish grants, inbound hooks and state filters whose subject lies inside it are refused (422). pulsed's internal APP
-  user is the only publisher.
+  refused there and that a token with a `request` grant on `evt.>` gets 403 from the bridge. HTTP publish (single and batch) **and the request bridge** (`POST /api/v1/request/{subject}`, which sends a core
+  request on pulsed's own connection and would otherwise bypass the client deny) return 403 for those subjects
+  whatever the token's grants. `publish`, `request` and `reply` grants, inbound hooks and state filters whose subject
+  lies inside it are refused (422) on tokens and clients. pulsed's internal APP user is the only publisher.
 - **Who can read them:** any client or token whose `subscribe` grants cover the subject, e.g. `evt.pulse.state.>`
   (every state), `evt.pulse.state.changed.car.>` or one name. This is independent of `visibility`: a **protected**
   state's value is readable by every `EVENTS` reader whose grants cover its change subject (including `evt.>`). States
   whose values must stay behind the `state` grant set `change_events: false`; the editor shows which states publish
   and warns when a protected state does (§6.4, T-37).
 - Never-expiring tokens cannot read change events: they carry no `subscribe` grants (§6.2).
+- **Upgrade effect:** every existing `evt.>` subscriber, durable consumer and outbound hook whose filter covers
+  `evt.pulse.state.changed.*` starts receiving these events once a state publishes them (the default). The release notes
+  and the CHANGELOG say so (S9, S12), and the operator guide shows how to exclude them (a narrower filter, or
+  `change_events: false`).
 
 Disabling `change_events` stops future events; events already stored stay until `EVENTS` retention removes them (the
 UI says so).
@@ -602,8 +622,9 @@ non-empty) and fires at that boundary in engine time:
 
 1. Drop the expired buckets/keys of every window with that boundary.
 2. For each affected **set** state, evaluate `value` with `trigger == 'tick'` and `time` = the boundary.
-3. Commit (own transaction; the checkpoint does not move), swap the snapshot and notify (`cause: "tick"`), like the TTL
-   sweeper.
+3. Commit, swap the snapshot and notify (`cause: "tick"`), like the TTL sweeper. The commit first flushes the pending
+   event window with its checkpoint (§5.2); a tick never commits on top of events whose effects are still pending, and
+   it fires only while the engine is caught up.
 
 Boundaries where nothing leaves a window cause no tick, so a quiet 7-day window ticks at most once per bucket that
 held events, and a busy 1-minute window at most once a second. Ticks are serialized with event processing on the
@@ -612,15 +633,16 @@ boundary, so a read never lags decay by more than that plus the commit.
 
 **Determinism:** a tick's result depends only on the committed buckets, `state` and the boundary time, so a crash
 before its commit simply repeats it. Events processed after a restart are evaluated at their own stream times with
-the windows as of those times; ticks for boundaries passed while pulsed was down are not replayed one by one: the
-first tick after start evaluates once at `engine_now` (decay is idempotent; reducer guards from §4.3 d keep counters
-intact).
+the windows as of those times, and **no catch-up tick fires before the backlog is drained**: a tick at the wall clock
+would drop buckets that older backlog events still need and the result would differ from a live run. Once the engine
+is caught up (§5.2) it runs one tick at `engine_now` for the boundaries passed meanwhile (decay is idempotent; reducer
+guards from §4.3 d keep counters intact). While it lags, engine time is the newest processed stream time.
 
 #### 5.7.4 Replay and backfill of windows
 
 | Situation | Behaviour |
 |---|---|
-| **Restart** | Buckets, keys and the checkpoint are in SQLite: load them, resume at `last_seq + 1`, then one catch-up tick at `engine_now`. No stream read. |
+| **Restart** | Buckets, keys and the checkpoint are in SQLite: load them and resume at `last_seq + 1`. The backlog is processed at stream times with no ticks; only when the engine is caught up (§5.2) does one catch-up tick run at `engine_now`. No catch-up read. |
 | **Crash** | As restart; the uncommitted commit window is reprocessed and produces the same buckets (stream times). |
 | **Create, enable, or a change to a window's `duration`/`where`/`value`/`key` (`def_hash`)** | That window is **rebuilt**: buckets and keys deleted, then filled from the stream (below). Other windows and their buckets are kept. A change to the state's `value`/`set`/`clear` alone does not rebuild windows (buckets do not depend on them) but re-derives the value per `backfill`. A filter change rebuilds every window of the state. |
 | **Checkpoint ahead of the stream** (restored or recreated `EVENTS`) | Every window is rebuilt. |
@@ -638,8 +660,19 @@ intact).
 4. If the stream's first stream time is later than the window start (history discarded), `complete_from` is set to
    it and `window.x.partial` is true until the window no longer reaches back before it.
 
-**Backfill limits:** at most **200 000 messages or 60 s of reading per catch-up**; beyond either, the window is
-committed with `complete_from` = the stream time of the oldest event read and `partial` = true, and the UI says why.
+**Backfill limits:** at most **200 000 messages or 60 s of reading per catch-up**. The read goes forward and hands over
+at the checkpoint, so it can never be cut short without losing the *newest* events; the caps therefore move the
+**start** instead:
+- *Count:* after creating the consumer, its `num_pending` (messages from the start up to the checkpoint) is compared
+  with the cap. If it is above 200 000, the start time is moved forward (bisecting on the start time until
+  `num_pending` ≤ 200 000) so that the newest part is complete.
+- *Time:* if the read has not reached the checkpoint after 60 s, the catch-up is abandoned (nothing is committed) and
+  restarted with the start moved forward to halve the span, at most 3 times; after that it fails with the error shown
+  and the state keeps its previous values.
+- *Result:* the window is committed with `complete_from` = the new start (the stream time from which the data is
+  complete; the stream's first stream time if history was discarded) and `partial` = true while the window reaches back
+  before it. The hand-over to the live engine always happens at the checkpoint, so no sequence is skipped or applied
+  twice, and the UI says why the window is partial.
 The catch-up consumer is one extra consumer on `EVENTS` (out of 256) while it runs. A definition saved repeatedly
 cancels a queued or running catch-up for the same state and starts again.
 
@@ -655,7 +688,7 @@ cancels a queued or running catch-up for the same state and starts again.
 | Per event | ≤ 3 window expressions × 4 windows + set/clear/value: at most 15 evaluations per state |
 | Ticks | ≤ 1 per non-empty bucket leaving a window; ≤ `PULSE_STATES_MAX_WINDOWS` per second at the caps (every window 1 min and busy), ticks at the same boundary committed together |
 | Change events | ≤ 1 per state per second in `EVENTS` (§5.6) |
-| Backfill | 200 000 messages or 60 s per catch-up, one at a time |
+| Backfill | 200 000 messages or 60 s per catch-up (the start moves forward, `complete_from` marks it), one at a time |
 
 Why 7 days: it covers "today/this week" questions; with 60 buckets the width stays ≤ 3 h, and a 7-day catch-up stays
 within the backfill cap for personal event rates (≈ 0.3 events/s on the state's filters). Longer horizons are rollup
@@ -694,9 +727,12 @@ The public API never returns the source subject, event ID, sequence or errors; t
   (operator decision A).
 - Valid on **HTTP tokens only**. Client grants refuse it (NATS has no state read path yet), and the permission
   generator ignores it, so NATS permissions are unchanged.
-- A protected read needs `Authorization: Bearer pulse_…` with a `state` grant matching the name. A missing or invalid
-  token gets 401 and counts toward bans, as today. A valid token without a matching grant gets **404**, not 403, so a
-  token learns nothing about states outside its grants.
+- A protected read needs `Authorization: Bearer pulse_…` with a `state` grant matching the name. **No `Authorization`
+  header** gets the byte-identical 404 of §6.3 (no ban feed), so an anonymous caller cannot tell protected from missing
+  states. **An invalid token** (malformed header, unknown, revoked, expired, wrong source CIDR) gets 401 and counts toward
+  bans, as on every token route. A **valid token without a matching grant** gets **404**, not 403, so a token learns
+  nothing about states outside its grants. The full matrix is §6.3.
+- The action `state` is not the `_sys.state.` namespace: `_sys.state.>` grants are `subscribe`-only (§5.6).
 - **Never-expiring tokens** (ADR-0042, extended by ADR-0043 per operator decision A) may carry narrow `state` grants
   besides their narrow publish grants. `tokens.CheckNeverExpiresScope` accepts a token when it has at least one grant
   and every grant is either
@@ -704,7 +740,8 @@ The public API never returns the source subject, event ID, sequence or errors; t
     `*` only from the 4th token on), or
   - `state` with a **narrow name pattern**: no `>`, and either a literal name (`car.driving`, `office-occupied`) or
     a pattern of at least 2 tokens whose first token is literal (`car.*`, `home.*.open`). `>`, `*`, `car.>`,
-    `*.driving` and anything that is not a valid name pattern do not qualify.
+    `*.driving` and anything that is not a valid name pattern do not qualify, and **`pulse` is refused as the first
+    token** (`pulse.*` would cover the reserved built-in states, whatever they turn out to be).
 
   `subscribe`, `request` and every other action still disqualify the token, so a never-expiring token can read state
   values but never events (including the change events of §5.6). A token with only `state` grants qualifies (a widget
@@ -719,9 +756,10 @@ The public API never returns the source subject, event ID, sequence or errors; t
   public states are served as protected. Two independent opt-ins (deployment and definition) mean an accidental
   exposure takes two mistakes.
 - A token sent with a public read is still validated: an invalid token gets 401 and counts toward bans, so clients
-  that always send one behave the same everywhere.
-- **Indistinguishable misses:** without a token, "no such state", "protected state" and "public states switched off"
-  return the same 404 problem (`state not found`), byte for byte and with equal work (one in-memory lookup). These 404s
+  that always send one behave the same everywhere. A valid token needs no grant to read a public state.
+- **Indistinguishable misses:** without an `Authorization` header, "no such state", "protected state" and "public states
+  switched off" return the same 404 problem (`state not found`), byte for byte and with equal work (one in-memory
+  lookup). The same 404 answers a valid token without a matching grant. These 404s
   do **not** feed the ban detector (a widget polling a renamed state must not ban the owner's phone); they are counted
   in `pulse_state_reads_total{result="not_found"}`.
 - **Rate limit:** unauthenticated state reads pass the listener's per-IP bucket (20 req/s, burst 40) *and* a
@@ -729,6 +767,23 @@ The public API never returns the source subject, event ID, sequence or errors; t
   middleware first, as on every public route.
 - Reads never touch SQLite or NATS: they are answered from the engine's committed in-memory snapshot, so a flood of
   GETs cannot slow ingestion or the database.
+
+**Read matrix** (both routes). Rows are the state as the server sees it, columns what the caller sends. "Public
+served" means `visibility: public` and `PULSE_STATES_PUBLIC=true`; with the switch off a public state is protected.
+A disabled state (`enabled: false`) is served like an enabled one, with `enabled: false` in the document.
+
+| State | No `Authorization` | Invalid token | Valid token, no matching grant | Valid token, matching grant |
+|---|---|---|---|---|
+| Does not exist | 404 | **401** | 404 | 404 |
+| Protected | 404 | **401** | 404 | **200** |
+| Public, switch on (served) | **200** | **401** | **200** | **200** |
+| Public, switch off (protected) | 404 | **401** | 404 | **200** |
+
+- **401** (any state, incl. a missing one) and only 401 feeds the ban detector. Because the header's presence decides,
+  a token holder learns nothing from the status about states outside the grants, and an anonymous caller learns
+  nothing about which names are protected.
+- 404s are byte-identical across the "404" cells and never feed bans; the 401 problem is the standard one.
+- Before the matrix: a banned address gets 403 and the unauthenticated bucket gives 429 (§6.3 above).
 
 ### 6.4 Caching, headers, what leaks
 
@@ -883,7 +938,8 @@ except decisions A (narrow `state` grants, also on never-expiring tokens), B (ch
   Cloudflare Worker for public states (more infrastructure, same exposure); a KV bucket through the WebSocket proxy
   (weakens the `$KV.>` deny for every client); core-NATS-only notifications (not replayable).
 - **Consequences:** a public state discloses its value and its transition times to anyone, and is as trustworthy as its
-  publishers. Mitigations: §5.6, §6.2–6.4 and T-30..T-38.
+  publishers. Mitigations: §5.6, §6.2–6.4 and T-30..T-38. Existing `evt.>` subscribers, durables and hooks start receiving
+  `evt.pulse.state.changed.*` (up to 86 400 events per day per busy state); the release notes say so.
 
 ### 9.2 GOAL.md additions (recorded by ADR-0043)
 
@@ -915,9 +971,9 @@ Recorded in `docs/THREAT_MODEL.md` with their requirement IDs; T-29 now also men
 | T-33 | Enumeration and polling floods of `/api/v1/states` | ADV-1 | Identical 404s for missing, protected and switched-off, a 2 req/s per-IP bucket on top of the listener's, bans, in-memory reads, no names in metric labels | Names of public states are guessable; their values are public by design. |
 | T-34 | A CDN caches a state and serves it to the wrong reader | ADV-1 | `Cache-Control`, `CDN-Cache-Control` and `Cloudflare-CDN-Cache-Control` `no-store`, `Vary: Authorization` | A Cloudflare rule that overrides origin headers ("cache everything" with an edge TTL) would still cache; the operator guide says so. |
 | T-35 | State and window cost: many states, a flood of events or keys inflates memory, tick load, backfill I/O or the cover | ADV-3 (publish token) or a mistaken definition | `PULSE_STATES_MAX` (4096) and `PULSE_STATES_MAX_WINDOWS` (1 024) with a documented worst case, fixed 60 buckets per window regardless of rate, 256-key cap with eviction, 4 windows per state, ticks only at boundaries where buckets expire, a 256-subject cover cap, one catch-up at a time capped at 200 000 messages / 60 s, memory and tick-latency metrics | A flood can saturate a `distinct` (lower bound, flagged) or skew a count the attacker can publish to anyway (T-31); raised limits need a memory budget. |
-| T-36 | Leaked never-expiring token with `state` grants reads protected states forever (A) | ADV-3 | Only narrow `state` grants qualify (literal name, or ≥ 2 tokens with a literal first token and no `>`), no `subscribe`/`request`, publish rule unchanged; 404 outside the grants, revocation, 401 → ban, CIDRs, last use, audit | The holder reads the named states (and, with a pattern, states created later under it) until revoked. |
-| T-37 | Protected values disclosed through change events in `EVENTS` (B) | ADV-3 (subscribe grants covering `evt.pulse.state.changed.…`, e.g. `evt.>`) | Per-state `change_events` switch, editor warning, name in the subject so grants can be narrowed, only the mapped value in the event | With the default (on), every `evt.>` reader sees every state's value. |
-| T-38 | Forged change events, feedback loops or `EVENTS` growth (B) | ADV-3 | `evt.pulse.state.>` reserved (fixed publish deny, 403 on HTTP, refused grants/hooks/filters), engine skips it, ≤ 1 event per state per second, `Nats-Msg-Id` de-duplication, retention-horizon alerts | At the worst case change events push old history out sooner; the forecast shows it. |
+| T-36 | Leaked never-expiring token with `state` grants reads protected states forever (A) | ADV-3 | Only narrow `state` grants qualify (literal name, or ≥ 2 tokens with a literal first token other than `pulse` and no `>`), no `subscribe`/`request`, publish rule unchanged; 404 outside the grants, revocation, 401 → ban, CIDRs, last use, audit | The holder reads the named states (and, with a pattern, states created later under it) until revoked. |
+| T-37 | Protected values disclosed through change events in `EVENTS` (B) | ADV-3 (subscribe grants covering `evt.pulse.state.changed.…`, e.g. `evt.>`) | Per-state `change_events` switch, editor warning, name in the subject so grants can be narrowed, only the mapped value in the event | With the default (on), every `evt.>` reader sees every state's value. This is accepted because a value derives only from `evt.>` events plus time: a reader whose grants cover the change event through `evt.>` already holds every input; the new exposure is limited to grants covering `evt.pulse.…` without the source subjects (e.g. `evt.pulse.>`), which are deliberate. Volume: a state on a busy subject or a busy 1-minute window can emit up to 86 400 change events per day; existing `evt.>` hooks and durables start receiving them after the upgrade (release notes). |
+| T-38 | Forged change events, feedback loops or `EVENTS` growth (B) | ADV-3 | `evt.pulse.state.>` reserved (fixed publish deny, 403 on HTTP publish and on the request bridge, `publish`/`request`/`reply` grants, hooks and filters refused), engine skips it, ≤ 1 event per state per second, `Nats-Msg-Id` de-duplication, retention-horizon alerts | At the worst case change events push old history out sooner; the forecast shows it. |
 
 ## 10. Task breakdown
 
@@ -928,16 +984,16 @@ Tiers: **hard** = risky core (engine, security, ADR); **medium** = API, UI, docs
 | S1 | ADR-0043 and GOAL / THREAT_MODEL / TEST_STRATEGY / PLAN updates | hard | go-pulse | operator answers (§11, given 2026-11-30) | ADR-0043 labeled security-relevant, recording the operator's answers (defaults, A, B, C); design doc updated, no open questions; PL-STATE-001..018 plus the scope and definition rows, PL-ING-001 (A) and PL-ING-007 notes in GOAL; T-30..T-38 and T-29 in THREAT_MODEL; PL-STATE obligations in TEST_STRATEGY; a PLAN §5 row and §6 checklist; docs only. |
 | S2 | `internal/states/expr`: sandboxed compile and evaluate | hard | go-pulse | — (parallel with S1) | expr-lang pinned in go.mod; typed environment per §5.3 incl. `state`, `trigger`, `window` and the window-expression env without `window`; `merge`/`omit` helpers; window `where`/`value`/`key` result checks; MaxNodes, AsBool, disabled builtins, memory budget, literal-only regex, JSON conversion with size and depth caps; one test per limit; a fuzz target (run 30 s in CI) asserting < 50 ms per evaluation; govulncheck clean. |
 | S3 | Migration 0011 and the definitions store | medium | go-pulse | S2 | Migration (all six tables of §3, incl. `state_windows`, buckets and keys, `change_events`, `revision`/`published_rev`) plus a `migrate_test` case; window definition validation (names, 60 s…7 d multiple of 60, 4 per state, `PULSE_STATES_MAX_WINDOWS` in total) and `def_hash`; `states.Service` Create/Get/List/Update (version)/Delete/Reset with name grammar, reserved `pulse.`, filter validation (refusing filters inside `evt.pulse.state.>`), `PULSE_STATES_MAX` (default 4096, 1…16 384) and `PULSE_STATES_MAX_WINDOWS` (default 1 024) parsed from config with range checks and enforced (422; lowering a limit deletes nothing) and refusal of public while the switch is off; audit entries per §7; unit tests. |
-| S4 | Engine: shared ordered consumer, cover, evaluation, atomic commit, TTL, notifications, change events in EVENTS | hard | go-pulse | S2, S3 | `coverFilters` table tests (subsumption, partial overlap, the `evt.>` warning, the 256-subject cap with thousands of filters); embedded-NATS tests for the §4.1 semantics incl. clear-wins, a crash between window and commit replaying to identical values, restart resume, checkpoint ahead/behind the stream, reconfiguration on filter change, TTL by sweeper and on read, `_sys.state.<name>` published only after commit; **change events (§5.6, decision B):** `evt.pulse.state.changed.<name>` with `pulse.state.changed.v1` stored in EVENTS after commit for states with `change_events`, ≤ 1 per state per second (coalesced to the latest), `Nats-Msg-Id` `state-<id>-<revision>`, re-publish of the latest value when `published_rev < revision` after a crash or failed publish, none with `change_events: false`, the engine skipping `evt.pulse.state.>` even under an `evt.>` cover (no loop); **reserved subject:** `evt.pulse.state.>` in every client's fixed publish denies (generator golden tests updated; existing clients receive it; a client with `evt.>` publish is refused), 403 on HTTP single and batch publish, 422 for grants, inbound hooks and state filters there; metrics; `-race` and goleak clean; stops within 20 s. |
-| S4W | Windowed aggregates: buckets, distinct keys, decay ticks | hard | go-pulse | S4 | §5.7.1–5.7.3: 60 aligned buckets per window, upserted with values and checkpoint in one transaction and pruned there; distinct map with 256-key cap, eviction and `overflow`; engine time = max(wall, newest stream time) with an injectable clock; min-heap of expiry boundaries, ticks only where a bucket or key leaves, `value` re-evaluated with `trigger == 'tick'`; tests with a fake clock: (c) decays to 0 exactly at the boundary after `duration`, no tick when nothing expires, clock step back does not re-grow a window, crash before a tick's commit repeats identically, restart after downtime does one catch-up tick; examples (a)–(d) of §4.3 as table tests; the window memory estimate metric; benchmark: 1 024 busy 1-min windows (the default total) keep tick latency p99 < 100 ms, and memory at the default limits stays within the documented worst case (§5.5); `pulse_state_memory_bytes`. |
-| S5 | Backfill: `GetLastMsgsFor` (`last`), time-range catch-up (`replay`, window rebuilds) | hard | go-pulse | S4, S4W | Create, enable and filter or rule changes backfill from the newest message per subject ≤ checkpoint, in sequence order, with no gap or double processing against the live consumer (test with concurrent publishes); TTL applied; the 1 000-subject cap reported; `backfill: none` honored; the admin-triggered path works. Catch-up per §5.7.4: `replay` rebuilds the (b) counter exactly from a 7-day range; a window definition change rebuilds only that window; hand-over at the checkpoint with concurrent publishes applies every sequence exactly once; discarded history and the 200 000 / 60 s caps set `partial` and `complete_from`; a re-save cancels a running catch-up; at most one catch-up consumer at a time. |
-| S6 | Read API, narrow `state` grants (incl. never-expiring tokens), `_sys.state.>` grant, `PULSE_STATES_PUBLIC` | hard | go-pulse | S3 (S4 for real values; a stub snapshot is enough to start) | `ActState` valid on tokens only, ignored by the generator (golden tests unchanged), refused on clients; `_sys.state.>` subscribe grantable; `state` grant subject is one name or a pattern (validated against the name grammar with wildcards; several grants allowed); **never_expires extension (decision A):** `CheckNeverExpiresScope` accepts narrow `state` grants (literal name, or no `>`, ≥ 2 tokens, literal first token) beside the unchanged publish rule, state-only tokens qualify, `subscribe`/`request`/other actions and `>`, `*`, `car.>`, `*.x` state grants still give 422 naming the grant (table tests incl. every ADR-0042 case unchanged), API test creating and using such a token, dashboard never-expires option follows the rule; both routes; config documented, default false; a read-matrix test (public/protected × no, invalid, valid-without-grant, valid token × switch on/off) gives 200/401/404 per §6.2–6.3 with byte-identical 404 bodies; §6.4 headers; ETag/304; the 2 req/s bucket; 401 feeds bans and 404 does not; public OpenAPI regenerated. |
+| S4 | Engine: shared ordered consumer, cover, evaluation, atomic commit, TTL, notifications, change events in EVENTS | hard | go-pulse | S2, S3 | `coverFilters` table tests (subsumption, partial overlap, the `evt.>` warning, the 256-subject cap with thousands of filters); embedded-NATS tests for the §4.1 semantics incl. clear-wins, a crash between window and commit replaying to identical values, restart resume, checkpoint ahead/behind the stream, reconfiguration on filter change, TTL by sweeper and on read, `_sys.state.<name>` published only after commit; **change events (§5.6, decision B):** `evt.pulse.state.changed.<name>` with `pulse.state.changed.v1` stored in EVENTS after commit for states with `change_events`, ≤ 1 per state per second (coalesced to the latest), `Nats-Msg-Id` `state-<id>-<revision>`, re-publish of the latest value when `published_rev < revision` after a crash or failed publish, none with `change_events: false`, the engine skipping `evt.pulse.state.>` even under an `evt.>` cover (no loop); **reserved subject:** `evt.pulse.state.>` in every client's fixed publish denies (generator golden tests updated; existing clients receive it; a client with `evt.>` publish is refused), 403 on HTTP single and batch publish **and on `POST /api/v1/request/{subject}`** (a token with a `request` grant on `evt.>` is refused there), 422 for `publish`/`request`/`reply` grants (tokens and clients), inbound hooks and state filters there; **exactly once around ticks, TTL and reset (§5.2):** a tick, TTL sweep or reset flushes the pending event window with its checkpoint first (crash tests injected between the pending window and each of them replay to identical values, no event applied twice), TTL and ticks do not fire while the engine lags and engine time is the newest processed stream time while lagging; metrics; `-race` and goleak clean; stops within 20 s. |
+| S4W | Windowed aggregates: buckets, distinct keys, decay ticks | hard | go-pulse | S4 | §5.7.1–5.7.3: 60 aligned buckets per window, upserted with values and checkpoint in one transaction and pruned there; distinct map with 256-key cap, eviction and `overflow`; engine time = max(wall, newest stream time) with an injectable clock; min-heap of expiry boundaries, ticks only where a bucket or key leaves, `value` re-evaluated with `trigger == 'tick'`; tests with a fake clock: (c) decays to 0 exactly at the boundary after `duration`, no tick when nothing expires, clock step back does not re-grow a window, crash before a tick's commit repeats identically, restart after downtime processes the backlog with no tick and does one catch-up tick at `engine_now` only once caught up (the result equals a live run over the same events), a tick never commits over pending event effects (crash between them replays identically); examples (a)–(d) of §4.3 as table tests; the window memory estimate metric; benchmark: 1 024 busy 1-min windows (the default total) keep tick latency p99 < 100 ms, and memory at the default limits stays within the documented worst case (§5.5); `pulse_state_memory_bytes`. |
+| S5 | Backfill: `GetLastMsgsFor` (`last`), time-range catch-up (`replay`, window rebuilds) | hard | go-pulse | S4, S4W | Create, enable and filter or rule changes backfill from the newest message per subject ≤ checkpoint, in sequence order, with no gap or double processing against the live consumer (test with concurrent publishes); TTL applied; the 1 000-subject cap reported; `backfill: none` honored; the admin-triggered path works. Catch-up per §5.7.4: `replay` rebuilds the (b) counter exactly from a 7-day range; a window definition change rebuilds only that window; hand-over at the checkpoint with concurrent publishes applies every sequence exactly once; discarded history sets `partial` and `complete_from`; over the 200 000-message cap the start moves forward (num_pending-guided) so the *newest* events are complete, `complete_from` is the new start, and the hand-over still happens at the checkpoint (a 60 s overrun restarts with a halved span, at most 3 times, then fails without committing); a re-save cancels a running catch-up; at most one catch-up consumer at a time. |
+| S6 | Read API, narrow `state` grants (incl. never-expiring tokens), `_sys.state.>` grant, `PULSE_STATES_PUBLIC` | hard | go-pulse | S3 (S4 for real values; a stub snapshot is enough to start) | `ActState` valid on tokens only, ignored by the generator (golden tests unchanged), refused on clients; `_sys.state.>` subscribe grantable and **subscribe-only** (`publish`/`request`/`reply` on `_sys.state.` give 422 for clients and tokens, test for each action; the `_sys.alert.` gap is a separate task); `state` grants and `never_expires` refuse `pulse` as the first token; `state` grant subject is one name or a pattern (validated against the name grammar with wildcards; several grants allowed); **never_expires extension (decision A):** `CheckNeverExpiresScope` accepts narrow `state` grants (literal name, or no `>`, ≥ 2 tokens, literal first token) beside the unchanged publish rule, state-only tokens qualify, `subscribe`/`request`/other actions and `>`, `*`, `car.>`, `*.x` state grants still give 422 naming the grant (table tests incl. every ADR-0042 case unchanged), API test creating and using such a token, dashboard never-expires option follows the rule; both routes; config documented, default false; a read-matrix test (the §6.3 table: missing/protected/public × switch on/off × no `Authorization`, invalid, valid-without-grant, valid-with-grant) gives 200/401/404 per cell with byte-identical 404 bodies (no header → 404 for everything but a served public state; invalid token → 401 even for a missing state); §6.4 headers; ETag/304; the 2 req/s bucket; only 401 feeds bans (no header and no-grant 404s do not); public OpenAPI regenerated. |
 | S7 | Admin API: CRUD, reset, backfill, dry run; permissions | medium | go-pulse | S3, S4, S5 | §7 operations (list paged) with permissions and re-authentication mapped (`TestEveryOperationHasARule` passes); roles get states.read/write per §7 (roles test); dry run against supplied and latest events within the explorer budgets, including window values per event and a simulated tick; admin OpenAPI and UI types regenerated; API tests incl. 409/412/422. |
 | S8 | Dashboard States page and the `state` token grant | medium | go-pulse | S6, S7 | Page per §7 (list, editor with up to 4 window rows, the `change_events` switch with the warning for protected states, test panel, detail with per-window aggregates and partial/overflow/backfilling badges, reset, backfill), public gated by the server switch with the warning; the token form offers `state` (name or pattern) and keeps **Never expires** available for narrow `state` grants; vitest; Playwright: create a state, publish the two events, see the value flip, read it through the public route. |
-| S9 | Documentation and changelog | medium | go-pulse | S6, S7 (S8 for screenshots) | docs/API.md (public and admin); site: new `operators/states.md` (concepts, expression reference, the car example, the four shapes of §4.3 with the reducer tick guard, window precision and decay, change events in EVENTS and their `subscribe` exposure, never-expiring tokens with `state` grants, privacy warning, Cloudflare caveat), `clients/http.md` (reading states), configuration reference (`PULSE_STATES_PUBLIC`, `PULSE_STATES_MAX` with the per-state memory figure, `PULSE_STATES_MAX_WINDOWS`), the envelope/subject docs (`evt.pulse.state.changed.<name>`, `pulse.state.changed.v1`, reserved for pulsed), security page, metrics reference; CHANGELOG under Unreleased; no requirement or ADR IDs in user-facing docs (ADR-0039). |
+| S9 | Documentation and changelog | medium | go-pulse | S6, S7 (S8 for screenshots) | docs/API.md (public and admin); site: new `operators/states.md` (concepts, expression reference, the car example, the four shapes of §4.3 with the reducer tick guard, window precision and decay, change events in EVENTS and their `subscribe` exposure, never-expiring tokens with `state` grants, privacy warning, Cloudflare caveat), `clients/http.md` (reading states), configuration reference (`PULSE_STATES_PUBLIC`, `PULSE_STATES_MAX` with the per-state memory figure, `PULSE_STATES_MAX_WINDOWS`), the envelope/subject docs (`evt.pulse.state.changed.<name>`, `pulse.state.changed.v1`, reserved for pulsed), security page, metrics reference; CHANGELOG under Unreleased, including the upgrade note that existing `evt.>` subscribers, durables and outbound hooks start receiving `evt.pulse.state.changed.*` (and how to exclude them); no requirement or ADR IDs in user-facing docs (ADR-0039). |
 | S10 | Provider: client, `pulse_state` resource and data source | medium | terraform-provider-pulse | S7 merged; a pinned go-pulse commit | Schema per §8 (incl. `change_events`) with validators (incl. the `window` block: unique names, duration range and multiple of 60, ≤ 4; `backfill_seconds`), JSON semantic equality for `initial`, import by ID, CRUD with version; acceptance tests against the pinned pulsed (create, rename, visibility and rule updates, adding/changing/reordering windows, import, delete); generated docs and example; CHANGELOG. |
-| S11 | Provider: grant validation for `state` and `_sys.state.` | light | terraform-provider-pulse | S6 merged | `pulse_http_token` accepts action `state` (documented as a state name or pattern) and `never_expires` with narrow `state` grants; `pulse_client` accepts `_sys.state.` subscribe subjects and refuses publish under `evt.pulse.state.`; unit tests; one acceptance test with a `state` grant. |
-| S12 | End-to-end check of the use case and release notes | light | go-pulse | S4–S9 | Scripted on the dev stack: a never-expiring publish-only token and a public `car.driving` state; POST started/stopped; GET shows `active` true/false within 1 s; the protected variant needs a `state` token, and a never-expiring token with a `state` grant on `car.driving` reads it; each change appears in EVENTS as `evt.pulse.state.changed.car.driving` (seen by a `subscribe` token); a (c) window state with a 1-minute window returns to 0 within 1 min + 1 s of the last event without new events; a (b) counter after a restart keeps its value; results recorded; v0.1.8 notes call out the security-relevant change. |
+| S11 | Provider: grant validation for `state` and `_sys.state.` | light | terraform-provider-pulse | S6 merged | `pulse_http_token` accepts action `state` (documented as a state name or pattern) and `never_expires` with narrow `state` grants; `pulse_client` accepts `_sys.state.` subscribe subjects and refuses `publish`/`request`/`reply` under `evt.pulse.state.` and under `_sys.state.`; unit tests; one acceptance test with a `state` grant. |
+| S12 | End-to-end check of the use case and release notes | light | go-pulse | S4–S9 | Scripted on the dev stack: a never-expiring publish-only token and a public `car.driving` state; POST started/stopped; GET shows `active` true/false within 1 s; the protected variant needs a `state` token, and a never-expiring token with a `state` grant on `car.driving` reads it; each change appears in EVENTS as `evt.pulse.state.changed.car.driving` (seen by a `subscribe` token); a (c) window state with a 1-minute window returns to 0 within 1 min + 1 s of the last event without new events; a (b) counter after a restart keeps its value; results recorded; v0.1.8 notes call out the security-relevant change and the new `evt.pulse.state.changed.*` events reaching existing `evt.>` subscribers, durables and hooks. |
 
 Order: S1 ∥ S2 → S3 → S4 → S4W → (S5 ∥ S6) → S7 → (S8 ∥ S9) → S12. S6 does not need S4W. Provider: S11 after S6, S10 after S7. S6 may start
 after S3 with a stub snapshot. ADR-0043 is accepted; **S6's public path must not merge before its read-matrix tests pass.**
@@ -956,7 +1012,7 @@ already reflect every answer. No question is open.
 |---|---|---|
 | Q1 | Dotted names (`car.driving`) instead of subjects like `svc.car.driving.state`? | Default accepted: Yes: names, not subjects (§2). |
 | Q2 | Public reads behind a server switch `PULSE_STATES_PUBLIC` (default off) plus a per-state flag? | Default accepted: Yes, double opt-in; the deployment turns the switch on. |
-| Q3 | May a never-expiring token carry a narrow `state` read grant (a phone widget reading a protected state)? | **Changed (A): yes.** A `state` grant is one name or a pattern, like publish grants; a never-expiring token may carry `state` grants that are a literal name or a pattern without `>` of at least 2 tokens with a literal first token, besides its unchanged narrow publish grants; no `subscribe`/`request` (§6.2, ADR-0043, T-36). |
+| Q3 | May a never-expiring token carry a narrow `state` read grant (a phone widget reading a protected state)? | **Changed (A): yes.** A `state` grant is one name or a pattern, like publish grants; a never-expiring token may carry `state` grants that are a literal name or a pattern without `>` of at least 2 tokens with a literal first token (never `pulse`), besides its unchanged narrow publish grants; no `subscribe`/`request` (§6.2, ADR-0043, T-36). |
 | Q4 | Also persist state changes as events in `EVENTS` (`evt.pulse.state.changed.<name>`)? | **Changed (B): yes.** Every change is also a stored event `evt.pulse.state.changed.<name>` of type `pulse.state.changed.v1`, readable with ordinary `subscribe` grants, per state switchable (`change_events`, on by default), ≤ 1 per state per second, subject reserved for pulsed; the core `_sys.state.<name>` notification stays (§5.6, T-37, T-38). |
 | Q5 | Filters on user streams, not only `EVENTS`? | Default accepted: `EVENTS` only for v0.1.8 (one consumer); other streams later. |
 | Q6 | CORS on public reads (browser widgets on other origins)? | Default accepted: Off; a per-state `cors` flag later if needed (`*`, GET only, no credentials). |
