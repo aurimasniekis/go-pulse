@@ -5,6 +5,8 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-11-30
+
 ### Added
 - HTTP tokens can be created without expiry (`never_expires: true` on `POST /tokens`) for phone and IoT publishers that
   are hard to rotate. Only publish-only tokens qualify, and every subject must start with literal
@@ -40,6 +42,9 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 - Responders (clients with a `reply` grant) reconnect once after the upgrade, and again when the set of clients
   allowed to request from them changes. A responder that answers a reply subject outside those clients' inboxes now
   gets a permissions violation.
+
+The known limitations that still hold are listed under Release status in the
+[security model](https://aurimasniekis.github.io/go-pulse/security/).
 
 ## [0.1.7] - 2026-11-19
 
@@ -208,7 +213,8 @@ clients, webhooks, bans, alerts and backups. The image is `docker.io/aurimasniek
   throttled, audited and, on the public listener, count toward bans (`dashboard` source).
 - Outbound webhook delivery errors never include the destination URL, which can carry a secret.
 
-[Unreleased]: https://github.com/aurimasniekis/go-pulse/compare/v0.1.7...HEAD
+[Unreleased]: https://github.com/aurimasniekis/go-pulse/compare/v0.1.8...HEAD
+[0.1.8]: https://github.com/aurimasniekis/go-pulse/compare/v0.1.7...v0.1.8
 [0.1.7]: https://github.com/aurimasniekis/go-pulse/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/aurimasniekis/go-pulse/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/aurimasniekis/go-pulse/compare/v0.1.4...v0.1.5
