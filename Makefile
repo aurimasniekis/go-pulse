@@ -10,7 +10,7 @@ GOVULNCHECK  ?= $(GO) run golang.org/x/vuln/cmd/govulncheck@v1.9.0
 DEV          := docker compose -f deploy/compose.dev.yaml -p pulse-dev
 
 .DEFAULT_GOAL := help
-.PHONY: help api test-nft test-acme test-s3 drill sdk-test sdk-build test-sdk-interop web web-dev build build-go test race vet lint vuln secrets web-test check image dev-up dev-down dev-logs dev-reset dev-admin spike e2e screenshots site site-dev clean
+.PHONY: help api test-nft test-acme test-s3 drill sdk-test sdk-build test-sdk-interop web web-dev build build-go test race fuzz vet lint vuln secrets web-test check image dev-up dev-down dev-logs dev-reset dev-admin spike e2e screenshots site site-dev clean
 
 help: ## List targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -45,6 +45,9 @@ test: vet race ## go vet + race tests (embedded nats-server)
 
 race: ## Go tests with the race detector
 	$(GO) test -race -count=1 ./...
+
+fuzz: ## Fuzz the state expression sandbox for 30 s (each evaluation must stay under 50 ms)
+	$(GO) test -run='^$$' -fuzz=FuzzEval -fuzztime=30s ./internal/states/expr
 
 lint: ## golangci-lint
 	golangci-lint run ./...

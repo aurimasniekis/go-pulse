@@ -1,0 +1,431 @@
+package expr
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"reflect"
+	"regexp/syntax"
+	"time"
+	"unicode/utf8"
+
+	exprlang "github.com/expr-lang/expr"
+	"github.com/expr-lang/expr/ast"
+	"github.com/expr-lang/expr/builtin"
+	"github.com/expr-lang/expr/conf"
+	"github.com/expr-lang/expr/vm"
+)
+
+// Limits of docs/design/states.md §5.3.
+const (
+	MaxSourceBytes  = 2048     // per expression
+	MaxNodes        = 256      // AST nodes per expression (library default 10 000)
+	MemoryBudget    = 65536    // VM memory units per run (library default 1 000 000)
+	MaxValueBytes   = 4096     // a state value as JSON
+	MaxValueDepth   = 8        // nesting of arrays and objects in a state value
+	MaxPayloadBytes = 64 << 10 // payloads larger than this are not parsed (payload == nil, text == "")
+	MaxPayloadDepth = 32       // JSON nesting beyond this leaves payload nil
+	MaxKeyBytes     = 64       // a window key
+	MaxHelperKeys   = 1024     // entries in a merge/omit result; a 4 KiB value cannot hold more
+	SlowThreshold   = 25 * time.Millisecond
+	// CostBudget is the deterministic work budget of one evaluation, in cost units (see the package documentation
+	// for the cost model and its calibration).
+	CostBudget = 10_000_000
+	// Deadline is the wall-clock backstop of one evaluation, for work the cost model does not see.
+	Deadline = 40 * time.Millisecond
+)
+
+// Cost model: every guarded node (call, builtin, binary operation, loop iteration) costs nodeCost units, and every
+// non-literal operand of a call, builtin or binary operation costs its size (sizeOf) times the weight of the
+// operation. Weights are units per size unit, measured on the reference node with a margin (TestCostCalibration).
+const (
+	nodeCost      = 100
+	defaultWeight = 4
+)
+
+// weights of operations whose time per input byte is above the default.
+var weights = map[string]int{
+	"matches":    64, // regular expression scan
+	"replace":    24,
+	"split":      16,
+	"splitAfter": 16,
+	"fromJSON":   48,
+	"toJSON":     32,
+	"toBase64":   8,
+	"fromBase64": 8,
+	"sort":       24,
+	"sortBy":     24,
+	"groupBy":    16,
+	"uniq":       16,
+	"upper":      8,
+	"lower":      8,
+	"string":     32,
+	"==":         16, // deep equality of maps and arrays
+	"!=":         16,
+	"in":         8,
+}
+
+// RE2 scans in time proportional to input length × program size, so the weight of matches grows with the compiled
+// pattern: regexWeightPerInst units per byte and instruction, and at most MaxRegexInsts instructions.
+const (
+	regexWeightPerInst = 8
+	MaxRegexInsts      = 1000
+)
+
+// regexInsts returns the size of the compiled program of a literal pattern, refusing patterns over MaxRegexInsts.
+func regexInsts(pattern string) (int, error) {
+	re, err := syntax.Parse(pattern, syntax.Perl)
+	if err != nil {
+		return 0, fmt.Errorf("invalid regular expression: %w", err)
+	}
+	prog, err := syntax.Compile(re.Simplify())
+	if err != nil {
+		return 0, fmt.Errorf("invalid regular expression: %w", err)
+	}
+	if len(prog.Inst) > MaxRegexInsts {
+		return 0, fmt.Errorf("regular expression is too complex (%d instructions, at most %d)", len(prog.Inst), MaxRegexInsts)
+	}
+	return len(prog.Inst), nil
+}
+
+func weightOf(op string) int {
+	if w, ok := weights[op]; ok {
+		return w
+	}
+	return defaultWeight
+}
+
+// disabledBuiltins are refused at compile time: now() breaks deterministic replay, repeat() amplifies input.
+var disabledBuiltins = []string{"now", "repeat"}
+
+// guardName and costName are the functions the patch inserts; expressions may not call them themselves.
+const (
+	guardName = "__pulse_guard"
+	costName  = "__pulse_cost"
+)
+
+// Kind says which expression of a state a program is, which fixes its environment and result type.
+type Kind int
+
+const (
+	KindSet         Kind = iota + 1 // bool over Env
+	KindClear                       // bool over Env
+	KindValue                       // any JSON value over Env
+	KindWhere                       // window: bool over Event
+	KindWindowValue                 // window: finite number over Event
+	KindKey                         // window: string ≤ MaxKeyBytes over Event
+)
+
+func (k Kind) String() string {
+	switch k {
+	case KindSet:
+		return "set"
+	case KindClear:
+		return "clear"
+	case KindValue:
+		return "value"
+	case KindWhere:
+		return "window where"
+	case KindWindowValue:
+		return "window value"
+	case KindKey:
+		return "window key"
+	}
+	return fmt.Sprintf("kind(%d)", int(k))
+}
+
+// windowKind reports whether the kind is a window expression (environment Event, no `window`).
+func (k Kind) windowKind() bool { return k == KindWhere || k == KindWindowValue || k == KindKey }
+
+// ErrEmpty is returned for an empty expression; what empty means (never, null, all events …) is up to the caller.
+var ErrEmpty = errors.New("expression is empty")
+
+// ErrCostBudget is wrapped by evaluation errors caused by CostBudget. It is deterministic: the same expression over
+// the same environment is stopped at the same point.
+var ErrCostBudget = errors.New("cost budget exceeded")
+
+// ErrDeadline is wrapped by evaluation errors caused by Deadline (the backstop; it depends on the wall clock).
+var ErrDeadline = errors.New("evaluation took too long")
+
+// Options are the parts of a state definition an expression is checked against.
+type Options struct {
+	// Windows are the names of the state's windows; `window.<name>` must name one of them. Ignored for window kinds.
+	Windows []string
+}
+
+// Program is a compiled expression. It runs only on the Evaluator that compiled it.
+type Program struct {
+	kind   Kind
+	source string
+	prog   *vm.Program
+	ev     *Evaluator
+}
+
+// Kind returns the expression kind.
+func (p *Program) Kind() Kind { return p.kind }
+
+// Source returns the expression source.
+func (p *Program) Source() string { return p.source }
+
+// Evaluator compiles and runs expressions with one VM. It is not safe for concurrent use.
+type Evaluator struct {
+	vm        vm.VM
+	start     time.Time
+	used      uint64
+	exhausted bool
+	expired   bool
+	budget    uint64
+	limit     time.Duration
+	// Log receives the slow-evaluation warning; nil means slog.Default().
+	Log *slog.Logger
+	// OnSlow, when set, is also called after an evaluation slower than SlowThreshold.
+	OnSlow func(kind Kind, took time.Duration)
+}
+
+// NewEvaluator returns an evaluator with the limits of this package.
+func NewEvaluator() *Evaluator {
+	return &Evaluator{vm: vm.VM{MemoryBudget: MemoryBudget}, budget: CostBudget, limit: Deadline}
+}
+
+// Validate compiles src as kind with a throwaway evaluator, for definition-time checks (the admin API answers 422
+// with the error).
+func Validate(kind Kind, src string, opts Options) error {
+	_, err := NewEvaluator().Compile(kind, src, opts)
+	return err
+}
+
+// Compile type-checks src against the environment of kind and applies the sandbox policy.
+func (e *Evaluator) Compile(kind Kind, src string, opts Options) (*Program, error) {
+	if kind < KindSet || kind > KindKey {
+		return nil, fmt.Errorf("unknown expression kind %d", int(kind))
+	}
+	if src == "" {
+		return nil, ErrEmpty
+	}
+	if len(src) > MaxSourceBytes {
+		return nil, fmt.Errorf("%s: expression is %d bytes, at most %d are allowed", kind, len(src), MaxSourceBytes)
+	}
+	if !utf8.ValidString(src) {
+		return nil, fmt.Errorf("%s: expression is not valid UTF-8", kind)
+	}
+	pt := &patcher{}
+	if !kind.windowKind() {
+		pt.windows = make(map[string]bool, len(opts.Windows))
+		for _, w := range opts.Windows {
+			pt.windows[w] = true
+		}
+	}
+	ops := []exprlang.Option{
+		exprlang.MaxNodes(MaxNodes),
+		exprlang.Function("merge", helperMerge, new(func(map[string]any, map[string]any) map[string]any)),
+		exprlang.Function("omit", helperOmit, new(func(map[string]any, string) map[string]any)),
+		exprlang.Function(guardName, e.guard, new(func() bool)),
+		e.costFunction(),
+		exprlang.Patch(pt),
+	}
+	if kind.windowKind() {
+		ops = append(ops, exprlang.Env(Event{}))
+	} else {
+		ops = append(ops, exprlang.Env(Env{}))
+	}
+	for _, b := range disabledBuiltins {
+		ops = append(ops, exprlang.DisableBuiltin(b))
+	}
+	switch kind {
+	case KindSet, KindClear, KindWhere:
+		ops = append(ops, exprlang.AsBool())
+	}
+	prog, err := exprlang.Compile(src, ops...)
+	if pt.err != nil {
+		return nil, fmt.Errorf("%s: %w", kind, pt.err)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", kind, err)
+	}
+	if err := checkResultType(kind, prog.Node().Type()); err != nil {
+		return nil, fmt.Errorf("%s: %w", kind, err)
+	}
+	return &Program{kind: kind, source: src, prog: prog, ev: e}, nil
+}
+
+// checkResultType refuses statically typed results that can never pass the runtime check.
+func checkResultType(kind Kind, t reflect.Type) error {
+	if t == nil || t.Kind() == reflect.Interface {
+		return nil
+	}
+	switch kind {
+	case KindWindowValue:
+		if !isNumberKind(t.Kind()) {
+			return fmt.Errorf("must return a number, not %s", t)
+		}
+	case KindKey:
+		if t.Kind() != reflect.String {
+			return fmt.Errorf("must return a string, not %s", t)
+		}
+	}
+	return nil
+}
+
+func isNumberKind(k reflect.Kind) bool {
+	switch k {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Float32, reflect.Float64:
+		return true
+	}
+	return false
+}
+
+// charge adds units to the run's cost and stops the run once the budget is spent or the deadline has passed.
+func (e *Evaluator) charge(units uint64) error {
+	e.used += units
+	if e.used > e.budget {
+		e.exhausted = true
+		return ErrCostBudget
+	}
+	if time.Since(e.start) > e.limit {
+		e.expired = true
+		return ErrDeadline
+	}
+	return nil
+}
+
+// guard is inserted by the patcher before every guarded node.
+func (e *Evaluator) guard(...any) (any, error) {
+	if err := e.charge(nodeCost); err != nil {
+		return nil, err
+	}
+	return true, nil
+}
+
+// costFunction is costName(operand, weight): it charges weight × sizeOf(operand) and returns the operand. Its type is
+// the operand's type, so wrapping an operand keeps type checking intact.
+func (e *Evaluator) costFunction() exprlang.Option {
+	return func(c *conf.Config) {
+		c.Functions[costName] = &builtin.Function{
+			Name: costName,
+			Func: func(args ...any) (any, error) {
+				if len(args) != 2 {
+					return nil, errors.New("cost: want 2 arguments")
+				}
+				w, _ := args[1].(int)
+				if w < 1 {
+					w = 1
+				}
+				// Stop measuring once the remaining budget is exceeded.
+				var left uint64
+				if e.used < e.budget {
+					left = (e.budget - e.used) / uint64(w)
+				}
+				if err := e.charge(uint64(w) * sizeOf(args[0], left+1)); err != nil {
+					return nil, err
+				}
+				return args[0], nil
+			},
+			Validate: func(args []reflect.Type) (reflect.Type, error) {
+				if len(args) != 2 {
+					return nil, errors.New("cost: want 2 arguments")
+				}
+				if args[0] == nil {
+					return reflect.TypeFor[any](), nil
+				}
+				return args[0], nil
+			},
+		}
+	}
+}
+
+// patcher enforces the AST policy and inserts the guards and cost wrappers. expr-lang walks children before parents,
+// so a node is wrapped after its operands are, and inserted nodes are not visited again.
+type patcher struct {
+	windows map[string]bool // nil for window expressions
+	err     error
+}
+
+func (p *patcher) fail(err error) {
+	if p.err == nil {
+		p.err = err
+	}
+}
+
+func (p *patcher) Visit(node *ast.Node) {
+	switch n := (*node).(type) {
+	case *ast.BinaryNode:
+		w := weightOf(n.Operator)
+		if n.Operator == "matches" {
+			lit, ok := n.Right.(*ast.StringNode)
+			if !ok {
+				p.fail(errors.New("the pattern of matches must be a string literal"))
+				return
+			}
+			insts, err := regexInsts(lit.Value)
+			if err != nil {
+				p.fail(err)
+				return
+			}
+			w = max(w, regexWeightPerInst*insts)
+		}
+		costNode(&n.Left, w)
+		costNode(&n.Right, w)
+		guardNode(node)
+	case *ast.CallNode:
+		w := defaultWeight
+		if id, ok := n.Callee.(*ast.IdentifierNode); ok {
+			if id.Value == guardName || id.Value == costName {
+				p.fail(fmt.Errorf("%s is reserved", id.Value))
+			}
+			w = weightOf(id.Value)
+		}
+		for i := range n.Arguments {
+			costNode(&n.Arguments[i], w)
+		}
+		guardNode(node)
+	case *ast.BuiltinNode:
+		w := weightOf(n.Name)
+		for i := range n.Arguments {
+			if _, ok := n.Arguments[i].(*ast.PredicateNode); !ok {
+				costNode(&n.Arguments[i], w)
+			}
+		}
+		guardNode(node)
+	case *ast.PredicateNode:
+		guardNode(&n.Node)
+	case *ast.MemberNode:
+		if p.windows == nil {
+			return
+		}
+		id, ok := n.Node.(*ast.IdentifierNode)
+		if !ok || id.Value != "window" {
+			return
+		}
+		if name, ok := n.Property.(*ast.StringNode); ok && !p.windows[name.Value] {
+			p.fail(fmt.Errorf("unknown window %q", name.Value))
+		}
+	}
+}
+
+// guardNode replaces *node with (guard(); node).
+func guardNode(node *ast.Node) {
+	loc := (*node).Location()
+	call := &ast.CallNode{Callee: &ast.IdentifierNode{Value: guardName}}
+	seq := &ast.SequenceNode{Nodes: []ast.Node{call, *node}}
+	call.SetLocation(loc)
+	call.Callee.SetLocation(loc)
+	seq.SetLocation(loc)
+	*node = seq
+}
+
+// costNode replaces a non-literal *node with cost(node, weight). Literals have a fixed, small size.
+func costNode(node *ast.Node, weight int) {
+	switch (*node).(type) {
+	case *ast.NilNode, *ast.IntegerNode, *ast.FloatNode, *ast.BoolNode, *ast.StringNode, *ast.ConstantNode:
+		return
+	}
+	loc := (*node).Location()
+	w := &ast.IntegerNode{Value: weight}
+	call := &ast.CallNode{Callee: &ast.IdentifierNode{Value: costName}, Arguments: []ast.Node{*node, w}}
+	w.SetLocation(loc)
+	call.Callee.SetLocation(loc)
+	call.SetLocation(loc)
+	*node = call
+}

@@ -53,6 +53,10 @@ var (
 		Help: "Bytes uploaded by backups (encrypted, after deduplication)."})
 	ACMEAttempts = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_acme_attempts_total",
 		Help: "ACME issue/renew attempts, by result (ok, error)."}, []string{"result"})
+	StateEvalSlow = f.NewCounter(prometheus.CounterOpts{Name: "pulse_state_eval_slow_total",
+		Help: "State expression evaluations that took longer than 25 ms."})
+	StateEvalAborted = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_state_eval_aborted_total",
+		Help: "State expression evaluations stopped by a limit, by reason (cost: the deterministic cost budget; deadline: the 40 ms backstop)."}, []string{"reason"})
 )
 
 // Handler serves the registry.
