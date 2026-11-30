@@ -623,6 +623,30 @@
   flush the pending window with its checkpoint and wait until the engine is caught up, so exactly-once holds. The
   `_sys.alert.` grant gap (every action allowed) is pre-existing and tracked separately.
 
+### ADR-0044 — Response permissions name the requesters' inboxes; nats-server v2.15.3 — **security-relevant change (strengthening)**
+
+- **Status:** accepted (operator, 2026-11-30).
+- **Context:** a `reply` grant turned on NATS dynamic response permissions (`allow_responses`, `Resp` in the scope
+  template). They let a responder publish to any reply subject it was handed, and the server evaluates them
+  separately from the client's publish allow and deny lists.
+- **Decision:**
+  - Generated permissions never set response permissions. A client with `reply` grants may publish to `_INBOX_<id>.>`
+    for each active client whose `publish` or `request` grants overlap a subject it serves, and to the request bridge's
+    inbox (`_INBOX__bridge.>`). Every fixed deny (PL-AUTH-006) applies to every publish, responses included.
+  - The HTTP request bridge uses its own NATS connection and a random reply subject per request.
+  - nats-server is updated to v2.15.3, which refuses reserved JetStream subjects as reply subjects.
+- **What it weakens and what holds:** nothing is weakened. G-1 now also holds for responses. A responder reconnects
+  when the set of clients allowed to request from it changes (the PL-AUTH-009 mechanism).
+- **Alternatives:**
+  - keep response permissions and add denies: rejected, does not constrain response permissions;
+  - a dotted inbox layout so one wildcard covers every inbox: breaks PL-SDK-007 for every SDK;
+  - a separate account for clients: large; revisit later.
+- **Consequences:**
+  - GOAL PL-AUTH-005 gains "reply grants: requester inboxes".
+  - TEST_STRATEGY PL-AUTH obligations gain the response-scope tests.
+  - Release notes: responders answer only clients that hold a matching `request`/`publish` grant and use their Pulse
+    inbox prefix.
+
 ## 2. Open review items
 
 | ID | Item | Default until decided |

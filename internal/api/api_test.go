@@ -72,7 +72,7 @@ func newHarness(t *testing.T) *harness {
 	rdone := make(chan struct{})
 	go func() { ro.Run(rctx); close(rdone) }()
 	t.Cleanup(func() { rcancel(); <-rdone })
-	d := &Deps{Version: "test", Profile: "dev", DB: db, NC: nc, JS: js, Sys: sys, Query: query.New(js, 4, query.DefaultBudget),
+	d := &Deps{Version: "test", Profile: "dev", DB: db, NC: nc, Bridge: env.BridgeConn(), JS: js, Sys: sys, Query: query.New(js, 4, query.DefaultBudget),
 		Tail: tail.New(js, 2, 1000), Rollup: ro, Ready: func() bool { return true },
 		Tokens: tokens.New(db), Clients: clients.New(db, env.Keys, sys, nil), PublicURL: "https://events.example.test"}
 	d.Hooks = hooks.New(db, js, env.MasterKey, nil)

@@ -74,7 +74,7 @@ func AppAccountClaims(accountPub string, spec AppAccountSpec) (*jwt.AccountClaim
 		MaxAckPending: jwt.NoLimit,
 	}
 	for _, c := range spec.Clients {
-		perms, err := Permissions(c.ClientID, c.Grants)
+		perms, err := Permissions(c.ClientID, c.Grants, ReplyTargets(c, spec.Clients))
 		if err != nil {
 			return nil, fmt.Errorf("client %s: %w", c.ClientID, err)
 		}

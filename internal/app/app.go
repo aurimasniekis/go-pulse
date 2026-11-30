@@ -28,6 +28,7 @@ import (
 	"github.com/aurimasniekis/go-pulse/internal/config"
 	"github.com/aurimasniekis/go-pulse/internal/hooks"
 	"github.com/aurimasniekis/go-pulse/internal/metrics"
+	"github.com/aurimasniekis/go-pulse/internal/natsauth"
 	"github.com/aurimasniekis/go-pulse/internal/natsconn"
 	"github.com/aurimasniekis/go-pulse/internal/outbound"
 	"github.com/aurimasniekis/go-pulse/internal/query"
@@ -41,23 +42,25 @@ import (
 
 // App is a running pulsed.
 type App struct {
-	Cfg      *config.Config
-	Log      *slog.Logger
-	DB       *store.DB
-	Keys     *bootstrap.KeySet
-	ACME     *acme.Manager
-	Alerts   *alerts.Engine
-	Backups  *backup.Service
-	SysConn  *nats.Conn
-	AppConn  *nats.Conn
-	JS       jetstream.JetStream
-	Sys      *sysapi.Client
-	Clients  *clients.Service
-	Query    *query.Engine
-	Tail     *tail.Manager
-	Rollup   *rollup.Engine
-	Outbound *outbound.Service
-	Bans     *ban.Service
+	Cfg     *config.Config
+	Log     *slog.Logger
+	DB      *store.DB
+	Keys    *bootstrap.KeySet
+	ACME    *acme.Manager
+	Alerts  *alerts.Engine
+	Backups *backup.Service
+	SysConn *nats.Conn
+	AppConn *nats.Conn
+	// BridgeConn carries only HTTP request bridge traffic, under its own inbox prefix (ADR-0044).
+	BridgeConn *nats.Conn
+	JS         jetstream.JetStream
+	Sys        *sysapi.Client
+	Clients    *clients.Service
+	Query      *query.Engine
+	Tail       *tail.Manager
+	Rollup     *rollup.Engine
+	Outbound   *outbound.Service
+	Bans       *ban.Service
 
 	ready     atomic.Bool
 	listeners []*http.Server
@@ -137,7 +140,11 @@ func Start(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 	} else if pushed {
 		log.Info("APP account pushed to the resolver")
 	}
-	a.AppConn, err = connectApp(ctx, cfg, a.Keys, tlsConf, "pulsed-app", log)
+	a.AppConn, err = connectApp(ctx, cfg, a.Keys, tlsConf, "pulsed-app", "", log)
+	if err != nil {
+		return nil, err
+	}
+	a.BridgeConn, err = connectApp(ctx, cfg, a.Keys, tlsConf, "pulsed-bridge", natsauth.BridgeInboxPrefix, log)
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +182,7 @@ func Start(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 	if err != nil {
 		return nil, err
 	}
-	deps := &api.Deps{Log: log, Version: Version, Profile: cfg.Profile, DB: a.DB, NC: a.AppConn, JS: a.JS, Sys: a.Sys,
+	deps := &api.Deps{Log: log, Version: Version, Profile: cfg.Profile, DB: a.DB, NC: a.AppConn, Bridge: a.BridgeConn, JS: a.JS, Sys: a.Sys,
 		Query: a.Query, Tail: a.Tail, Rollup: a.Rollup, Tokens: tokens.New(a.DB), Clients: a.Clients,
 		Hooks: hookSvc, Outbound: a.Outbound, Users: userSvc, OIDC: oidcSvc, ReauthWindow: cfg.ReauthWindow,
 		PublicNATSURL: cfg.PublicNATSURL, PublicURL: cfg.PublicURL, CACertPEM: a.Keys.CACert, AdminHosts: cfg.AdminHosts, Ready: a.Ready,
@@ -235,12 +242,12 @@ func Start(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 	return a, nil
 }
 
-func connectApp(ctx context.Context, cfg *config.Config, keys *bootstrap.KeySet, tlsConf *tls.Config, name string, log *slog.Logger) (*nats.Conn, error) {
+func connectApp(ctx context.Context, cfg *config.Config, keys *bootstrap.KeySet, tlsConf *tls.Config, name, inboxPrefix string, log *slog.Logger) (*nats.Conn, error) {
 	appJWT, appSeed, err := keys.AppUser()
 	if err != nil {
 		return nil, err
 	}
-	nc, err := natsconn.Connect(ctx, natsconn.Options{URL: cfg.NATSURL, TLS: tlsConf, JWT: appJWT, Seed: appSeed, Name: name, Logger: log})
+	nc, err := natsconn.Connect(ctx, natsconn.Options{URL: cfg.NATSURL, TLS: tlsConf, JWT: appJWT, Seed: appSeed, Name: name, InboxPrefix: inboxPrefix, Logger: log})
 	if err != nil {
 		return nil, fmt.Errorf("connect APP: %w", err)
 	}
@@ -258,7 +265,7 @@ func ConnectApp(ctx context.Context, cfg *config.Config, log *slog.Logger) (*nat
 	if err != nil {
 		return nil, err
 	}
-	return connectApp(ctx, cfg, keys, tlsConf, "pulsed-backup-cli", log)
+	return connectApp(ctx, cfg, keys, tlsConf, "pulsed-backup-cli", "", log)
 }
 
 // goLoop runs fn every interval until ctx ends. ctx is the app's loop context, deliberately not the startup ctx.
@@ -356,7 +363,7 @@ func (a *App) Close() {
 	for _, s := range a.listeners {
 		_ = s.Close()
 	}
-	for _, nc := range []*nats.Conn{a.AppConn, a.SysConn} {
+	for _, nc := range []*nats.Conn{a.BridgeConn, a.AppConn, a.SysConn} {
 		if nc != nil {
 			_ = nc.Drain()
 		}

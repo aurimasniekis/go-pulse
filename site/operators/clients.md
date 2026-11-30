@@ -16,7 +16,7 @@ grants. pulsed turns grants into NATS permissions inside the client's user JWT; 
 | `subscribe` | `subject`, optional `stream` (default `EVENTS`) | Core subscriptions on the subject, plus replay through *ephemeral* consumers on that stream filtered to the subject, and direct gets on it. |
 | `durable` | `subject`, `name`, optional `stream` | One named durable consumer, `<client-id>_<name>`, filtered to the subject. Create, read, delete and ack it. |
 | `request` | `subject` | Sending requests to the subject. |
-| `reply` | `subject` | Serving requests: subscribing to the subject and answering one reply per request. |
+| `reply` | `subject` | Serving requests: subscribing to the subject and answering the clients allowed to request it (see [Replies](#replies)). |
 | `blobs` | — | Reading and writing the `blobs` Object Store (large payloads, see [the envelope](/clients/envelope)). |
 
 Subjects use NATS wildcards (`evt.home.>`, `evt.*.door.*`). A grant subject must start with a literal token; `$…` and
@@ -38,6 +38,23 @@ Whatever the grants say, a client can never:
 Each client gets its own inbox prefix, `_INBOX_<client-id>.>`, instead of the shared `_INBOX.>`. Replies and JetStream
 acks to one client are invisible to others. The SDKs read the prefix from the `.creds` file. With the `nats` CLI, pass
 `--inbox-prefix _INBOX_<client-id>`, or every request ends in a permissions violation.
+
+### Replies
+
+A `reply` grant lets a client subscribe to its subject and answer requests, with these limits:
+
+- It answers only clients that hold a `request` or `publish` grant overlapping the subject it serves, and the HTTP
+  request bridge. Those requesters' Pulse inbox prefixes are the only places it can answer.
+- Requesters must use their own inbox prefix (`_INBOX_<client-id>`), as the SDKs do. A request that uses another reply
+  subject is not answered.
+- Answers follow the same rules as every other publish: the always-denied list above applies to them too.
+- The permissions change when the set of clients allowed to request from the responder changes (a requester is added,
+  edited, revoked or expires). The responder then reconnects, as it does after any grant edit. It also reconnects once
+  after upgrading to a release that includes this change.
+- The account definition grows with the number of responders times the number of clients allowed to request from them.
+  Pulse refuses an account update whose encoded size exceeds about 768 KiB (below the server's default 1 MiB
+  `max_payload`) and reports an error. In practice that is roughly 100 fully meshed clients that both request and
+  reply. Revoking a client is never blocked by this limit, because removing a client always shrinks the definition.
 
 ### Durable consumers
 

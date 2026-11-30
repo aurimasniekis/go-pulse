@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -186,7 +188,7 @@ func registerIngest(api huma.API, d *Deps) {
 			}
 			rctx, cancel := context.WithTimeout(ctx, time.Duration(in.TimeoutMs)*time.Millisecond)
 			defer cancel()
-			reply, err := d.NC.RequestMsgWithContext(rctx, m)
+			reply, err := bridgeRequest(rctx, d.Bridge, m)
 			switch {
 			case errors.Is(err, nats.ErrNoResponders):
 				return nil, huma.Error503ServiceUnavailable("no responders for " + in.Subject)
@@ -284,6 +286,38 @@ func registerIngest(api huma.API, d *Deps) {
 }
 
 // streamTail runs one tail session over SSE until the client leaves.
+// bridgeRequest sends m as a request on the bridge connection and waits for one reply. Each request gets its own
+// random reply subject under natsauth.BridgeInboxPrefix, the only bridge inbox responders may publish to (ADR-0044).
+func bridgeRequest(ctx context.Context, nc *nats.Conn, m *nats.Msg) (*nats.Msg, error) {
+	if nc == nil {
+		return nil, errors.New("request bridge connection is not configured")
+	}
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return nil, err
+	}
+	m.Reply = natsauth.BridgeInboxPrefix + "." + hex.EncodeToString(id[:])
+	sub, err := nc.SubscribeSync(m.Reply)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = sub.Unsubscribe() }()
+	if err := sub.AutoUnsubscribe(1); err != nil {
+		return nil, err
+	}
+	if err := nc.PublishMsg(m); err != nil {
+		return nil, err
+	}
+	reply, err := sub.NextMsgWithContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(reply.Data) == 0 && reply.Header.Get("Status") == "503" {
+		return nil, nats.ErrNoResponders
+	}
+	return reply, nil
+}
+
 func streamTail(ctx context.Context, d *Deps, r tail.Request, send sse.Sender) {
 	s, err := d.Tail.Open(ctx, r)
 	if err != nil {

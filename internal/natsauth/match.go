@@ -31,6 +31,25 @@ func Subset(filter, pattern string) bool {
 	return len(ft) == len(pt)
 }
 
+// Overlaps reports whether two subject patterns match at least one common subject. '*' matches any one token; '>'
+// on either side matches the remaining tokens of the other, which must hold at least one.
+func Overlaps(a, b string) bool {
+	at, bt := strings.Split(a, "."), strings.Split(b, ".")
+	for i := 0; ; i++ {
+		if i == len(at) || i == len(bt) {
+			return len(at) == len(bt)
+		}
+		x, y := at[i], bt[i]
+		switch {
+		case x == ">" || y == ">":
+			return true // both sides still hold a token at i
+		case x == "*" || y == "*" || x == y:
+		default:
+			return false
+		}
+	}
+}
+
 // Allows reports whether grants permit action on subject (a literal subject, or a filter for subscribe). Each action
 // stands alone, except that a durable grant also permits replaying its filter.
 func Allows(grants []Grant, action Action, subject string) bool {

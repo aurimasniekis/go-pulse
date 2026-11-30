@@ -98,6 +98,8 @@ func clientErr(d *Deps, op string, err error) error {
 		return huma.Error409Conflict("client is revoked")
 	case errors.Is(err, clients.ErrNotRevoked):
 		return preconditionErr(err.Error())
+	case errors.Is(err, clients.ErrAccountTooLarge):
+		return huma.Error422UnprocessableEntity("the account is too large for this change: " + err.Error())
 	case errors.Is(err, clients.ErrInvalid):
 		return huma.Error422UnprocessableEntity(err.Error())
 	default:

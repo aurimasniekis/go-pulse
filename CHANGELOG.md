@@ -28,6 +28,19 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   total, default 1024, at most 4 per state) and `PULSE_STATES_PUBLIC` (allow public states, default false). Lowering a
   limit never deletes anything; it only blocks creating more.
 
+### Security
+- A `reply` grant now answers only the clients allowed to request the subject it serves (a `request` or `publish`
+  grant that overlaps it) and the HTTP request bridge. Generated client permissions no longer enable NATS response
+  permissions, so the fixed denies apply to responses too (ADR-0044). Requesters must use their Pulse inbox prefix,
+  as the SDKs do.
+- The HTTP request bridge uses its own NATS connection and a random reply subject per request.
+- nats-server is updated to v2.15.3.
+
+### Changed
+- Responders (clients with a `reply` grant) reconnect once after the upgrade, and again when the set of clients
+  allowed to request from them changes. A responder that answers a reply subject outside those clients' inboxes now
+  gets a permissions violation.
+
 ## [0.1.7] - 2026-11-19
 
 Includes every change from 0.1.6, which was tagged but not published: its image failed the release's vulnerability

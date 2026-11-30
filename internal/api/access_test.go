@@ -19,6 +19,17 @@ func auditCount(t *testing.T, h *harness, action, target string) int {
 	return n
 }
 
+// TestClientAccountTooLarge: a create that would push the account over its size limit is refused with a 422.
+func TestClientAccountTooLarge(t *testing.T) {
+	h := newHarness(t)
+	base := h.admin.URL + AdminPrefix
+	h.deps.Clients.SetMaxAccountJWT(1)
+	resp, body := do(t, http.MethodPost, base+"/clients", `{"name":"big"}`, csrfH)
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "too large") {
+		t.Fatalf("create over the limit: %d %s", resp.StatusCode, body)
+	}
+}
+
 // TestDeleteClient: a client record can be deleted only once revoked; the revocation stays in force and the name
 // becomes reusable (declarative tooling destroys and re-creates by name).
 func TestDeleteClient(t *testing.T) {
