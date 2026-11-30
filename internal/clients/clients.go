@@ -146,6 +146,9 @@ func (s *Service) Create(ctx context.Context, in CreateInput, actor audit.Actor)
 			}
 			return err
 		}
+		if err := s.checkSize(ctx, tx); err != nil {
+			return err
+		}
 		return audit.Insert(ctx, tx, actor, "client.create", c.ID, audit.OK, map[string]any{"name": c.Name, "grants": c.Grants})
 	})
 	if err != nil {
@@ -176,6 +179,9 @@ func (s *Service) UpdateGrants(ctx context.Context, id string, grants []natsauth
 		}
 		if n, _ := res.RowsAffected(); n == 0 {
 			return s.whyNot(ctx, tx, id)
+		}
+		if err := s.checkSize(ctx, tx); err != nil {
+			return err
 		}
 		return audit.Insert(ctx, tx, actor, "client.grants", id, audit.OK, map[string]any{"grants": grants})
 	})
@@ -260,6 +266,9 @@ func (s *Service) Rotate(ctx context.Context, id string, expiresIn time.Duration
 			VALUES (?, ?, ?, ?)`, c.UserKey, c.ID, store.Ms(now), store.Ms(c.ExpiresAt)); err != nil {
 			return err
 		}
+		if err := s.checkSize(ctx, tx); err != nil {
+			return err
+		}
 		return audit.Insert(ctx, tx, actor, "client.rotate", id, audit.OK, map[string]any{"old_user_key": c.UserKey, "new_user_key": issued.UserKey})
 	})
 	if err != nil {
@@ -298,10 +307,11 @@ func (s *Service) Revoke(ctx context.Context, id string, actor audit.Actor) erro
 	if err != nil {
 		return err
 	}
-	if _, err := s.sync(ctx, true, true); err != nil {
-		return fmt.Errorf("client revoked in the database but the APP account push failed (retried by the sync loop): %w", err)
-	}
+	_, pushErr := s.sync(ctx, true, true)
 	s.kickUser(ctx, c.UserKey)
+	if pushErr != nil {
+		return fmt.Errorf("client revoked in the database but the APP account push failed (retried by the sync loop): %w", pushErr)
+	}
 	return nil
 }
 
@@ -429,9 +439,18 @@ func (s *Service) List(ctx context.Context) ([]*Client, error) {
 // AppAccountSpec derives the APP account content from the database: one scoped signer per active, unexpired
 // client and every revocation whose JWT could still be valid.
 func (s *Service) AppAccountSpec(ctx context.Context) (natsauth.AppAccountSpec, error) {
+	return s.appAccountSpec(ctx, s.db.R())
+}
+
+// querier is the read side shared by *sql.DB and *sql.Tx.
+type querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}
+
+func (s *Service) appAccountSpec(ctx context.Context, q querier) (natsauth.AppAccountSpec, error) {
 	spec := natsauth.AppAccountSpec{SigningKey: s.ks.Pub(s.ks.AppSigning)}
 	now := s.now()
-	rows, err := s.db.R().QueryContext(ctx, `SELECT id, grants, signing_key FROM clients WHERE status = 'active' AND expires_at > ? ORDER BY id`, store.Ms(now))
+	rows, err := q.QueryContext(ctx, `SELECT id, grants, signing_key FROM clients WHERE status = 'active' AND expires_at > ? ORDER BY id`, store.Ms(now))
 	if err != nil {
 		return spec, err
 	}
@@ -450,7 +469,10 @@ func (s *Service) AppAccountSpec(ctx context.Context) (natsauth.AppAccountSpec, 
 	if err := rows.Err(); err != nil {
 		return spec, err
 	}
-	rrows, err := s.db.R().QueryContext(ctx, `SELECT user_key, revoked_at FROM client_revocations WHERE jwt_expires_at > ? ORDER BY user_key`, store.Ms(now))
+	if err := rows.Close(); err != nil {
+		return spec, err
+	}
+	rrows, err := q.QueryContext(ctx, `SELECT user_key, revoked_at FROM client_revocations WHERE jwt_expires_at > ? ORDER BY user_key`, store.Ms(now))
 	if err != nil {
 		return spec, err
 	}
@@ -468,7 +490,11 @@ func (s *Service) AppAccountSpec(ctx context.Context) (natsauth.AppAccountSpec, 
 
 // AppAccountJWT encodes the desired APP account JWT.
 func (s *Service) AppAccountJWT(ctx context.Context) (string, error) {
-	spec, err := s.AppAccountSpec(ctx)
+	return s.appAccountJWT(ctx, s.db.R())
+}
+
+func (s *Service) appAccountJWT(ctx context.Context, q querier) (string, error) {
+	spec, err := s.appAccountSpec(ctx, q)
 	if err != nil {
 		return "", err
 	}
@@ -477,6 +503,33 @@ func (s *Service) AppAccountJWT(ctx context.Context) (string, error) {
 		return "", err
 	}
 	return natsauth.EncodeAccount(ac, s.ks.MustKP(s.ks.OperatorSigning))
+}
+
+// limit returns the effective size limit.
+func (s *Service) limit() int {
+	s.pushMu.Lock()
+	defer s.pushMu.Unlock()
+	return s.limitLocked()
+}
+
+func (s *Service) limitLocked() int {
+	if s.maxJWT <= 0 {
+		return DefaultMaxAccountJWT
+	}
+	return s.maxJWT
+}
+
+// checkSize builds the account JWT from the transaction's proposed state and refuses it when it is over the limit,
+// so the transaction rolls back and nothing is saved.
+func (s *Service) checkSize(ctx context.Context, tx *sql.Tx) error {
+	jwt, err := s.appAccountJWT(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if limit := s.limit(); len(jwt) > limit {
+		return fmt.Errorf("%w: %d bytes, limit %d", ErrAccountTooLarge, len(jwt), limit)
+	}
+	return nil
 }
 
 func (s *Service) push(ctx context.Context) error {
@@ -509,13 +562,7 @@ func (s *Service) sync(ctx context.Context, force, shrinking bool) (bool, error)
 	if err != nil {
 		return false, err
 	}
-	limit := s.maxJWT
-	if limit <= 0 {
-		limit = DefaultMaxAccountJWT
-	}
-	if !shrinking && len(desired) > limit {
-		return false, fmt.Errorf("%w: %d bytes, limit %d", ErrAccountTooLarge, len(desired), limit)
-	}
+	limit := s.limitLocked()
 	if !force {
 		cur, err := s.sys.ClaimsLookup(ctx, s.ks.Pub(s.ks.AppAccount))
 		if err != nil {
@@ -524,6 +571,9 @@ func (s *Service) sync(ctx context.Context, force, shrinking bool) (bool, error)
 		if cur != "" && natsauth.AccountEquivalent(cur, desired) {
 			return false, nil
 		}
+	}
+	if !shrinking && len(desired) > limit {
+		return false, fmt.Errorf("%w: %d bytes, limit %d", ErrAccountTooLarge, len(desired), limit)
 	}
 	if err := s.sys.ClaimsUpdate(ctx, desired); err != nil {
 		return false, err

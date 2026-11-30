@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -220,36 +221,81 @@ func TestRevokeDisconnects(t *testing.T) {
 	}
 }
 
-// The APP account JWT has a size limit; updates over it are refused with a clear error and revocation still works.
+// The APP account JWT has a size limit; updates over it are refused before anything is saved, and revocation still
+// works.
 func TestAccountJWTSizeGuard(t *testing.T) {
 	f := setup(t)
 	ctx := context.Background()
 	grants := []natsauth.Grant{{Action: natsauth.ActReply, Subject: "svc.guard.>"}, {Action: natsauth.ActRequest, Subject: "svc.guard.>"}}
-	a, _, err := f.svc.Create(ctx, CreateInput{Name: "guard-a", Grants: grants}, admin)
+	a, credsA, err := f.svc.Create(ctx, CreateInput{Name: "guard-a", Grants: grants}, admin)
 	if err != nil {
 		t.Fatal(err)
 	}
-	size, err := f.svc.AppAccountJWT(ctx)
+	jwt, err := f.svc.AppAccountJWT(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.svc.SetMaxAccountJWT(len(size) + 16)
-	_, _, err = f.svc.Create(ctx, CreateInput{Name: "guard-b", Grants: grants}, admin)
-	if !errors.Is(err, ErrAccountTooLarge) {
+	f.svc.SetMaxAccountJWT(len(jwt) + 16)
+
+	// A create over the limit leaves no row.
+	if _, _, err = f.svc.Create(ctx, CreateInput{Name: "guard-b", Grants: grants}, admin); !errors.Is(err, ErrAccountTooLarge) {
 		t.Fatalf("create over the limit: %v", err)
 	}
-	f.svc.SetMaxAccountJWT(len(size) - 1)
-	if _, err := f.svc.Sync(ctx, true); !errors.Is(err, ErrAccountTooLarge) {
-		t.Fatalf("sync over the limit: %v", err)
+	var n int
+	_ = f.db.R().QueryRowContext(ctx, "SELECT COUNT(*) FROM clients WHERE name = 'guard-b'").Scan(&n)
+	if n != 0 {
+		t.Fatalf("refused create left %d rows", n)
 	}
-	// Revocation shrinks the account, so it succeeds even while the desired JWT is over the limit.
+
+	// A grant edit over the limit is refused and saves nothing.
+	big := append([]natsauth.Grant{}, grants...)
+	for i := range 40 {
+		big = append(big, natsauth.Grant{Action: natsauth.ActPublish, Subject: fmt.Sprintf("evt.guard.big%d.>", i)})
+	}
+	if _, err := f.svc.UpdateGrants(ctx, a.ID, big, a.Version, admin); !errors.Is(err, ErrAccountTooLarge) {
+		t.Fatalf("grant edit over the limit: %v", err)
+	}
+	got, err := f.svc.Get(ctx, a.ID)
+	if err != nil || got.Version != a.Version || len(got.Grants) != len(grants) {
+		t.Fatalf("grant edit changed the client: %+v %v", got, err)
+	}
+
+	// A rotation over the limit is refused; the old creds stay valid and the key unchanged.
+	f.svc.SetMaxAccountJWT(len(jwt) - 1)
+	if _, _, err := f.svc.Rotate(ctx, a.ID, 0, admin); !errors.Is(err, ErrAccountTooLarge) {
+		t.Fatalf("rotate over the limit: %v", err)
+	}
+	got, err = f.svc.Get(ctx, a.ID)
+	if err != nil || got.Version != a.Version || got.UserKey != a.UserKey {
+		t.Fatalf("rotation changed the client: %+v %v", got, err)
+	}
+	closed := make(chan struct{})
+	nc, err := f.env.ConnectCreds(credsA, nats.ClosedHandler(func(*nats.Conn) { close(closed) }))
+	if err != nil {
+		t.Fatalf("old creds after refused rotation: %v", err)
+	}
+	defer nc.Close()
+
+	// Revocation shrinks the account, so it succeeds near the limit; the server learns of it and drops the client.
 	f.svc.SetMaxAccountJWT(1)
 	if err := f.svc.Revoke(ctx, a.ID, admin); err != nil {
 		t.Fatalf("revoke over the limit: %v", err)
 	}
-	got, err := f.svc.Get(ctx, a.ID)
+	got, err = f.svc.Get(ctx, a.ID)
 	if err != nil || got.Status != StatusRevoked {
 		t.Fatalf("status after revoke: %v %v", got, err)
+	}
+	if _, err := f.env.ConnectCreds(credsA); !natstest.IsAuthErr(err) {
+		t.Fatalf("revoked creds: %v", err)
+	}
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("client still connected 5 s after revoke")
+	}
+	// The sync loop does not get stuck on the over-limit state once the server holds the account.
+	if _, err := f.svc.Sync(ctx, false); err != nil {
+		t.Fatalf("sync after revoke: %v", err)
 	}
 }
 
