@@ -194,8 +194,8 @@ func MessageSize(subject string, h nats.Header, data []byte) int {
 	return size
 }
 
+// consider takes a trusted subject: direct-get callers pass StoredSubject, consumer callers the delivery subject.
 func (x *run) consider(stream string, seq uint64, subject string, t time.Time, h nats.Header, data []byte) {
-	subject = StoredSubject(subject, h)
 	StripReadHeaders(h)
 	x.res.Scanned++
 	size := MessageSize(subject, h, data)
@@ -386,7 +386,7 @@ func (x *run) drain(msgs iter.Seq2[*jetstream.RawStreamMsg, error], stop func() 
 		}
 		n++
 		last = m.Sequence
-		x.consider(x.r.Stream, m.Sequence, m.Subject, m.Time, m.Header, m.Data)
+		x.consider(x.r.Stream, m.Sequence, StoredSubject(m.Subject, m.Header), m.Time, m.Header, m.Data)
 		if stop() {
 			break
 		}
@@ -474,7 +474,7 @@ func (x *run) backward(st jetstream.StreamState) (uint64, error) {
 			if m.Sequence > hi {
 				break // a sparse subject filter can jump past the window
 			}
-			x.consider(x.r.Stream, m.Sequence, m.Subject, m.Time, m.Header, m.Data)
+			x.consider(x.r.Stream, m.Sequence, StoredSubject(m.Subject, m.Header), m.Time, m.Header, m.Data)
 		}
 		page = x.res.Messages
 		x.res.Messages = saved

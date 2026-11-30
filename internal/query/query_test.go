@@ -203,6 +203,29 @@ func TestStoredSubjectOnRead(t *testing.T) {
 	}
 }
 
+// On the consumer path there is no server-appended Nats-Subject, so a publisher's header must not move a copy to
+// another subject.
+func TestForwardConsumerIgnoresInjectedSubject(t *testing.T) {
+	js, _, _ := fixture(t)
+	ctx := context.Background()
+	const real, other = "evt.d.copy.created", "evt.pulse.state.changed.example"
+	m := nats.NewMsg(real)
+	m.Header.Set("Nats-Subject", other)
+	m.Data = []byte("{}")
+	ack, err := js.PublishMsg(ctx, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := New(js, 4, DefaultBudget)
+	res, err := e.Run(ctx, Request{Stream: streams.Events, StartSeq: ack.Sequence, Subjects: []string{real, other}})
+	if err != nil || len(res.Messages) != 1 {
+		t.Fatalf("%v %v", res, err)
+	}
+	if got := res.Messages[0].Subject; got != real {
+		t.Errorf("subject = %q, want %q", got, real)
+	}
+}
+
 func TestCursorTampering(t *testing.T) {
 	js, _, _ := fixture(t)
 	e := New(js, 4, DefaultBudget)
