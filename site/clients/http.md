@@ -13,7 +13,10 @@ only as a hash; the prefix is shown in the dashboard so you can recognise it.
 - **Grants**: `publish`, `subscribe` and `request` on subject patterns, the same semantics as client grants.
 - **Networks** (optional): IPs or CIDRs the token may be used from. With Cloudflare in front, the address checked is
   the real client address from `CF-Connecting-IP`, trusted only on connections that passed Authenticated Origin Pulls.
-- **Expiry**: 365 days by default.
+- **Expiry**: 365 days by default, at most 3650. For phone and IoT publishers that are hard to rotate (an iOS Shortcut, a
+  sensor), a token can be created with **Never expires** (`never_expires: true` in the Admin API). It then stays active
+  until you revoke it. The server accepts this only for publish grants only, and every subject must start with the literal tokens `evt.<domain>.<entity>`, have at least 4 tokens and contain no `>` (a `*` is allowed only from the 4th token on, as in `evt.phone.shortcut.*`); anything else is refused with 422. Prefer
+  source networks on such a token, and revoke it when the device is lost.
 
 Send it as a bearer token:
 

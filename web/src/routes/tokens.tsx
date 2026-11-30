@@ -1,4 +1,4 @@
-import { ActionIcon, Badge, Button, Group, Modal, NumberInput, Stack, Table, TagsInput, Text, TextInput, Tooltip } from '@mantine/core'
+import { ActionIcon, Badge, Button, Checkbox, Group, Modal, NumberInput, Stack, Table, TagsInput, Text, TextInput, Tooltip } from '@mantine/core'
 import { useForm } from '@mantine/form'
 import { IconBan, IconPlus } from '@tabler/icons-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
@@ -15,6 +15,7 @@ import { SecretModal } from '@/components/SecretModal'
 import { Snippets } from '@/components/Snippets'
 import { timeAgo } from '@/lib/format'
 import { notifyErr, notifyOk } from '@/lib/notify'
+import { neverExpiresProblem } from '@/lib/tokens'
 import { tokenSnippets } from '@/lib/snippets'
 import { grantSummary } from './clients/index'
 
@@ -28,14 +29,14 @@ function Tokens() {
   const [secret, setSecret] = useState<{ value: string; grants: Grant[] } | null>(null)
   const [revoking, setRevoking] = useState<TokenDTO | null>(null)
   const form = useForm({
-    initialValues: { name: '', description: '', grants: [{ action: 'publish', subject: '' }] as Grant[], cidrs: [] as string[], days: 365 },
+    initialValues: { name: '', description: '', grants: [{ action: 'publish', subject: '' }] as Grant[], cidrs: [] as string[], days: 365, neverExpires: false },
     validate: { name: (v) => (/^[a-z0-9][a-z0-9_.-]{0,63}$/.test(v) ? null : 'lowercase letters, digits, _ . -') },
   })
   const create = useMutation({
     mutationFn: async (v: typeof form.values) =>
       unwrap(
         await admin.POST('/tokens', {
-          body: { name: v.name, description: v.description || undefined, grants: cleanGrants(v.grants), cidrs: v.cidrs, expires_in_days: v.days },
+          body: { name: v.name, description: v.description || undefined, grants: cleanGrants(v.grants), cidrs: v.cidrs, ...(v.neverExpires && neverExpiresProblem(cleanGrants(v.grants)) === null ? { never_expires: true } : { expires_in_days: v.days }) },
         }),
       ),
     onSuccess: (r, v) => {
@@ -46,6 +47,8 @@ function Tokens() {
     },
     onError: notifyErr,
   })
+  const neverProblem = neverExpiresProblem(cleanGrants(form.values.grants))
+  const neverOk = neverProblem === null
   const revoke = useMutation({
     mutationFn: async (id: string) => {
       const r = await admin.POST('/tokens/{id}/revoke', { params: { path: { id } } })
@@ -112,7 +115,7 @@ function Tokens() {
                 </Table.Td>
                 <Table.Td ff="monospace">{t.cidrs.join(', ') || 'any'}</Table.Td>
                 <Table.Td>{t.last_used_at ? `${timeAgo(t.last_used_at)} from ${t.last_used_ip}` : 'never'}</Table.Td>
-                <Table.Td>{t.never_expires || !t.expires_at ? 'never' : new Date(t.expires_at).toLocaleDateString()}</Table.Td>
+                <Table.Td>{t.never_expires || !t.expires_at ? <Badge variant="light" color="orange">Never</Badge> : new Date(t.expires_at).toLocaleDateString()}</Table.Td>
                 <Table.Td>
                   {t.status === 'active' && (
                     <Can perm="clients.write">
@@ -134,7 +137,7 @@ function Tokens() {
           <Stack gap="sm">
             <Group grow>
               <TextInput label="Name" placeholder="github-actions" required {...form.getInputProps('name')} />
-              <NumberInput label="Valid for (days)" min={1} max={3650} {...form.getInputProps('days')} />
+              <NumberInput label="Valid for (days)" min={1} max={3650} disabled={form.values.neverExpires && neverOk} {...form.getInputProps('days')} />
             </Group>
             <TextInput label="Description" {...form.getInputProps('description')} />
             <TagsInput label="Allowed networks" description="IPs or CIDRs; empty allows any source" placeholder="203.0.113.0/24" {...form.getInputProps('cidrs')} />
@@ -143,6 +146,20 @@ function Tokens() {
                 Grants
               </Text>
               <GrantsEditor value={form.values.grants} onChange={(g) => form.setFieldValue('grants', g)} actions={['publish', 'subscribe', 'request']} />
+            </div>
+            <div>
+              <Checkbox
+                label="Never expires"
+                description="For phone and IoT publishers that are hard to rotate. The token stays active until you revoke it."
+                disabled={!neverOk}
+                checked={form.values.neverExpires && neverOk}
+                onChange={(e) => form.setFieldValue('neverExpires', e.currentTarget.checked)}
+              />
+              {!neverOk && (
+                <Text size="xs" c="dimmed" mt={4} data-testid="never-expires-reason">
+                  Never expires needs publish-only grants on subjects that start with literal evt.&lt;domain&gt;.&lt;entity&gt;, have at least 4 tokens and no '&gt;'. {neverProblem}
+                </Text>
+              )}
             </div>
             <Group justify="flex-end">
               <Button variant="default" onClick={() => setCreating(false)}>

@@ -72,7 +72,7 @@ Administration: `/users`, `/users/{id}` (+ `/reset-link`, `/sessions`, `/identit
 | PUT | `/clients/{id}/grants` | Replace grants (no new creds; NATS reconnects live sessions) |
 | POST | `/clients/{id}/rotate` · `/revoke` · `/kick` | New creds (old revoked) · permanent revoke · disconnect |
 | GET | `/clients/{id}/connections` | Live connections from CONNZ |
-| GET/POST | `/tokens` | List / create an HTTP token (secret returned once) |
+| GET/POST | `/tokens` | List / create an HTTP token (secret returned once). `expires_in_days` (default 365, max 3650) or `never_expires: true` (exclusive; ADR-0042): only publish grants whose subjects start with literal `evt.<domain>.<entity>`, have at least 4 tokens and no `>` (`*` only from the 4th token on) qualify, else 422. A never-expiring token returns `never_expires: true` and no `expires_at` |
 | POST | `/tokens/{id}/revoke` | Revoke a token |
 | DELETE | `/tokens/{id}` | Delete a revoked or expired token so the name can be reused (412 while active) |
 | GET | `/audit` | Audit log, newest first; filters `action` (exact or `prefix.`), `actor`, `target`, `result`, `since`, `until`, `before_id` |

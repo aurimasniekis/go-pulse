@@ -258,7 +258,7 @@ E browser E2E · C CI/static check · S spike/perf · R restore drill · X exter
 
 #### PL-ING — HTTP ingress
 
-- [x] `PL-ING-001` HTTP tokens — M6 — ✅ tested: internal/tokens TestLifecycle/TestExpiryAndValidation (hash, prefix, CIDR, expiry, revoke); never-expiring narrow publish-only tokens (ADR-0042): internal/tokens TestNeverExpires/TestNeverExpiresScope, internal/api TestNeverExpiringToken, internal/store TestMigrationNullableTokenExpiry — backend only, the dashboard form and the website docs are pending
+- [x] `PL-ING-001` HTTP tokens — M6 — ✅ tested: internal/tokens TestLifecycle/TestExpiryAndValidation (hash, prefix, CIDR, expiry, revoke); never-expiring narrow publish-only tokens (ADR-0042): internal/tokens TestNeverExpires/TestNeverExpiresScope, internal/api TestNeverExpiringToken, internal/store TestMigrationNullableTokenExpiry ; dashboard form (web/src/lib/tokens.test.ts, e2e access.spec.ts) and website docs done
 - [x] `PL-ING-002` Publish — M6 — ✅ tested: internal/api TestIngest (envelope headers, idempotency); e2e publish with issued token
 - [x] `PL-ING-003` Batch publish — M6 — ✅ tested: internal/api TestIngest batch (payload kinds, all-or-nothing authorization)
 - [x] `PL-ING-004` Request bridge — M6 — ✅ tested: internal/api TestIngest request bridge (reply, 503, 403)

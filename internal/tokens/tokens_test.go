@@ -152,6 +152,17 @@ func TestNeverExpiresScope(t *testing.T) {
 			t.Errorf("%s refused: %v", subj, err)
 		}
 	}
+	// CheckNeverExpiresScope validates the grants itself, so a malformed one is refused rather than panicking or passing.
+	for name, g := range map[string]natsauth.Grant{
+		"unknown action": {Action: "bogus", Subject: "evt.car.driving.started"},
+		"empty subject":  {Action: natsauth.ActPublish, Subject: ""},
+		"bad subject":    {Action: natsauth.ActPublish, Subject: "evt..driving.started"},
+		"inbox subject":  {Action: natsauth.ActPublish, Subject: "_INBOX.a.b.c"},
+	} {
+		if err := CheckNeverExpiresScope([]natsauth.Grant{g}); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
 	for name, c := range map[string]struct {
 		grants    []natsauth.Grant
 		expiresIn time.Duration
