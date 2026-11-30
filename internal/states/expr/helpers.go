@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -169,7 +170,7 @@ func helperUniq(params ...any) (any, error) {
 	if v.Kind() != reflect.Slice && v.Kind() != reflect.Array {
 		return nil, fmt.Errorf("uniq: %T is not an array", params[0])
 	}
-	seen := make(map[any]struct{}, min(v.Len(), 1024))
+	seen := make(map[uniqKeyT]struct{}, min(v.Len(), 1024))
 	out := make([]any, 0, min(v.Len(), 1024))
 	for i := range v.Len() {
 		x := v.Index(i).Interface()
@@ -186,33 +187,74 @@ func helperUniq(params ...any) (any, error) {
 	return out, nil
 }
 
-func uniqKey(x any) (any, error) {
+// uniqTag keeps the keys of different kinds of value apart.
+type uniqTag byte
+
+const (
+	tagNil uniqTag = iota + 1
+	tagInt
+	tagUint
+	tagFloat
+	tagNaN
+	tagString
+	tagBool
+	tagDuration
+	tagTime
+)
+
+// uniqKeyT is the comparable key of a scalar: a type tag and the value, so that the string "NaN" and NaN, an integer
+// above 2^53 and the float next to it, or a duration and its nanosecond count never collide.
+type uniqKeyT struct {
+	tag uniqTag
+	i   int64
+	u   uint64
+	s   string
+}
+
+// uniqKey returns the key of a scalar. Numbers compare by value (1 and 1.0 are one element) exactly: an integral
+// float in the int64 range is keyed as that integer, so no precision is lost to a float64 conversion.
+func uniqKey(x any) (uniqKeyT, error) {
+	switch x := x.(type) {
+	case time.Duration:
+		return uniqKeyT{tag: tagDuration, i: int64(x)}, nil
+	case time.Time:
+		return uniqKeyT{tag: tagTime, i: x.UnixNano()}, nil
+	}
 	v := reflect.ValueOf(x)
 	if !v.IsValid() {
-		return nil, nil
+		return uniqKeyT{tag: tagNil}, nil
 	}
 	switch {
 	case v.CanInt():
-		return float64(v.Int()), nil
+		return uniqKeyT{tag: tagInt, i: v.Int()}, nil
 	case v.CanUint():
-		return float64(v.Uint()), nil
+		if u := v.Uint(); u > math.MaxInt64 {
+			return uniqKeyT{tag: tagUint, u: u}, nil
+		} else {
+			return uniqKeyT{tag: tagInt, i: int64(u)}, nil
+		}
 	case v.CanFloat():
 		f := v.Float()
-		if math.IsNaN(f) {
-			return "NaN", nil // all NaNs are one element
+		switch {
+		case math.IsNaN(f):
+			return uniqKeyT{tag: tagNaN}, nil // all NaNs are one element
+		case f == math.Trunc(f) && f >= -(1<<63) && f < 1<<63:
+			return uniqKeyT{tag: tagInt, i: int64(f)}, nil
+		case f == math.Trunc(f) && f >= 0 && f < 1<<64:
+			return uniqKeyT{tag: tagUint, u: uint64(f)}, nil
 		}
-		return f, nil
+		return uniqKeyT{tag: tagFloat, u: math.Float64bits(f)}, nil
 	}
 	switch v.Kind() {
 	case reflect.String:
-		return v.String(), nil
+		return uniqKeyT{tag: tagString, s: v.String()}, nil
 	case reflect.Bool:
-		return v.Bool(), nil
+		if v.Bool() {
+			return uniqKeyT{tag: tagBool, i: 1}, nil
+		}
+		return uniqKeyT{tag: tagBool}, nil
 	}
-	if t, ok := x.(interface{ UnixNano() int64 }); ok {
-		return t.UnixNano(), nil
-	}
-	return nil, fmt.Errorf("uniq: an element of type %T is not a scalar", x)
+	return uniqKeyT{}, fmt.Errorf("uniq: an element of type %T is not a scalar", x)
 }
 
 // replaceResultLen is the length of strings.ReplaceAll(s, old, new) computed without building it.

@@ -2,6 +2,7 @@ package expr
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 	"time"
 )
@@ -53,6 +54,13 @@ var fuzzSeeds = []string{
 	"count(1..250, len(keys(payload ?? {})) + len(values(payload ?? {})) + len(toPairs(payload ?? {})))",
 	"count(1..60000, len(trim(text, 'k0123456789éèêë:,')) >= 0)",
 	"count(1..60000, len(replace(text, '', text)) > 0)",
+	"count(1..40, indexOf(headers.s, headers.p) >= 0)",
+	"count(1..40, lastIndexOf(headers.s, headers.p) >= 0)",
+	"count(1..40, headers.s contains headers.p)",
+	"count(1..40, len(split(headers.s, headers.p)) + len(replace(headers.s, headers.p, 'x')) > 0)",
+	"count(1..60000, indexOf(text, text[:8000] + 'b' + text[8001:]) >= 0)",
+	"count(1..60000, len(split(text, text[:16000] + 'z')) > 0)",
+	"count(1..60000, text contains text[:16000] + 'z')",
 	"count(1..250, len(sortBy(state.value ?? [], -#)) + len(concat(state.value ?? [], state.value ?? [])))",
 }
 
@@ -72,6 +80,7 @@ func FuzzEval(f *testing.F) {
 	}
 	e := newEval()
 	e.limit = time.Hour
+	needle, haystack := collidingNeedle(), strings.Repeat("a", MaxPayloadBytes-1) // see collidingNeedle
 	opts := Options{Windows: []string{"w"}}
 	f.Fuzz(func(t *testing.T, src string, unit []byte, times uint16, wrap uint8) {
 		data := bytes.Repeat(unit, int(times))
@@ -86,6 +95,7 @@ func FuzzEval(f *testing.F) {
 		}
 		ev := event("evt.fuzz.a.b", data)
 		ev.State = StateValue{Active: true, Value: ev.Payload}
+		ev.Headers = map[string]string{"p": needle, "s": haystack}
 		env := &Env{Event: ev, Window: map[string]Window{"w": {Count: 1, Sum: 1}}}
 		for _, kind := range []Kind{KindValue, KindSet, KindWhere, KindWindowValue, KindKey} {
 			p, err := e.Compile(kind, src, opts)

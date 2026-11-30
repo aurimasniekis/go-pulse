@@ -28,13 +28,14 @@
 //	| `all` `any` `none` `one` `filter` `map` `find` `findIndex` `findLast` `findLastIndex` `count` `reduce` | linear in the array length × the predicate | guard per iteration; the array operand by size | yes |
 //	| `sum` `max` `min` `mean` | linear in the array length | operand by size × 4 | yes |
 //	| `median` `sort` `sortBy` `groupBy` | n log n in the array length (hash grouping for groupBy) | operand by size × 24 (groupBy 16) | yes (ties keep the library order, same for the same input) |
-//	| `len` `type` `abs` `log2` `ceil` `floor` `round` `get` `first` `last` `duration` `bitand` `bitor` `bitxor` `bitnand` `bitshl` `bitshr` `bitushr` `bitnot` | constant | node guard | yes |
+//	| `len` `abs` `log2` `ceil` `floor` `round` `get` `first` `last` `duration` `bitand` `bitor` `bitxor` `bitnand` `bitshl` `bitshr` `bitushr` `bitnot` | constant | node guard | yes |
 //	| `int` `float` `string` | linear in the operand (string formats a whole map or array) | operand by size × 4 (string × 32) | yes (fmt prints map keys sorted) |
 //	| `trim` | len(s) × len(cutset); the cutset must be a literal | operand by size × 4 × len(cutset) | yes |
-//	| `trimPrefix` `trimSuffix` `hasPrefix` `hasSuffix` `indexOf` `lastIndexOf` | linear in the string | operand by size × 4 | yes |
+//	| `trimPrefix` `trimSuffix` `hasPrefix` `hasSuffix` | linear in the string | operand by size × 4 | yes |
+//	| `indexOf` `lastIndexOf` | linear on average; len(s) × len(needle) with a crafted needle (hash collisions) | operand by size × 4, and len(s) × len(needle) / 64 unless the needle is a literal of at most 64 bytes | yes |
 //	| `upper` `lower` `toBase64` `fromBase64` | linear in the string | operand by size × 8 | yes |
-//	| `split` `splitAfter` `join` | linear in the input; output at most its size | operand by size × 16 (join × 4) | yes |
-//	| `replace` (replaced) | linear; result at most MaxReplaceBytes (an empty pattern would amplify) | operand by size × 24 and the result by size × 24 | yes |
+//	| `split` `splitAfter` `join` | linear in the input (split: as indexOf); output at most its size | operand by size × 16 (join × 4); split and splitAfter also as indexOf | yes |
+//	| `replace` (replaced) | linear; result at most MaxReplaceBytes (an empty pattern would amplify) | operand by size × 24 and the result by size × 24; also as indexOf | yes |
 //	| `toJSON` (replaced) | linear in the operand; compact; result at most MaxPayloadBytes | operand by size × 32 and the output by size × 32 | yes (map keys sorted) |
 //	| `fromJSON` (replaced) | linear in the string; at most MaxPayloadBytes and MaxPayloadDepth (as ParsePayload), else an error | operand by size × 48 | yes |
 //	| `keys` `values` `toPairs` (replaced) | n log n in the number of keys; sorted by key | operand by size × 24 | yes (sorted by key) |
@@ -46,6 +47,14 @@
 // environment, so it cannot be called), `date` and `timezone` (they consult the host time zone
 // database: slow and machine-dependent), and anything not listed above. Operators are not builtins: they are charged
 // by operand size like calls (the weights table in compile.go).
+//
+// Substring search. Go's strings.Index is linear only on average: a crafted needle makes its Rabin-Karp hash collide
+// at every position, which costs len(s) × len(needle) (a 16 KiB needle took 45 times the calibrated time per unit).
+// `indexOf`, `lastIndexOf`, `split`, `splitAfter`, `replace` and `contains` over two strings are therefore
+// charged len(s) × len(needle) / 64 units on top of the operand charges, unless the needle is a string literal of at
+// most MaxLiteralNeedle (64) bytes, which cannot collide enough to matter. The alternative, refusing needles over 64
+// bytes, was not chosen: it would make a long dynamic needle an error instead of a cost. (`in` is not a substring search: expr-lang rejects it on two strings.) `hasPrefix`, `hasSuffix`,
+// `startsWith` and `endsWith` compare at most len(needle) bytes and are not charged this way.
 //
 // Cost budget. expr-lang has no preemption, and its memory budget bounds the number of loop iterations but not the
 // work per iteration: string operations and regular expressions over a 64 KiB payload are not charged, and an

@@ -104,6 +104,16 @@ func weightOf(op string) int {
 const (
 	guardName = "__pulse_guard"
 	costName  = "__pulse_cost"
+	noteName  = "__pulse_note" // note(operand, site): remembers the length of a string operand
+	pairName  = "__pulse_pair" // pair(operand, site): charges the product of two string lengths
+)
+
+// Substring search (strings.Index and friends) is linear only on average: Rabin-Karp hash collisions with a crafted
+// needle make it len(s) × len(needle). A needle that is not a literal of at most MaxLiteralNeedle bytes is therefore
+// charged len(s) × len(needle) / pairDivisor units on top of the per-operand charge.
+const (
+	MaxLiteralNeedle = 64
+	pairDivisor      = 64
 )
 
 // Kind says which expression of a state a program is, which fixes its environment and result type.
@@ -178,6 +188,7 @@ type Evaluator struct {
 	expired   bool
 	budget    uint64
 	limit     time.Duration
+	sites     []uint64 // per search call site: the length of its first operand (see pairNode)
 	// Log receives the slow-evaluation warning; nil means slog.Default().
 	Log *slog.Logger
 	// OnSlow, when set, is also called after an evaluation slower than SlowThreshold.
@@ -231,6 +242,7 @@ func (e *Evaluator) Compile(kind Kind, src string, opts Options) (*Program, erro
 		exprlang.Function("replace", e.replace, new(func(string, string, string) string)),
 		exprlang.Function(guardName, e.guard, new(func() bool)),
 		e.costFunction(),
+		e.pairFunctions(),
 		exprlang.Patch(pt),
 	}
 	if kind.windowKind() {
@@ -254,6 +266,9 @@ func (e *Evaluator) Compile(kind Kind, src string, opts Options) (*Program, erro
 	}
 	if err := checkResultType(kind, prog.Node().Type()); err != nil {
 		return nil, fmt.Errorf("%s: %w", kind, err)
+	}
+	if len(e.sites) < pt.sites {
+		e.sites = append(e.sites, make([]uint64, pt.sites-len(e.sites))...)
 	}
 	return &Program{kind: kind, source: src, prog: prog, ev: e}, nil
 }
@@ -345,11 +360,79 @@ func (e *Evaluator) costFunction() exprlang.Option {
 	}
 }
 
+// pairFunctions registers note and pair. They return their operand unchanged and have its static type, like cost.
+func (e *Evaluator) pairFunctions() exprlang.Option {
+	validate := func(args []reflect.Type) (reflect.Type, error) {
+		if len(args) != 2 {
+			return nil, errors.New("note/pair: want 2 arguments")
+		}
+		if args[0] == nil {
+			return reflect.TypeFor[any](), nil
+		}
+		return args[0], nil
+	}
+	return func(c *conf.Config) {
+		c.Functions[noteName] = &builtin.Function{
+			Name: noteName,
+			Func: func(args ...any) (any, error) {
+				site, _ := args[1].(int)
+				s, _ := args[0].(string)
+				if site >= 0 && site < len(e.sites) {
+					e.sites[site] = uint64(len(s))
+				}
+				return args[0], nil
+			},
+			Validate: validate,
+		}
+		c.Functions[pairName] = &builtin.Function{
+			Name: pairName,
+			Func: func(args ...any) (any, error) {
+				site, _ := args[1].(int)
+				s, ok := args[0].(string)
+				if ok && site >= 0 && site < len(e.sites) {
+					a, b := e.sites[site], uint64(len(s))
+					// The product can overflow only beyond 2^32 × 2^32; operands are at most a few MiB.
+					if err := e.charge(a * b / pairDivisor); err != nil {
+						return nil, err
+					}
+				}
+				return args[0], nil
+			},
+			Validate: validate,
+		}
+	}
+}
+
+// pairNode wraps two operands of a substring search (evaluated first, then second) so that the search is charged
+// len(first) × len(second) / pairDivisor. The second operand is the needle: a literal of at most
+// MaxLiteralNeedle bytes cannot collide enough to matter and is not charged.
+func (p *patcher) pairNode(first, second *ast.Node) {
+	if lit, ok := (*second).(*ast.StringNode); ok && len(lit.Value) <= MaxLiteralNeedle {
+		return
+	}
+	site := p.sites
+	p.sites++
+	wrapCall(first, noteName, site)
+	wrapCall(second, pairName, site)
+}
+
+// wrapCall replaces *node with name(node, n).
+func wrapCall(node *ast.Node, name string, n int) {
+	loc := (*node).Location()
+	arg := &ast.IntegerNode{Value: n}
+	call := &ast.CallNode{Callee: &ast.IdentifierNode{Value: name}, Arguments: []ast.Node{*node, arg}}
+	arg.SetLocation(loc)
+	call.Callee.SetLocation(loc)
+	call.SetLocation(loc)
+	*node = call
+}
+
 // patcher enforces the AST policy and inserts the guards and cost wrappers. expr-lang walks children before parents,
 // so a node is wrapped after its operands are, and inserted nodes are not visited again.
 type patcher struct {
 	windows map[string]bool // nil for window expressions
 	err     error
+	sites   int // substring search call sites wrapped so far
 }
 
 func (p *patcher) fail(err error) {
@@ -377,17 +460,24 @@ func (p *patcher) Visit(node *ast.Node) {
 		}
 		costNode(&n.Left, w)
 		costNode(&n.Right, w)
+		switch n.Operator {
+		case "contains":
+			p.pairNode(&n.Left, &n.Right)
+		}
 		guardNode(node)
 	case *ast.CallNode:
 		w := defaultWeight
 		if id, ok := n.Callee.(*ast.IdentifierNode); ok {
-			if id.Value == guardName || id.Value == costName {
+			if id.Value == guardName || id.Value == costName || id.Value == noteName || id.Value == pairName {
 				p.fail(fmt.Errorf("%s is reserved", id.Value))
 			}
 			w = weightOf(id.Value)
 		}
 		for i := range n.Arguments {
 			costNode(&n.Arguments[i], w)
+		}
+		if id, ok := n.Callee.(*ast.IdentifierNode); ok && id.Value == "replace" && len(n.Arguments) == 3 {
+			p.pairNode(&n.Arguments[0], &n.Arguments[1])
 		}
 		guardNode(node)
 	case *ast.BuiltinNode:
@@ -404,6 +494,12 @@ func (p *patcher) Visit(node *ast.Node) {
 		for i := range n.Arguments {
 			if _, ok := n.Arguments[i].(*ast.PredicateNode); !ok {
 				costNode(&n.Arguments[i], w)
+			}
+		}
+		switch n.Name {
+		case "indexOf", "lastIndexOf", "split", "splitAfter":
+			if len(n.Arguments) == 2 {
+				p.pairNode(&n.Arguments[0], &n.Arguments[1])
 			}
 		}
 		guardNode(node)
