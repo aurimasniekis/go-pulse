@@ -75,6 +75,7 @@ Administration: `/users`, `/users/{id}` (+ `/reset-link`, `/sessions`, `/identit
 | GET/POST | `/tokens` | List / create an HTTP token (secret returned once). `expires_in_days` (default 365, max 3650) or `never_expires: true` (exclusive; ADR-0042): only publish grants whose subjects start with literal `evt.<domain>.<entity>`, have at least 4 tokens and no `>` (`*` only from the 4th token on) qualify, else 422. A never-expiring token returns `never_expires: true` and no `expires_at` |
 | POST | `/tokens/{id}/revoke` | Revoke a token |
 | DELETE | `/tokens/{id}` | Delete a revoked or expired token so the name can be reused (412 while active) |
+| GET | `/states/keys` | Public keys that verify state change events and notifications (`states.read`): `header`, `keys[]` (`id`, `algorithm` Ed25519, `public_key` base64url, `current`) |
 | GET | `/audit` | Audit log, newest first; filters `action` (exact or `prefix.`), `actor`, `target`, `result`, `since`, `until`, `before_id` |
 
 ### Explorer (`GET /events`)
@@ -89,7 +90,8 @@ before the page filled — continue with `next`. At most 4 queries run at once (
 
 Each event: `stream`, `seq`, `subject`, `stream_time`, `size` (bytes of subject, headers and payload), `headers`, `data` +
 `encoding` (`utf8` or `base64`), envelope fields (`id`, `type`, `source`, `content_type`, `event_time`), `untyped`,
-`subject_valid`, `blob`.
+`subject_valid`, `blob`, and for subjects under `evt.pulse.state.>` `verified` (whether pulsed's state change
+signature verifies; the live tail returns the same).
 
 ### Live tail (`GET /tail`)
 
@@ -168,7 +170,8 @@ rule), `PUT /alerts/rules/{id}`, `DELETE /alerts/rules/{id}` (custom only; built
 
 Built-in rules (ids = kinds): `disk_forecast` (30 d), `stream_usage` (85 %), `cert_expiry` (14 d), `backup_stale` (36 h,
 reports *no data* until backups exist), `client_expiry` (30 d), `ban_storm` (10 in 10 min),
-`slow_consumers` (new ones in 10 min), `dead_letters` (24 h), `nats_down` (held 60 s). Custom `threshold` rules count
+`slow_consumers` (new ones in 10 min), `dead_letters` (24 h), `nats_down` (held 60 s), `state_unverified` (state change
+messages that failed signature verification in 60 min). Custom `threshold` rules count
 events or payload bytes for the whole stream, one ce-type or one subject prefix over a window, `above` or `below` a
 threshold (`below 1` is a dead-man switch). Prefixes of 1–2 tokens are counted per minute, 3 tokens per hour, 4 per day;
 the window must be a multiple of that step, and only completed buckets count.
@@ -199,6 +202,7 @@ Tools subscribe with a `subscribe` grant on `_sys.alert.>` (the only grantable `
 | `pulse_alerts_firing`, `pulse_alert_transitions_total`, `pulse_notifications_total` | gauge, counter, counter | `severity` / `rule`,`state` / `notifier`,`result` |
 | `pulse_certificate_not_after_timestamp_seconds` | gauge | `certificate` |
 | `pulse_state_eval_slow_total`, `pulse_state_eval_aborted_total` | counter, counter | — / `reason` (`cost`, `deadline`) |
+| `pulse_state_events_unverified_total` | counter | `via` = monitor, hook (state change messages whose signature did not verify) |
 | `pulse_acme_attempts_total`, `pulse_tail_sessions`, `pulse_nats_connected` | counter, gauge, gauge | `result` |
 | `pulse_stream_{bytes,max_bytes,messages,consumers,first_timestamp_seconds}` | gauge | `stream` |
 | `nats_up`, `nats_connections`, `nats_connections_total`, `nats_subscriptions`, `nats_*_msgs_total`, `nats_*_bytes_total`, `nats_slow_consumers_total`, `nats_mem_bytes`, `nats_cpu_percent` | gauge/counter | — (VARZ at scrape time, cached 5 s) |

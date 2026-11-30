@@ -13,6 +13,12 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   migration 0012 adds the cause of a state's last change. New metrics: `pulse_states`, `pulse_state_events_total`,
   `pulse_state_changes_total{cause}`, `pulse_state_eval_errors_total`, `pulse_state_lag_messages`,
   `pulse_state_change_events_total{result}` and `pulse_state_change_events_coalesced_total`.
+- State change events and `_sys.state` notifications are signed by pulsed (Ed25519, header `Pulse-State-Signature`),
+  so readers can authenticate them. The key is added to `keys.enc` at the next start; existing keys are unchanged.
+  Outbound webhooks skip state change events that fail verification, the explorer and the live tail return
+  `verified` for these subjects, and the new metric `pulse_state_events_unverified_total{via}` with the built-in alert
+  `state_unverified` reports failures. The public keys are at `GET /api/admin/v1/states/keys` (new permission
+  `states.read`, held by every role). The Go SDK adds `pulse.VerifyStateChange` and the `statesig` package.
 
 ### Changed
 - Subjects under `evt.pulse.state.>` are reserved for pulsed, which will publish state change events there once

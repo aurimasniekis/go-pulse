@@ -1360,6 +1360,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/states/keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * State change signing keys
+         * @description The public keys that verify the signature pulsed puts on every state change event (evt.pulse.state.changed.<name>) and notification (_sys.state.<name>). The signature header is v1;kid=<id>;sig=<base64url Ed25519 signature> over "pulse.state.changed.v1\n<subject>\n<Nats-Msg-Id>\n<hex sha256 of the body>". Readers should ignore messages on these subjects that do not verify.
+         */
+        get: operations["list-state-keys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/streams": {
         parameters: {
             query?: never;
@@ -2639,6 +2659,8 @@ export interface components {
             subject_valid: boolean;
             type?: string;
             untyped: boolean;
+            /** @description Only for state change subjects (evt.pulse.state.>): whether pulsed's signature verified. Do not rely on an unverified one. */
+            verified?: boolean;
         };
         EventsPage: {
             /**
@@ -3516,7 +3538,7 @@ export interface components {
             threshold?: number;
             /**
              * Format: int64
-             * @description ban_storm, slow_consumers, threshold: evaluation window
+             * @description ban_storm, slow_consumers, state_unverified, threshold: evaluation window
              */
             window_minutes?: number;
         };
@@ -3681,6 +3703,27 @@ export interface components {
             last_seen_at: string;
             listener: string;
             user_agent: string;
+        };
+        StateKey: {
+            /** @enum {string} */
+            algorithm: "Ed25519";
+            /** @description pulsed signs new messages with this key; the others verify earlier ones */
+            current: boolean;
+            /** @description Key ID, as in the kid field of the signature header */
+            id: string;
+            /** @description The raw public key, base64url without padding */
+            public_key: string;
+        };
+        StateKeys: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/StateKeys.json
+             */
+            readonly $schema?: string;
+            /** @description The header that carries the signature */
+            header: string;
+            keys: components["schemas"]["StateKey"][];
         };
         StreamDTO: {
             /**
@@ -7207,6 +7250,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuthSettings"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-state-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StateKeys"];
                 };
             };
             /** @description Error */

@@ -65,6 +65,9 @@ var (
 		Help: "State change events published into EVENTS, by result (published, duplicate, error)."}, []string{"result"})
 	StateChangeEventsCoalesced = f.NewCounter(prometheus.CounterOpts{Name: "pulse_state_change_events_coalesced_total",
 		Help: "State changes not published as their own change event because a newer change of the same state replaced them (at most one per state per second)."})
+	StateEventsUnverified = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_state_events_unverified_total",
+		Help: "Messages on the state change subjects (evt.pulse.state.>, _sys.state.>) whose signature did not verify, by where pulsed saw them " +
+			"(monitor: pulsed's own subscription to those subjects; hook: an outbound webhook, which drops them)."}, []string{"via"})
 	StateEvalAborted = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_state_eval_aborted_total",
 		Help: "State expression evaluations stopped by a limit, by reason (cost: the deterministic cost budget; deadline: the 40 ms backstop)."}, []string{"reason"})
 )
@@ -103,6 +106,7 @@ var routeSegments = map[string]bool{
 	"system": true, "streams": true, "events": true, "tail": true, "overview": true, "throughput": true, "subjects": true, "clients": true,
 	"tokens": true, "audit": true, "hooks": true, "security": true, "alerts": true, "backups": true, "kv": true, "objects": true, "auth": true,
 	"account": true, "users": true, "invitations": true, "sso": true, "openapi": true, "publish": true, "request": true, "health": true,
+	"states": true,
 }
 
 func routeSegment(s string) bool { return routeSegments[s] }

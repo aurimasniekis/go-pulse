@@ -339,7 +339,7 @@ E browser E2E · C CI/static check · S spike/perf · R restore drill · X exter
 - [ ] `PL-STATE-014` Windows — M17 — planned (S4W)
 - [ ] `PL-STATE-015` Decay ticks — M17 — planned (S4W)
 - [ ] `PL-STATE-016` Window rebuild — M17 — planned (S5)
-- [ ] `PL-STATE-017` Change events in EVENTS — M17 — ◐ implemented and tested (S4): internal/states TestEngineNotificationsAfterCommit, TestEngineChangeEventsCoalesced, TestEngineSkipsOwnChangeEvents, TestEngineChangeEventsAfterCrash ; reserved subject: internal/natsauth TestReservedStateEvents, internal/clients TestReservedStateEventsDenied/TestReservedStateGrantsRefused/TestReservedLegacyGrantStillPushes, internal/api TestReservedStateSubjects, state filters internal/states TestValidation
+- [ ] `PL-STATE-017` Change events in EVENTS — M17 — ◐ implemented and tested (S4): internal/states TestEngineNotificationsAfterCommit, TestEngineChangeEventsCoalesced, TestEngineSkipsOwnChangeEvents, TestEngineChangeEventsAfterCrash ; signatures (ADR-0043 amendment): pkg/pulse/statesig TestChangeEventSignature/TestChangeEventSignatureRotation, internal/states TestEngineChangeEventsSignedAcrossKeyRotation, internal/api TestUnverifiedChangeEventsIgnored, internal/bootstrap TestStateSigningKeyUpgrade, internal/app TestStartAddsStateSigningKey, internal/alerts TestStateUnverifiedRule ; reserved subject: internal/natsauth TestReservedStateEvents, internal/clients TestReservedStateEventsDenied/TestReservedStateGrantsRefused/TestReservedLegacyGrantStillPushes, internal/api TestReservedStateSubjects, state filters internal/states TestValidation
 - [ ] `PL-STATE-018` Limits — M17 — planned (S3, S4W)
 
 #### PL-BAK — Backups

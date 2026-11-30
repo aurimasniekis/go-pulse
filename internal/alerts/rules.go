@@ -14,16 +14,17 @@ import (
 
 // Rule kinds.
 const (
-	KindDiskForecast  = "disk_forecast"
-	KindStreamUsage   = "stream_usage"
-	KindCertExpiry    = "cert_expiry"
-	KindBackupStale   = "backup_stale"
-	KindClientExpiry  = "client_expiry"
-	KindBanStorm      = "ban_storm"
-	KindSlowConsumers = "slow_consumers"
-	KindDeadLetters   = "dead_letters"
-	KindNATSDown      = "nats_down"
-	KindThreshold     = "threshold" // custom rules on rollups
+	KindDiskForecast    = "disk_forecast"
+	KindStreamUsage     = "stream_usage"
+	KindCertExpiry      = "cert_expiry"
+	KindBackupStale     = "backup_stale"
+	KindClientExpiry    = "client_expiry"
+	KindBanStorm        = "ban_storm"
+	KindSlowConsumers   = "slow_consumers"
+	KindDeadLetters     = "dead_letters"
+	KindNATSDown        = "nats_down"
+	KindStateUnverified = "state_unverified"
+	KindThreshold       = "threshold" // custom rules on rollups
 )
 
 // RuleParams are the tunables of a rule; each kind uses a subset (see builtins and Validate).
@@ -32,7 +33,7 @@ type RuleParams struct {
 	Ratio         float64 `json:"ratio,omitempty" doc:"stream_usage: fire above this fraction of max_bytes (0–1)"`
 	Hours         float64 `json:"hours,omitempty" doc:"backup_stale: no successful backup for this long; dead_letters: look-back window"`
 	Count         int     `json:"count,omitempty" doc:"ban_storm: bans within the window"`
-	WindowMinutes int     `json:"window_minutes,omitempty" doc:"ban_storm, slow_consumers, threshold: evaluation window"`
+	WindowMinutes int     `json:"window_minutes,omitempty" doc:"ban_storm, slow_consumers, state_unverified, threshold: evaluation window"`
 
 	// threshold rules
 	Stream    string  `json:"stream,omitempty" doc:"threshold: stream (default EVENTS)"`
@@ -65,6 +66,8 @@ var builtins = []builtin{
 	{KindDeadLetters, "Outbound dead letters", "An outbound webhook gave up on an event within the look-back window.", notify.Warning,
 		RuleParams{Hours: 24}, 0},
 	{KindNATSDown, "NATS connection lost", "pulsed has no connection to NATS.", notify.Critical, RuleParams{}, 60},
+	{KindStateUnverified, "Unverified state change messages", "Messages on the state change subjects failed signature verification within the window; " +
+		"pulsed and its webhooks ignore them.", notify.Warning, RuleParams{WindowMinutes: 60}, 0},
 }
 
 func builtinOf(kind string) (builtin, bool) {
@@ -100,7 +103,7 @@ func Validate(kind string, p *RuleParams, forSeconds int) error {
 		if p.Count < 1 || p.WindowMinutes < 1 {
 			return errors.New("count and window_minutes must be at least 1")
 		}
-	case KindSlowConsumers:
+	case KindSlowConsumers, KindStateUnverified:
 		if p.WindowMinutes < 1 {
 			return errors.New("window_minutes must be at least 1")
 		}

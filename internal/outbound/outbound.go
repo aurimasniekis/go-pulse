@@ -32,6 +32,7 @@ import (
 	"github.com/aurimasniekis/go-pulse/internal/secretbox"
 	"github.com/aurimasniekis/go-pulse/internal/store"
 	"github.com/aurimasniekis/go-pulse/pkg/pulse/envelope"
+	"github.com/aurimasniekis/go-pulse/pkg/pulse/statesig"
 )
 
 // Errors.
@@ -89,6 +90,9 @@ type Options struct {
 	Allow   []string // networks exempt from the SSRF guard (PULSE_OUTBOUND_ALLOW)
 	Version string
 	Log     *slog.Logger
+	// StateKeys verify state change events (evt.pulse.state.>): a hook never delivers one whose signature does not
+	// verify. Without keys every message there is dropped.
+	StateKeys []statesig.Key
 }
 
 // Service manages hooks and their dispatchers.
@@ -102,6 +106,7 @@ type Service struct {
 	ua      string
 	log     *slog.Logger
 	now     func() time.Time
+	keys    []statesig.Key
 
 	mu      sync.Mutex
 	runners map[string]*runner
@@ -122,7 +127,7 @@ func New(db *store.DB, js jetstream.JetStream, master []byte, o Options) (*Servi
 		o.Log = slog.Default()
 	}
 	return &Service{db: db, js: js, master: master, guard: g, client: g.Client(deliveryTimeout), backoff: o.Backoff,
-		ua: "pulse-webhooks/" + o.Version, log: o.Log.With("component", "outbound"), now: store.Now, runners: map[string]*runner{}}, nil
+		ua: "pulse-webhooks/" + o.Version, log: o.Log.With("component", "outbound"), now: store.Now, runners: map[string]*runner{}, keys: o.StateKeys}, nil
 }
 
 // MaxAttempts is the number of delivery attempts before a dead letter (one more than the delays between them).
@@ -535,6 +540,9 @@ func (s *Service) Retry(ctx context.Context, deliveryID int64, actor audit.Actor
 	m, err := st.GetMsg(ctx, seq)
 	if err != nil {
 		return nil, fmt.Errorf("event %d is no longer stored: %w", seq, err)
+	}
+	if statesig.Covered(m.Subject) && statesig.Verify(m.Subject, m.Header, m.Data, s.keys) != nil {
+		return nil, fmt.Errorf("%w: event %d is a state change event that failed verification", ErrInvalid, seq)
 	}
 	e := envelope.Decode(m.Subject, m.Header, m.Data)
 	e.Sequence, e.Stream = seq, stream

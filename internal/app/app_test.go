@@ -17,6 +17,7 @@ import (
 
 	"github.com/nats-io/nkeys"
 
+	"github.com/aurimasniekis/go-pulse/internal/bootstrap"
 	"github.com/aurimasniekis/go-pulse/internal/certs"
 	"github.com/aurimasniekis/go-pulse/internal/natsauth"
 
@@ -205,5 +206,37 @@ func TestConfigSummaryHidesSecrets(t *testing.T) {
 	}
 	if !strings.Contains(string(b), `"env":"PULSE_TELEGRAM_BOT_TOKEN_FILE","value":"set","secret":true`) {
 		t.Fatalf("%s", b)
+	}
+}
+
+// An install whose key set predates the state signing key gains one at start; change events and notifications are
+// signed with it and pulsed's monitor counts messages on those subjects that are not.
+func TestStartAddsStateSigningKey(t *testing.T) {
+	env := natstest.Start(t)
+	cfg := testConfig(t, env)
+	old := *env.Keys
+	old.StateSigning = ""
+	if err := old.Save(cfg.Layout.KeysFile(), cfg.MasterKey); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	a, err := Start(ctx, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Shutdown(ctx)
+	ks, err := bootstrap.LoadKeySet(cfg.Layout.KeysFile(), cfg.MasterKey)
+	if err != nil || ks.StateSigning == "" || ks.StateSigning != a.Keys.StateSigning || ks.AppSigning != env.Keys.AppSigning {
+		t.Fatalf("key set after start: %v", err)
+	}
+	if err := a.AppConn.Publish("_sys.state.x", []byte("{}")); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for a.StateMon.Unverified() != 1 {
+		if time.Now().After(deadline) {
+			t.Fatalf("monitor counted %d", a.StateMon.Unverified())
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

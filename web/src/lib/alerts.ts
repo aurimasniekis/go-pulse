@@ -26,6 +26,8 @@ export function paramSummary(kind: string, p: AlertParams): string {
       return `dead letters in ${p.hours} h`
     case 'nats_down':
       return 'disconnected'
+    case 'state_unverified':
+      return `unverified state changes / ${p.window_minutes} min`
     case 'threshold': {
       const scope = p.dimension === 'total' ? 'all events' : p.dimension === 'type' ? `type ${p.key}` : `${p.key}.>`
       return `${scope} ${p.op === 'below' ? '<' : '>'} ${p.threshold} ${p.metric === 'bytes' ? 'bytes' : 'events'} / ${p.window_minutes} min`
@@ -49,4 +51,5 @@ export const kindFields: Record<string, { key: keyof AlertParams; label: string;
   slow_consumers: [{ key: 'window_minutes', label: 'Window (minutes)', min: 1 }],
   dead_letters: [{ key: 'hours', label: 'Look-back (hours)', min: 1 }],
   nats_down: [],
+  state_unverified: [{ key: 'window_minutes', label: 'Window (minutes)', min: 1 }],
 }

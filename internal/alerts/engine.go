@@ -58,6 +58,8 @@ type Providers struct {
 	Certs         func() []Cert
 	Backup        func(ctx context.Context) (BackupStatus, bool)
 	NATSConnected func() bool
+	// StateUnverified is the number of state change messages that failed verification since pulsed started.
+	StateUnverified func() int64
 }
 
 // Options configure the engine.
@@ -141,7 +143,9 @@ type Engine struct {
 	mu    sync.Mutex
 	evals map[string]evalInfo
 	slow  []slowSample
-	run   sync.Mutex // serialises evaluations
+	// unverified are samples of Providers.StateUnverified for the state_unverified rule.
+	unverified []slowSample
+	run        sync.Mutex // serialises evaluations
 }
 
 // New returns an engine; call Seed before Run.

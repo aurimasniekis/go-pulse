@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -71,6 +72,8 @@ type rig struct {
 	certs  []Cert
 	up     bool
 	mu     sync.Mutex
+	// unverified is the state change messages that failed verification (Providers.StateUnverified).
+	unverified atomic.Int64
 }
 
 func newRig(t *testing.T, o Options) *rig {
@@ -85,9 +88,10 @@ func newRig(t *testing.T, o Options) *rig {
 	o.Notifiers = append(o.Notifiers, n)
 	o.Now = r.clk.now
 	p := Providers{
-		Rollup:        rollup.New(nil, db, rollup.Options{}),
-		Certs:         func() []Cert { r.mu.Lock(); defer r.mu.Unlock(); return append([]Cert(nil), r.certs...) },
-		NATSConnected: func() bool { r.mu.Lock(); defer r.mu.Unlock(); return r.up },
+		Rollup:          rollup.New(nil, db, rollup.Options{}),
+		Certs:           func() []Cert { r.mu.Lock(); defer r.mu.Unlock(); return append([]Cert(nil), r.certs...) },
+		NATSConnected:   func() bool { r.mu.Lock(); defer r.mu.Unlock(); return r.up },
+		StateUnverified: r.unverified.Load,
 	}
 	r.e = New(db, p, o)
 	if err := r.e.Seed(context.Background()); err != nil {
@@ -371,5 +375,46 @@ func TestAlertEventPublished(t *testing.T) {
 	var ev Event
 	if err := json.Unmarshal(m.Data, &ev); err != nil || ev.Key != "origin" || ev.State != "firing" || ev.Severity != notify.Critical {
 		t.Fatalf("%s %v", m.Data, err)
+	}
+}
+
+// state_unverified fires when state change messages failed verification within the window and resolves once the window
+// has passed without new ones.
+func TestStateUnverifiedRule(t *testing.T) {
+	r := newRig(t, Options{})
+	ctx := context.Background()
+	r.e.Evaluate(ctx)
+	if su := r.rule(t, KindStateUnverified); len(su.Instances) != 0 || su.Severity != notify.Warning {
+		t.Fatalf("%+v", su)
+	}
+	r.unverified.Store(3)
+	r.clk.add(time.Minute)
+	r.e.Evaluate(ctx)
+	su := r.rule(t, KindStateUnverified)
+	if len(su.Instances) != 1 || su.Instances[0].State != "firing" || su.Instances[0].Value != 3 {
+		t.Fatalf("%+v", su.Instances)
+	}
+	r.clk.add(30 * time.Minute)
+	r.e.Evaluate(ctx)
+	if su := r.rule(t, KindStateUnverified); len(su.Instances) != 1 {
+		t.Fatalf("resolved inside the window: %+v", su.Instances)
+	}
+	r.clk.add(31 * time.Minute)
+	r.e.Evaluate(ctx)
+	if su := r.rule(t, KindStateUnverified); len(su.Instances) != 0 {
+		t.Fatalf("still firing after the window: %+v", su.Instances)
+	}
+	if err := Validate(KindStateUnverified, &RuleParams{}, 0); err == nil {
+		t.Fatal("window_minutes 0 accepted")
+	}
+}
+
+// The first evaluation after a start counts what failed since the start.
+func TestStateUnverifiedRuleAtStart(t *testing.T) {
+	r := newRig(t, Options{})
+	r.unverified.Store(2)
+	r.e.Evaluate(context.Background())
+	if su := r.rule(t, KindStateUnverified); len(su.Instances) != 1 || su.Instances[0].Value != 2 {
+		t.Fatalf("%+v", su.Instances)
 	}
 }

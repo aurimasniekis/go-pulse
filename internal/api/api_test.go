@@ -75,8 +75,11 @@ func newHarness(t *testing.T) *harness {
 	d := &Deps{Version: "test", Profile: "dev", DB: db, NC: nc, Bridge: env.BridgeConn(), JS: js, Sys: sys, Query: query.New(js, 4, query.DefaultBudget),
 		Tail: tail.New(js, 2, 1000), Rollup: ro, Ready: func() bool { return true },
 		Tokens: tokens.New(db), Clients: clients.New(db, env.Keys, sys, nil), PublicURL: "https://events.example.test"}
+	if d.StateKeys, err = env.Keys.StateKeys(); err != nil {
+		t.Fatal(err)
+	}
 	d.Hooks = hooks.New(db, js, env.MasterKey, nil)
-	ob, err := outbound.New(db, js, env.MasterKey, outbound.Options{Allow: []string{"127.0.0.0/8"}, Backoff: []time.Duration{50 * time.Millisecond}})
+	ob, err := outbound.New(db, js, env.MasterKey, outbound.Options{Allow: []string{"127.0.0.0/8"}, Backoff: []time.Duration{50 * time.Millisecond}, StateKeys: d.StateKeys})
 	if err != nil {
 		t.Fatal(err)
 	}

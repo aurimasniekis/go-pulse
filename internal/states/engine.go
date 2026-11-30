@@ -17,6 +17,7 @@ import (
 	"github.com/aurimasniekis/go-pulse/internal/states/expr"
 	"github.com/aurimasniekis/go-pulse/internal/store"
 	"github.com/aurimasniekis/go-pulse/internal/streams"
+	"github.com/aurimasniekis/go-pulse/pkg/pulse/statesig"
 )
 
 // Engine defaults (design §5.2, §5.5, §5.6).
@@ -54,6 +55,10 @@ type EngineOptions struct {
 	CommitMessages   int
 	SweepEvery       time.Duration
 	ChangeEventEvery time.Duration
+	// Signer signs change notifications and events (the key set's state signing key); nil uses a random key (tests).
+	Signer *statesig.Signer
+	// Keys verify change events already stored (the check at start before a re-publish); default: Signer's key.
+	Keys []statesig.Key
 
 	// crash, when set, is asked at each crash point ("commit:events", "commit:ttl", "commit:reset",
 	// "commit:reload", "commit:acks" (a commit recording published revisions), "after-commit"); true stops Run there at once, as a crash would: nothing more is committed or
@@ -155,6 +160,16 @@ func NewEngine(svc *Service, js jetstream.JetStream, nc *nats.Conn, o EngineOpti
 	}
 	if o.ChangeEventEvery <= 0 {
 		o.ChangeEventEvery = DefaultChangeEventEvery
+	}
+	if o.Signer == nil {
+		s, err := statesig.GenerateSigner()
+		if err != nil {
+			panic(fmt.Sprintf("states: generate a signing key: %v", err))
+		}
+		o.Signer = s
+	}
+	if len(o.Keys) == 0 {
+		o.Keys = []statesig.Key{o.Signer.Key()}
 	}
 	log := o.Log.With("component", "states")
 	ev := expr.NewEvaluator()

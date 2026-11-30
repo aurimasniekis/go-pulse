@@ -15,6 +15,7 @@ import (
 	"github.com/aurimasniekis/go-pulse/internal/metrics"
 	"github.com/aurimasniekis/go-pulse/internal/streams"
 	"github.com/aurimasniekis/go-pulse/pkg/pulse/envelope"
+	"github.com/aurimasniekis/go-pulse/pkg/pulse/statesig"
 )
 
 // Change announcements (design §5.6).
@@ -36,7 +37,10 @@ func ChangeMsgID(stateID string, revision int64) string {
 	return fmt.Sprintf("state-%s-%d", stateID, revision)
 }
 
-func changeMsg(subject, stateID string, doc ChangeDoc) *nats.Msg {
+// changeMsg builds a change notification or event, signed by pulsed (statesig): the signature covers the subject, the
+// Nats-Msg-Id and the body, all derived from the state and its revision, so a re-publish after a restart or crash
+// carries the same, still valid signature (Ed25519 is deterministic).
+func (e *Engine) changeMsg(subject, stateID string, doc ChangeDoc) *nats.Msg {
 	data, _ := json.Marshal(doc)
 	m := nats.NewMsg(subject)
 	m.Header.Set(envelope.HeaderID, ChangeMsgID(stateID, doc.Revision))
@@ -52,6 +56,7 @@ func changeMsg(subject, stateID string, doc ChangeDoc) *nats.Msg {
 	m.Header.Set(envelope.HeaderTime, at.UTC().Format(envelope.TimeFormat))
 	m.Header.Set(envelope.HeaderContentType, envelope.ContentJSON)
 	m.Data = data
+	e.o.Signer.SignMsg(m)
 	return m
 }
 
@@ -60,7 +65,7 @@ func (e *Engine) notify(id string, doc ChangeDoc) {
 	if e.nc == nil {
 		return
 	}
-	if err := e.nc.PublishMsg(changeMsg(NotifyPrefix+doc.Name, id, doc)); err != nil {
+	if err := e.nc.PublishMsg(e.changeMsg(NotifyPrefix+doc.Name, id, doc)); err != nil {
 		e.log.Warn("states: change notification", "state", doc.Name, "err", err)
 	}
 }
@@ -293,14 +298,14 @@ func (p *publisher) publish(ctx context.Context, id string, it *pubItem) error {
 		}
 		m, err := s.GetLastMsgForSubject(ctx, subject)
 		switch {
-		case err == nil && m.Header.Get(envelope.HeaderID) == msgID:
+		case err == nil && m.Header.Get(envelope.HeaderID) == msgID && statesig.Verify(m.Subject, m.Header, m.Data, p.e.o.Keys) == nil:
 			metrics.StateChangeEvents.WithLabelValues("duplicate").Inc()
 			return nil
 		case err != nil && !errors.Is(err, jetstream.ErrMsgNotFound):
 			return err
 		}
 	}
-	ack, err := p.e.js.PublishMsg(ctx, changeMsg(subject, id, it.doc))
+	ack, err := p.e.js.PublishMsg(ctx, p.e.changeMsg(subject, id, it.doc))
 	if err != nil {
 		return err
 	}

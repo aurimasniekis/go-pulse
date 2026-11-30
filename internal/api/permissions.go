@@ -38,6 +38,7 @@ var opRules = map[string]opRule{
 	"get-event":            rule(rbac.EventsRead),
 	"tail-events":          rule(rbac.EventsRead),
 	"publish-event":        rule(rbac.EventsPublish),
+	"list-state-keys":      rule(rbac.StatesRead),
 	"list-buckets":         rule(rbac.DashboardRead),
 	"list-kv-keys":         rule(rbac.DashboardRead),
 	"get-kv-entry":         rule(rbac.EventsRead),

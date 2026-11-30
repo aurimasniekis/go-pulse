@@ -24,6 +24,7 @@ import (
 	"github.com/aurimasniekis/go-pulse/internal/sysapi"
 	"github.com/aurimasniekis/go-pulse/internal/testutil/natstest"
 	"github.com/aurimasniekis/go-pulse/pkg/pulse/envelope"
+	"github.com/aurimasniekis/go-pulse/pkg/pulse/statesig"
 )
 
 // clock is a wall clock that tests can move forward.
@@ -39,13 +40,20 @@ type efx struct {
 	db    *store.DB
 	svc   *Service
 	clock *clock
+	// signer is the state signing key every run uses unless the test sets EngineOptions.Signer (as pulsed's key set
+	// keeps it across restarts).
+	signer *statesig.Signer
 }
 
 func setupEngine(t *testing.T) *efx {
 	t.Helper()
 	env := natstest.Start(t)
 	ctx := context.Background()
-	f := &efx{env: env, clock: &clock{}}
+	signer, err := statesig.GenerateSigner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &efx{env: env, clock: &clock{}, signer: signer}
 	f.db, f.svc = f.openDB(t, "pulse.db")
 	if _, err := clients.New(f.db, env.Keys, sysapi.New(env.SysConn()), nil).Sync(ctx, false); err != nil {
 		t.Fatal(err)
@@ -115,6 +123,9 @@ func (f *efx) run(t *testing.T, svc *Service, o EngineOptions) *running {
 	}
 	if o.ChangeEventEvery == 0 {
 		o.ChangeEventEvery = time.Second
+	}
+	if o.Signer == nil {
+		o.Signer = f.signer
 	}
 	e := NewEngine(svc, f.js, f.nc, o)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -536,6 +547,19 @@ func TestEngineTTL(t *testing.T) {
 	}
 }
 
+// requireSigned fails unless every message verifies with keys (default: the test's signing key).
+func requireSigned(t *testing.T, f *efx, msgs []*jetstream.RawStreamMsg, keys ...statesig.Key) {
+	t.Helper()
+	if len(keys) == 0 {
+		keys = []statesig.Key{f.signer.Key()}
+	}
+	for _, m := range msgs {
+		if err := statesig.Verify(m.Subject, m.Header, m.Data, keys); err != nil {
+			t.Fatalf("change event %s seq %d (%s): %v", m.Subject, m.Sequence, m.Header.Get(envelope.HeaderID), err)
+		}
+	}
+}
+
 func publishedChanges(t *testing.T, f *efx, subject string) []*jetstream.RawStreamMsg {
 	t.Helper()
 	ctx := context.Background()
@@ -580,6 +604,9 @@ func TestEngineNotificationsAfterCommit(t *testing.T) {
 		if m.Header.Get(envelope.HeaderType) != ChangeType {
 			d.Name = "bad type"
 		}
+		if err := statesig.VerifyMsg(m, []statesig.Key{f.signer.Key()}); err != nil {
+			d.Name = "unsigned: " + err.Error()
+		}
 		got <- seen{d, rev}
 	})
 	if err != nil {
@@ -617,6 +644,7 @@ func TestEngineNotificationsAfterCommit(t *testing.T) {
 	if strings.Contains(string(m.Data), "payload") {
 		t.Fatal("change event carries the payload")
 	}
+	requireSigned(t, f, []*jetstream.RawStreamMsg{m})
 	// change_events: false publishes none (the notification still went out above).
 	time.Sleep(300 * time.Millisecond)
 	if n := len(publishedChanges(t, f, "evt.pulse.state.changed.car.quiet")); n != 0 {
@@ -718,7 +746,49 @@ func TestEngineChangeEventsAfterCrash(t *testing.T) {
 	if n := len(publishedChanges(t, f, subject)); n != 2 {
 		t.Fatalf("%d change events, want 2 (no duplicate)", n)
 	}
+	requireSigned(t, f, publishedChanges(t, f, subject))
 	_ = r.stop()
+}
+
+// The signing key survives restarts in the key set; after a rotation the previous public key stays listed. A crash
+// between publishing and recording, then a start with a new key: the stored event still verifies (old key), so it is
+// recognised and not published again; the next change is signed with the new key.
+func TestEngineChangeEventsSignedAcrossKeyRotation(t *testing.T) {
+	f := setupEngine(t)
+	car := f.create(t, f.svc, carDef())
+	subject := "evt.pulse.state.changed.car.driving"
+	var crashNext atomic.Bool
+	crashNext.Store(true)
+	r := f.run(t, f.svc, EngineOptions{crash: func(p string) bool { return crashNext.Load() && p == "commit:acks" }})
+	f.pub(t, "evt.car.driving.started", `{"trip":"a"}`)
+	f.waitFor(t, "change event", func() bool { return len(publishedChanges(t, f, subject)) == 1 })
+	if err := r.wait(t); !errors.Is(err, errCrashed) {
+		t.Fatalf("run: %v", err)
+	}
+	if c := get(t, f.svc, car.ID); c.Revision != 1 || c.PublishedRev != 0 {
+		t.Fatalf("before restart: %+v", c)
+	}
+	old := f.signer.Key()
+	rotated, err := statesig.GenerateSigner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := []statesig.Key{rotated.Key(), old}
+	r = f.run(t, f.svc, EngineOptions{Signer: rotated, Keys: keys})
+	f.waitFor(t, "recorded", func() bool { return get(t, f.svc, car.ID).PublishedRev == 1 })
+	time.Sleep(200 * time.Millisecond)
+	if n := len(publishedChanges(t, f, subject)); n != 1 {
+		t.Fatalf("%d change events after the restart, want 1", n)
+	}
+	s := f.pub(t, "evt.car.driving.stopped", "")
+	f.caughtUp(t, r, s)
+	f.waitFor(t, "second change event", func() bool { return len(publishedChanges(t, f, subject)) == 2 })
+	ms := publishedChanges(t, f, subject)
+	requireSigned(t, f, ms[:1], old)
+	requireSigned(t, f, ms[1:], rotated.Key())
+	if err := statesig.Verify(ms[1].Subject, ms[1].Header, ms[1].Data, []statesig.Key{old}); !errors.Is(err, statesig.ErrUnknownKey) {
+		t.Fatalf("new event verified with the old key: %v", err)
+	}
 }
 
 // Resets go through the engine: audited in the same transaction, at engine time; changed_at moves only with the value.
@@ -1014,6 +1084,7 @@ func TestEngineStopsWithNATSDownAndQueuedChangeEvents(t *testing.T) {
 		if len(msgs) != 2 || msgs[0].Header.Get(envelope.HeaderID) == msgs[1].Header.Get(envelope.HeaderID) {
 			t.Fatalf("state %d: %d change events after the restart, want 2 distinct revisions", i, len(msgs))
 		}
+		requireSigned(t, f, msgs)
 	}
 }
 

@@ -546,7 +546,8 @@ func responseTargets(t *testing.T) []string {
 			out = append(out, strings.TrimSuffix(d, ">")+"b.k")
 		}
 	}
-	return append(out, "evt.other.x")
+	// evt.pulse.state.changed.x: a concrete change event subject inside the reserved evt.pulse.state.> deny.
+	return append(out, "evt.pulse.state.changed.x", "evt.other.x")
 }
 
 // ADR-0044: the fixed publish denies (PL-AUTH-006) and the allow list hold for answers too, whichever way the

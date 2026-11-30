@@ -2193,6 +2193,10 @@
           },
           "untyped": {
             "type": "boolean"
+          },
+          "verified": {
+            "description": "Only for state change subjects (evt.pulse.state.\u003e): whether pulsed's signature verified. Do not rely on an unverified one.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -4504,7 +4508,7 @@
             "type": "number"
           },
           "window_minutes": {
-            "description": "ban_storm, slow_consumers, threshold: evaluation window",
+            "description": "ban_storm, slow_consumers, state_unverified, threshold: evaluation window",
             "format": "int64",
             "type": "integer"
           }
@@ -4983,6 +4987,65 @@
           "ip",
           "user_agent",
           "current"
+        ],
+        "type": "object"
+      },
+      "StateKey": {
+        "additionalProperties": false,
+        "properties": {
+          "algorithm": {
+            "enum": [
+              "Ed25519"
+            ],
+            "type": "string"
+          },
+          "current": {
+            "description": "pulsed signs new messages with this key; the others verify earlier ones",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "Key ID, as in the kid field of the signature header",
+            "type": "string"
+          },
+          "public_key": {
+            "description": "The raw public key, base64url without padding",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "algorithm",
+          "public_key",
+          "current"
+        ],
+        "type": "object"
+      },
+      "StateKeys": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/admin/v1/schemas/StateKeys.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "header": {
+            "description": "The header that carries the signature",
+            "type": "string"
+          },
+          "keys": {
+            "items": {
+              "$ref": "#/components/schemas/StateKey"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "header",
+          "keys"
         ],
         "type": "object"
       },
@@ -10274,6 +10337,38 @@
         "summary": "Change sign-in settings",
         "tags": [
           "sso"
+        ]
+      }
+    },
+    "/states/keys": {
+      "get": {
+        "description": "The public keys that verify the signature pulsed puts on every state change event (evt.pulse.state.changed.\u003cname\u003e) and notification (_sys.state.\u003cname\u003e). The signature header is v1;kid=\u003cid\u003e;sig=\u003cbase64url Ed25519 signature\u003e over \"pulse.state.changed.v1\\n\u003csubject\u003e\\n\u003cNats-Msg-Id\u003e\\n\u003chex sha256 of the body\u003e\". Readers should ignore messages on these subjects that do not verify.",
+        "operationId": "list-state-keys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StateKeys"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "State change signing keys",
+        "tags": [
+          "states"
         ]
       }
     },

@@ -139,7 +139,7 @@ func registerEvents(api huma.API, d *Deps) {
 			p := EventsPage{Events: make([]EventDTO, 0, len(res.Messages)), Next: res.Next, Scanned: res.Scanned,
 				ScannedBytes: res.ScannedBytes, Partial: res.Partial, Reason: res.Reason, FirstSeq: res.FirstSeq, LastSeq: res.LastSeq}
 			for _, m := range res.Messages {
-				p.Events = append(p.Events, toDTO(m))
+				p.Events = append(p.Events, d.eventDTO(m))
 			}
 			return &struct{ Body EventsPage }{p}, nil
 		})
@@ -158,7 +158,7 @@ func registerEvents(api huma.API, d *Deps) {
 				return nil, mapQueryErr(d, "get-event", err)
 			}
 			query.StripReadHeaders(m.Header)
-			return &struct{ Body EventDTO }{toDTO(query.Message{Stream: in.Stream, Seq: m.Sequence, Subject: m.Subject, Time: m.Time.UTC(),
+			return &struct{ Body EventDTO }{d.eventDTO(query.Message{Stream: in.Stream, Seq: m.Sequence, Subject: m.Subject, Time: m.Time.UTC(),
 				Headers: m.Header, Data: m.Data, Size: query.MessageSize(m.Subject, m.Header, m.Data)})}, nil
 		})
 
@@ -195,7 +195,7 @@ func registerEvents(api huma.API, d *Deps) {
 				case it := <-s.Items():
 					var err error
 					if it.Msg != nil {
-						err = send(sse.Message{ID: int(it.Msg.Seq), Data: toDTO(*it.Msg)}) //nolint:gosec // sequences fit int on 64-bit
+						err = send(sse.Message{ID: int(it.Msg.Seq), Data: d.eventDTO(*it.Msg)}) //nolint:gosec // sequences fit int on 64-bit
 					} else {
 						err = send.Data(*it.Notice)
 					}

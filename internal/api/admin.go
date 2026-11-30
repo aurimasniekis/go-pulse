@@ -31,6 +31,7 @@ import (
 	"github.com/aurimasniekis/go-pulse/internal/tail"
 	"github.com/aurimasniekis/go-pulse/internal/tokens"
 	"github.com/aurimasniekis/go-pulse/internal/users"
+	"github.com/aurimasniekis/go-pulse/pkg/pulse/statesig"
 )
 
 func init() {
@@ -65,6 +66,9 @@ type Deps struct {
 	WSTarget *url.URL
 	Hooks    *hooks.Service
 	Outbound *outbound.Service
+	// StateKeys verify state change events and notifications (current key first); served by list-state-keys and
+	// used to mark state change events in the explorer and tail.
+	StateKeys []statesig.Key
 	// Connection details shown in snippets and the system page.
 	PublicNATSURL string
 	PublicURL     string
@@ -179,6 +183,7 @@ func NewAdminAPI(mux *http.ServeMux, d *Deps) huma.API {
 	registerKV(api, d)
 	registerConfig(api, d)
 	registerConnections(api, d)
+	registerStates(api, d)
 	return api
 }
 

@@ -62,6 +62,7 @@ evaluate now, and shows the firing and resolved history.
 | `slow_consumers` | NATS reported new slow consumers within the window | 10 min | warning |
 | `dead_letters` | An outbound webhook gave up on an event within the look-back window | 24 h | warning |
 | `nats_down` | pulsed has no connection to NATS, for 60 seconds | — | critical |
+| `state_unverified` | Messages on the state change subjects failed signature verification within the window (pulsed and its webhooks ignore them) | 60 min | warning |
 
 `backup_stale` reports *no data* until backups are configured and have run. With `EVENTS` set to discard old,
 `stream_usage` keeps firing once history fills the stream; disable it for `EVENTS` if that is the steady state you want.
