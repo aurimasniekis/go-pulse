@@ -1129,7 +1129,7 @@
             "items": {
               "$ref": "#/components/schemas/Grant"
             },
-            "maxItems": 64,
+            "maxItems": 256,
             "type": "array"
           },
           "name": {
@@ -5754,7 +5754,7 @@
             "items": {
               "$ref": "#/components/schemas/Grant"
             },
-            "maxItems": 64,
+            "maxItems": 256,
             "type": "array"
           },
           "version": {

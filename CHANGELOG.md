@@ -21,6 +21,9 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   `states.read`, held by every role). The Go SDK adds `pulse.VerifyStateChange` and the `statesig` package.
 
 ### Changed
+- A client can now hold up to 256 grants (was 64), in the API and the OpenAPI document, so a client with one durable
+  consumer per subscription fits. HTTP tokens keep their limit of 64 grants. All clients share one account size limit
+  (roughly 1,400 durable grants in total); a change over it is refused with 422.
 - Subjects under `evt.pulse.state.>` are reserved for pulsed, which will publish state change events there once
   States ship. Every client's NATS permissions now deny publishing there, even with an `evt.>` publish grant
   (existing clients get this with the next account push, at start and every minute after). HTTP publish (single and

@@ -41,7 +41,7 @@ const DefaultMaxAccountJWT = 768 << 10
 // Errors.
 var (
 	// ErrAccountTooLarge refuses an account update whose encoded JWT exceeds the push limit.
-	ErrAccountTooLarge = errors.New("APP account JWT exceeds the size limit; remove clients or reply grants")
+	ErrAccountTooLarge = errors.New("the APP account, shared by all clients, exceeds its size limit; remove clients or grants (durable and subscribe grants cost the most)")
 	ErrNotFound        = errors.New("client not found")
 	ErrConflict        = errors.New("client was modified concurrently")
 	ErrRevoked         = errors.New("client is revoked")

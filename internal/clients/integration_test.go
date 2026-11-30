@@ -804,3 +804,39 @@ func TestResponderReconnectsWhenRequestersChange(t *testing.T) {
 	}
 	expectViolation(t, errs, q.InboxPrefix()+".x")
 }
+
+// A client may hold 256 grants (one durable per subscription): the user JWT carries no permissions (the scope
+// template does), and the account JWT stays far below the push limit.
+func TestMaxGrantsJWTSize(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	grants := make([]natsauth.Grant, 0, 256)
+	for i := range 256 {
+		grants = append(grants, natsauth.Grant{Action: natsauth.ActDurable, Subject: fmt.Sprintf("evt.sub%d.item.>", i), Name: fmt.Sprintf("sub%d", i)})
+	}
+	_, creds, err := f.svc.Create(ctx, CreateInput{Name: "many", Grants: grants}, admin)
+	if err != nil {
+		t.Fatalf("create with 256 durable grants: %v", err)
+	}
+	account, err := f.svc.AppAccountJWT(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	userJWT := ""
+	lines := strings.Split(string(creds), "\n")
+	for i, l := range lines {
+		if strings.HasPrefix(l, "-----BEGIN NATS USER JWT") && i+1 < len(lines) {
+			userJWT = strings.TrimSpace(lines[i+1])
+		}
+	}
+	if userJWT == "" {
+		t.Fatal("no user JWT in the creds")
+	}
+	t.Logf("256 durable grants: user JWT %d bytes, account JWT %d bytes (push limit %d)", len(userJWT), len(account), DefaultMaxAccountJWT)
+	if len(userJWT) > 4<<10 {
+		t.Fatalf("user JWT %d bytes", len(userJWT))
+	}
+	if len(account) > DefaultMaxAccountJWT/4 {
+		t.Fatalf("account JWT %d bytes is not well under the %d limit", len(account), DefaultMaxAccountJWT)
+	}
+}

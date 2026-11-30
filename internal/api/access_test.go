@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -27,6 +28,35 @@ func TestClientAccountTooLarge(t *testing.T) {
 	resp, body := do(t, http.MethodPost, base+"/clients", `{"name":"big"}`, csrfH)
 	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "too large") {
 		t.Fatalf("create over the limit: %d %s", resp.StatusCode, body)
+	}
+}
+
+// TestGrantLimits: a client takes 256 grants and refuses 257 (422); an HTTP token still refuses 65.
+func TestGrantLimits(t *testing.T) {
+	h := newHarness(t)
+	base := h.admin.URL + AdminPrefix
+	grants := func(n int, action, format string) string {
+		var parts []string
+		for i := range n {
+			parts = append(parts, fmt.Sprintf(`{"action":%q,"subject":%q}`, action, fmt.Sprintf(format, i)))
+		}
+		return "[" + strings.Join(parts, ",") + "]"
+	}
+	durable := func(n int) string {
+		var parts []string
+		for i := range n {
+			parts = append(parts, fmt.Sprintf(`{"action":"durable","subject":"evt.sub%d.item.>","name":"sub%d"}`, i, i))
+		}
+		return "[" + strings.Join(parts, ",") + "]"
+	}
+	if resp, body := do(t, http.MethodPost, base+"/clients", `{"name":"many","grants":`+durable(256)+`}`, csrfH); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("client with 256 grants: %d %.300s", resp.StatusCode, body)
+	}
+	if resp, body := do(t, http.MethodPost, base+"/clients", `{"name":"toomany","grants":`+durable(257)+`}`, csrfH); resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("client with 257 grants: %d %.300s", resp.StatusCode, body)
+	}
+	if resp, body := do(t, http.MethodPost, base+"/tokens", `{"name":"tok","grants":`+grants(65, "publish", "evt.ci.t%d.>")+`}`, csrfH); resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("token with 65 grants: %d %.300s", resp.StatusCode, body)
 	}
 }
 
