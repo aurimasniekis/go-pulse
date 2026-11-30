@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nats.go/jetstream"
 	"github.com/nats-io/nkeys"
 
 	"github.com/aurimasniekis/go-pulse/internal/audit"
@@ -16,6 +17,7 @@ import (
 	"github.com/aurimasniekis/go-pulse/internal/natsauth"
 	"github.com/aurimasniekis/go-pulse/internal/secretbox"
 	"github.com/aurimasniekis/go-pulse/internal/store"
+	"github.com/aurimasniekis/go-pulse/internal/streams"
 	"github.com/aurimasniekis/go-pulse/internal/sysapi"
 	"github.com/aurimasniekis/go-pulse/internal/testutil/natstest"
 )
@@ -433,4 +435,288 @@ func TestResponsesReachRequesterInboxes(t *testing.T) {
 		}
 		_ = watch.Unsubscribe()
 	}
+}
+
+// responseTargets lists every fixed publish deny as a concrete subject, plus one subject no grant covers.
+func responseTargets(t *testing.T) []string {
+	t.Helper()
+	perms, err := natsauth.Permissions("abcdef", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, d := range perms.Pub.Deny {
+		switch {
+		case !strings.HasSuffix(d, ".>"):
+			out = append(out, d)
+		case strings.HasPrefix(d, "$JS."):
+			out = append(out, strings.TrimSuffix(d, ">")+"SCRATCH")
+		default:
+			out = append(out, strings.TrimSuffix(d, ">")+"b.k")
+		}
+	}
+	return append(out, "evt.other.x")
+}
+
+// ADR-0044: the fixed publish denies (PL-AUTH-006) and the allow list hold for answers too, whichever way the
+// message reached the responder.
+func TestResponsesHonourFixedDenies(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	pulsed := f.env.AppConn()
+	js, err := jetstream.New(pulsed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := streams.EnsureEvents(ctx, js, 1<<30, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	scratch, err := js.CreateStream(ctx, jetstream.StreamConfig{Name: "SCRATCH", Subjects: []string{"scratch.>"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := js.Publish(ctx, "scratch.a", []byte("seed")); err != nil {
+		t.Fatal(err)
+	}
+	count := func(name string) uint64 {
+		t.Helper()
+		s, err := js.Stream(ctx, name)
+		if err != nil {
+			t.Fatalf("stream %s: %v", name, err)
+		}
+		info, err := s.Info(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info.State.Msgs
+	}
+	scratchBefore, eventsBefore := count("SCRATCH"), count("EVENTS")
+	_ = scratch
+
+	create := func(name string, gs ...natsauth.Grant) (*Client, []byte) {
+		t.Helper()
+		c, creds, err := f.svc.Create(ctx, CreateInput{Name: name, Grants: gs}, admin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c, creds
+	}
+	_, rCreds := create("responder",
+		natsauth.Grant{Action: natsauth.ActReply, Subject: "svc.echo.>"},
+		natsauth.Grant{Action: natsauth.ActRequest, Subject: "svc.echo.self"},
+		natsauth.Grant{Action: natsauth.ActSubscribe, Subject: "svc.plain.>"})
+	q, qCreds := create("requester",
+		natsauth.Grant{Action: natsauth.ActRequest, Subject: "svc.echo.ping"},
+		natsauth.Grant{Action: natsauth.ActPublish, Subject: "svc.plain.x"})
+
+	eh, errs := errCollector()
+	rc, err := f.env.ConnectCreds(rCreds, eh, nats.CustomInboxPrefix("_INBOX_responder"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+	answer := func(m *nats.Msg) { _ = m.Respond([]byte("answer")) }
+	for _, s := range []string{"svc.echo.>", "svc.plain.>"} {
+		if _, err := rc.Subscribe(s, answer); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := rc.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	qeh, qerrs := errCollector()
+	qc, err := f.env.ConnectCreds(qCreds, qeh, nats.CustomInboxPrefix(q.InboxPrefix()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer qc.Close()
+
+	shapes := []struct {
+		name string
+		send func(reply string) error
+	}{
+		{"from another client", func(reply string) error { return qc.PublishRequest("svc.echo.ping", reply, nil) }},
+		{"from the responder", func(reply string) error { return rc.PublishRequest("svc.echo.self", reply, nil) }},
+		{"plain subscription", func(reply string) error { return qc.PublishRequest("svc.plain.x", reply, nil) }},
+	}
+	for _, target := range responseTargets(t) {
+		watch, err := pulsed.SubscribeSync(target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := pulsed.Flush(); err != nil {
+			t.Fatal(err)
+		}
+		for _, sh := range shapes {
+			for len(errs) > 0 {
+				<-errs
+			}
+			for len(qerrs) > 0 {
+				<-qerrs
+			}
+			if err := sh.send(target); err != nil {
+				t.Fatal(err)
+			}
+			// Reserved JetStream subjects are refused at the sender (nats-server >= 2.15.3); every other target is
+			// refused when the responder answers.
+			var violations <-chan error = errs
+			if strings.HasPrefix(target, "$JS.") {
+				violations = qerrs
+				if sh.name == "from the responder" {
+					violations = errs
+				}
+			}
+			expectViolation(t, violations, target)
+			if m, err := watch.NextMsg(100 * time.Millisecond); err == nil {
+				t.Fatalf("%s: %s: answer delivered: %q", target, sh.name, m.Data)
+			}
+		}
+		_ = watch.Unsubscribe()
+	}
+	if got := count("SCRATCH"); got != scratchBefore {
+		t.Fatalf("SCRATCH messages %d, want %d", got, scratchBefore)
+	}
+	if got := count("EVENTS"); got != eventsBefore {
+		t.Fatalf("EVENTS messages %d, want %d", got, eventsBefore)
+	}
+}
+
+// A client holding only read grants cannot name a reserved JetStream subject as the reply subject of its requests
+// (nats-server >= 2.15.3).
+func TestJetStreamReplySubjectsRefused(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	js, err := jetstream.New(f.env.AppConn())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := streams.EnsureEvents(ctx, js, 1<<30, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := js.CreateStream(ctx, jetstream.StreamConfig{Name: "SCRATCH", Subjects: []string{"scratch.>"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := js.Publish(ctx, "evt.test.seed", []byte("seed")); err != nil {
+		t.Fatal(err)
+	}
+	c, creds, err := f.svc.Create(ctx, CreateInput{Name: "reader", Grants: []natsauth.Grant{{Action: natsauth.ActSubscribe, Subject: "evt.test.>"}}}, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eh, errs := errCollector()
+	nc, err := f.env.ConnectCreds(creds, eh, nats.CustomInboxPrefix(c.InboxPrefix()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	requests := []string{
+		"$JS.API.INFO",
+		"$JS.API.STREAM.INFO.EVENTS",
+		"$JS.API.CONSUMER.CREATE.EVENTS.c1.evt.test.>",
+		"$JS.API.CONSUMER.INFO.EVENTS.c1",
+		"$JS.API.CONSUMER.MSG.NEXT.EVENTS.c1",
+		"$JS.API.DIRECT.GET.EVENTS.evt.test.seed",
+		"$JS.ACK.EVENTS.c1.1.1.1.1.0",
+	}
+	replies := []string{"$JS.API.STREAM.DELETE.SCRATCH", "$JS.API.STREAM.PURGE.SCRATCH", "$JS.API.INFO"}
+	for _, req := range requests {
+		for _, reply := range replies {
+			for len(errs) > 0 {
+				<-errs
+			}
+			if err := nc.PublishRequest(req, reply, nil); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err := <-errs:
+				if !strings.Contains(err.Error(), "Permissions Violation for Publish with Reply") {
+					t.Fatalf("%s reply %s: unexpected error %v", req, reply, err)
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatalf("%s reply %s: not refused", req, reply)
+			}
+		}
+	}
+	s, err := js.Stream(ctx, "SCRATCH")
+	if err != nil {
+		t.Fatalf("SCRATCH gone: %v", err)
+	}
+	if info, err := s.Info(ctx); err != nil || info.State.Msgs != 0 {
+		t.Fatalf("SCRATCH info: %v", err)
+	}
+	if _, err := js.Stream(ctx, "EVENTS"); err != nil {
+		t.Fatalf("EVENTS: %v", err)
+	}
+}
+
+// PL-AUTH-009: a responder reconnects with new allows when the set of clients allowed to request from it changes.
+func TestResponderReconnectsWhenRequestersChange(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	_, rCreds, err := f.svc.Create(ctx, CreateInput{Name: "responder", Grants: []natsauth.Grant{{Action: natsauth.ActReply, Subject: "svc.echo.>"}}}, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eh, errs := errCollector()
+	reconnected := make(chan struct{}, 4)
+	rc, err := f.env.ConnectCreds(rCreds, eh,
+		func(o *nats.Options) error {
+			o.AllowReconnect, o.MaxReconnect, o.ReconnectWait = true, -1, 100*time.Millisecond
+			return nil
+		},
+		nats.ReconnectHandler(func(*nats.Conn) { reconnected <- struct{}{} }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+	if _, err := rc.Subscribe("svc.echo.>", func(m *nats.Msg) { _ = m.Respond([]byte("answer")) }); err != nil {
+		t.Fatal(err)
+	}
+	waitReconnect := func(what string) {
+		t.Helper()
+		select {
+		case <-reconnected:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("responder did not reconnect after %s", what)
+		}
+		for len(errs) > 0 {
+			<-errs
+		}
+		if err := rc.Flush(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pulsed := f.env.AppConn()
+	probe := func(inbox string) bool { // true when the responder's answer to inbox goes out
+		t.Helper()
+		sub, err := pulsed.SubscribeSync(inbox)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = sub.Unsubscribe() }()
+		_ = pulsed.Flush()
+		if err := pulsed.PublishRequest("svc.echo.ping", inbox, nil); err != nil {
+			t.Fatal(err)
+		}
+		_, err = sub.NextMsg(time.Second)
+		return err == nil
+	}
+
+	q, _, err := f.svc.Create(ctx, CreateInput{Name: "requester", Grants: []natsauth.Grant{{Action: natsauth.ActRequest, Subject: "svc.echo.ping"}}}, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitReconnect("a requester was added")
+	if !probe(q.InboxPrefix() + ".x") {
+		t.Fatal("answer to the new requester's inbox was refused")
+	}
+	q, err = f.svc.UpdateGrants(ctx, q.ID, []natsauth.Grant{{Action: natsauth.ActRequest, Subject: "svc.other"}}, q.Version, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitReconnect("a requester lost its grant")
+	if probe(q.InboxPrefix() + ".x") {
+		t.Fatal("answer to a client without a matching grant went out")
+	}
+	expectViolation(t, errs, q.InboxPrefix()+".x")
 }
