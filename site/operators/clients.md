@@ -51,6 +51,10 @@ A `reply` grant lets a client subscribe to its subject and answer requests, with
 - The permissions change when the set of clients allowed to request from the responder changes (a requester is added,
   edited, revoked or expires). The responder then reconnects, as it does after any grant edit. It also reconnects once
   after upgrading to a release that includes this change.
+- The account definition grows with the number of responders times the number of clients allowed to request from them.
+  Pulse refuses an account update whose encoded size exceeds about 768 KiB (below the server's default 1 MiB
+  `max_payload`) and reports an error. In practice that is roughly 100 fully meshed clients that both request and
+  reply. Revoking a client is never blocked by this limit, because removing a client always shrinks the definition.
 
 ### Durable consumers
 

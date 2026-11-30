@@ -69,6 +69,18 @@ func expectViolation(t *testing.T, ch <-chan error, want string) {
 	}
 }
 
+// drain discards the async errors received so far.
+func drain(ch <-chan error) {
+	for {
+		select {
+		case err := <-ch:
+			_ = err
+		default:
+			return
+		}
+	}
+}
+
 func expectNoViolation(t *testing.T, ch <-chan error) {
 	t.Helper()
 	select {
@@ -205,6 +217,39 @@ func TestRevokeDisconnects(t *testing.T) {
 	_ = f.db.R().QueryRowContext(ctx, "SELECT COUNT(*) FROM audit WHERE action = 'client.revoke' AND target = ?", c.ID).Scan(&n)
 	if n != 1 {
 		t.Fatal("revoke not audited")
+	}
+}
+
+// The APP account JWT has a size limit; updates over it are refused with a clear error and revocation still works.
+func TestAccountJWTSizeGuard(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	grants := []natsauth.Grant{{Action: natsauth.ActReply, Subject: "svc.guard.>"}, {Action: natsauth.ActRequest, Subject: "svc.guard.>"}}
+	a, _, err := f.svc.Create(ctx, CreateInput{Name: "guard-a", Grants: grants}, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	size, err := f.svc.AppAccountJWT(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.svc.SetMaxAccountJWT(len(size) + 16)
+	_, _, err = f.svc.Create(ctx, CreateInput{Name: "guard-b", Grants: grants}, admin)
+	if !errors.Is(err, ErrAccountTooLarge) {
+		t.Fatalf("create over the limit: %v", err)
+	}
+	f.svc.SetMaxAccountJWT(len(size) - 1)
+	if _, err := f.svc.Sync(ctx, true); !errors.Is(err, ErrAccountTooLarge) {
+		t.Fatalf("sync over the limit: %v", err)
+	}
+	// Revocation shrinks the account, so it succeeds even while the desired JWT is over the limit.
+	f.svc.SetMaxAccountJWT(1)
+	if err := f.svc.Revoke(ctx, a.ID, admin); err != nil {
+		t.Fatalf("revoke over the limit: %v", err)
+	}
+	got, err := f.svc.Get(ctx, a.ID)
+	if err != nil || got.Status != StatusRevoked {
+		t.Fatalf("status after revoke: %v %v", got, err)
 	}
 }
 
@@ -548,18 +593,14 @@ func TestResponsesHonourFixedDenies(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, sh := range shapes {
-			for len(errs) > 0 {
-				_ = <-errs
-			}
-			for len(qerrs) > 0 {
-				_ = <-qerrs
-			}
+			drain(errs)
+			drain(qerrs)
 			if err := sh.send(target); err != nil {
 				t.Fatal(err)
 			}
 			// Reserved JetStream subjects are refused at the sender (nats-server >= 2.15.3); every other target is
 			// refused when the responder answers.
-			violations := (<-chan error)(errs)
+			violations := errs
 			if strings.HasPrefix(target, "$JS.") {
 				violations = qerrs
 				if sh.name == "from the responder" {
@@ -621,9 +662,7 @@ func TestJetStreamReplySubjectsRefused(t *testing.T) {
 	replies := []string{"$JS.API.STREAM.DELETE.SCRATCH", "$JS.API.STREAM.PURGE.SCRATCH", "$JS.API.INFO"}
 	for _, req := range requests {
 		for _, reply := range replies {
-			for len(errs) > 0 {
-				_ = <-errs
-			}
+			drain(errs)
 			if err := nc.PublishRequest(req, reply, nil); err != nil {
 				t.Fatal(err)
 			}
@@ -679,9 +718,7 @@ func TestResponderReconnectsWhenRequestersChange(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatalf("responder did not reconnect after %s", what)
 		}
-		for len(errs) > 0 {
-			_ = <-errs
-		}
+		drain(errs)
 		if err := rc.Flush(); err != nil {
 			t.Fatal(err)
 		}

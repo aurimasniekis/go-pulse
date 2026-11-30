@@ -34,12 +34,18 @@ const (
 	StatusExpired = "expired" // derived, never stored
 )
 
+// DefaultMaxAccountJWT is the largest encoded APP account JWT the service pushes. The JWT travels as one message to the
+// server, whose max_payload defaults to 1 MiB, so the limit leaves headroom below it.
+const DefaultMaxAccountJWT = 768 << 10
+
 // Errors.
 var (
-	ErrNotFound = errors.New("client not found")
-	ErrConflict = errors.New("client was modified concurrently")
-	ErrRevoked  = errors.New("client is revoked")
-	ErrInvalid  = errors.New("invalid client")
+	// ErrAccountTooLarge refuses an account update whose encoded JWT exceeds the push limit.
+	ErrAccountTooLarge = errors.New("APP account JWT exceeds the size limit; remove clients or reply grants")
+	ErrNotFound        = errors.New("client not found")
+	ErrConflict        = errors.New("client was modified concurrently")
+	ErrRevoked         = errors.New("client is revoked")
+	ErrInvalid         = errors.New("invalid client")
 	// ErrNotRevoked refuses deleting a client that is not revoked.
 	ErrNotRevoked = errors.New("revoke the client first")
 )
@@ -73,6 +79,8 @@ type Service struct {
 	now func() time.Time
 
 	pushMu sync.Mutex // serializes APP account pushes
+
+	maxJWT int // largest encoded APP account JWT to push; 0 means DefaultMaxAccountJWT
 }
 
 // New returns a client service. sys may be nil in tests that do not push.
@@ -290,7 +298,7 @@ func (s *Service) Revoke(ctx context.Context, id string, actor audit.Actor) erro
 	if err != nil {
 		return err
 	}
-	if err := s.push(ctx); err != nil {
+	if _, err := s.sync(ctx, true, true); err != nil {
 		return fmt.Errorf("client revoked in the database but the APP account push failed (retried by the sync loop): %w", err)
 	}
 	s.kickUser(ctx, c.UserKey)
@@ -472,13 +480,26 @@ func (s *Service) AppAccountJWT(ctx context.Context) (string, error) {
 }
 
 func (s *Service) push(ctx context.Context) error {
-	_, err := s.Sync(ctx, true)
+	_, err := s.sync(ctx, true, false)
 	return err
+}
+
+// SetMaxAccountJWT overrides the size limit for the encoded APP account JWT (0 restores the default).
+func (s *Service) SetMaxAccountJWT(n int) {
+	s.pushMu.Lock()
+	s.maxJWT = n
+	s.pushMu.Unlock()
 }
 
 // Sync pushes the APP account JWT when the resolver's copy is missing or differs from the database (PL-KEY-005).
 // With force it always pushes. It reports whether a push happened.
 func (s *Service) Sync(ctx context.Context, force bool) (bool, error) {
+	return s.sync(ctx, force, false)
+}
+
+// sync is Sync. shrinking skips the size guard for updates that remove a client (revocation): they never grow the
+// JWT, so the guard must not keep them from taking effect.
+func (s *Service) sync(ctx context.Context, force, shrinking bool) (bool, error) {
 	if s.sys == nil {
 		return false, errors.New("clients: no system connection")
 	}
@@ -487,6 +508,13 @@ func (s *Service) Sync(ctx context.Context, force bool) (bool, error) {
 	desired, err := s.AppAccountJWT(ctx)
 	if err != nil {
 		return false, err
+	}
+	limit := s.maxJWT
+	if limit <= 0 {
+		limit = DefaultMaxAccountJWT
+	}
+	if !shrinking && len(desired) > limit {
+		return false, fmt.Errorf("%w: %d bytes, limit %d", ErrAccountTooLarge, len(desired), limit)
 	}
 	if !force {
 		cur, err := s.sys.ClaimsLookup(ctx, s.ks.Pub(s.ks.AppAccount))
