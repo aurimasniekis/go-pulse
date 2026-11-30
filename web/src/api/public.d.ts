@@ -101,7 +101,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/states/keys": {
+    "/state-keys": {
         parameters: {
             query?: never;
             header?: never;

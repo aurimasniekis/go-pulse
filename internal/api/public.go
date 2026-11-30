@@ -30,7 +30,7 @@ func publicConfig(version string) huma.Config {
 	c.DocsPath = ""
 	c.SchemasPath = ""
 	c.OpenAPIPath = "/openapi"
-	c.Info.Description = "Token-authenticated HTTP ingress for tools that cannot speak NATS. Send `Authorization: Bearer pulse_…`."
+	c.Info.Description = "Token-authenticated HTTP ingress for tools that cannot speak NATS. Send `Authorization: Bearer pulse_…`. Exceptions that need no token: `GET /health` and `GET /state-keys` (public state signing keys)."
 	c.Components.SecuritySchemes = map[string]*huma.SecurityScheme{"bearer": {Type: "http", Scheme: "bearer"}}
 	return c
 }

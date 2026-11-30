@@ -85,7 +85,7 @@ first. The filter must be under `evt.>` when subscribing to `EVENTS`.
 | `MaxDeliver(n)` | Durable only: limit redeliveries (default unlimited). |
 | `OnError(fn)` | Receives handler errors, decode failures and consumer errors. Default: ignored. |
 | `StateKeys(keys...)` | Pin the public keys that verify state change events (`evt.pulse.state.>`). Every subscription verifies them; without keys they are dropped and `ErrStateKeysMissing` is reported once to `OnError`. Pin the new key before pulsed rotates (rotation keeps the old keys listed), or events signed with it are terminated and reported to OnError as ErrStateUnverified (wrapping statesig.ErrUnknownKey). |
-| `StateKeysFunc(fn)` | Keys from a function (for example `FetchStateKeys(ctx, nil, baseURL)`, which reads `GET /api/v1/states/keys` and needs no token); fetched at `Subscribe`, re-fetched only for an unknown key, at most once a minute. |
+| `StateKeysFunc(fn)` | Keys from a function (for example `FetchStateKeys(ctx, nil, baseURL)`, which reads `GET /api/v1/state-keys` and needs no token); fetched at `Subscribe`, re-fetched only for an unknown key, at most once a minute. |
 | `UnverifiedStateChanges()` | Opt out of verification, for tools that only inspect state change events. |
 | `FromStream(name)` | Subscribe to another stream than the client's default (the grant must name it). |
 

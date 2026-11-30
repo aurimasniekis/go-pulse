@@ -170,7 +170,7 @@ func TestFetchStateKeysNilClientHasTimeout(t *testing.T) {
 func TestFetchStateKeys(t *testing.T) {
 	s, _ := statesig.GenerateSigner()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/api/v1/states/keys" || r.Header.Get("Authorization") != "" {
+		if r.URL.Path != "/api/v1/state-keys" || r.Header.Get("Authorization") != "" {
 			http.Error(w, "no", http.StatusNotFound)
 			return
 		}

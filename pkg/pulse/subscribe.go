@@ -85,7 +85,7 @@ func FromStream(name string) SubOption { return func(o *subOptions) { o.stream =
 // StateKeys pins the public keys that verify state change events (see VerifyStateChange). Every Subscribe verifies
 // the messages on evt.pulse.state.> (and _sys.state.>) by default and delivers only those that verify; with no keys
 // configured they are dropped, and ErrStateKeysMissing is reported to OnError once. The keys are pulsed's, listed at
-// GET /api/v1/states/keys (public, no token; FetchStateKeys reads them). A remote client
+// GET /api/v1/state-keys (public, no token; FetchStateKeys reads them). A remote client
 // pins them once, at deploy time, instead of fetching them; a durable key list is the safest source,
 // since keys fetched over the network are only as trustworthy as that connection.
 // Pin the new key before pulsed rotates (rotation keeps the old keys listed), or events signed with it are terminated

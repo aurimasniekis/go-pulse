@@ -50,7 +50,7 @@ func registerStates(api huma.API, d *Deps) {
 // registerPublicStates adds the keys to the public API. They are public by design: no token (ADR-0045), so a remote
 // SDK client can verify state change events without any credential.
 func registerPublicStates(api huma.API, d *Deps) {
-	huma.Register(api, huma.Operation{OperationID: "public-list-state-keys", Method: http.MethodGet, Path: "/states/keys",
+	huma.Register(api, huma.Operation{OperationID: "public-list-state-keys", Method: http.MethodGet, Path: "/state-keys",
 		Summary: "State change signing keys (public)", Tags: []string{"states"},
 		Description: "No token is needed: these are public keys. " + stateKeysDescription}, stateKeysHandler(d))
 }

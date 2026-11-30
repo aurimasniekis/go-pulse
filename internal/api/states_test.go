@@ -146,7 +146,7 @@ func TestUnverifiedChangeEventsIgnored(t *testing.T) {
 	if err != nil || len(fetched) != 1 || fetched[0].ID != signer.Key().ID || string(fetched[0].Public) != string(signer.Key().Public) {
 		t.Fatalf("FetchStateKeys: %v %v", fetched, err)
 	}
-	resp0, err := http.Get(h.public.URL + PublicPrefix + "/states/keys")
+	resp0, err := http.Get(h.public.URL + PublicPrefix + "/state-keys")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -211,4 +211,26 @@ func unverifiedCount(t *testing.T, via string) float64 {
 		}
 	}
 	return 0
+}
+
+func TestPublicStateKeysEdgeCases(t *testing.T) {
+	h := newHarness(t)
+	url := h.public.URL + PublicPrefix + "/state-keys"
+	hdr := map[string]string{"X-Test-IP": "198.51.100.88", "Authorization": "Bearer garbage"}
+	// A garbage Authorization header is ignored and never counts as a failed login.
+	for range 10 {
+		if resp, out := do(t, "GET", url, "", hdr); resp.StatusCode != 200 {
+			t.Fatalf("garbage auth: %d %s", resp.StatusCode, out)
+		}
+	}
+	if resp, _ := do(t, "GET", h.public.URL+"/healthz", "", map[string]string{"X-Test-IP": "198.51.100.88"}); resp.StatusCode == http.StatusForbidden {
+		t.Fatal("garbage Authorization on the keys route fed the ban detector")
+	}
+	// No keys configured: an empty list, not null.
+	saved := h.deps.StateKeys
+	h.deps.StateKeys = nil
+	defer func() { h.deps.StateKeys = saved }()
+	if resp, out := do(t, "GET", url, "", nil); resp.StatusCode != 200 || !strings.Contains(out, `"keys":[]`) {
+		t.Fatalf("no keys: %d %s", resp.StatusCode, out)
+	}
 }

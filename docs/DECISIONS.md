@@ -682,7 +682,7 @@
 - **Context:** the keys that verify state change events were only at `GET /api/admin/v1/states/keys`, on the loopback
   admin listener behind an admin API token with `states.read`, a permission that also exposes every state value. A
   remote SDK client (which verifies by default since ADR-0043's amendment) had no way to fetch them.
-- **Decision:** `GET /api/v1/states/keys` on the public listener, **without authentication**. It returns the same
+- **Decision:** `GET /api/v1/state-keys` on the public listener, **without authentication**. It returns the same
   document as the admin route: `header` and `keys[]` with `id`, `algorithm` (Ed25519), `public_key` and `current`
   (the current key first, retired keys listed after it so history keeps verifying). Only public key material is ever
   in the response type. The existing public-listener protections apply (AOP, real-IP rules, bans, per-IP rate limit,
@@ -694,6 +694,10 @@
   coming from pulsed anyway; this discloses nothing secret and does not let anyone forge a signature. G-1 is
   unchanged. Trust in fetched keys is only as good as the TLS connection to the host, so pinning with
   `pulse.StateKeys` remains the safest source (ADR-0043 amendment).
+- **Always on:** the endpoint is not gated by `PULSE_STATES_PUBLIC`; that switch guards state values only. S6 (the
+  public state reads, `GET /api/v1/states/{name}`) must keep `/api/v1/state-keys` outside the read matrix. The route is
+  `/state-keys`, not under `/states/`, because `keys` is a valid state name and must not collide with
+  `GET /api/v1/states/{name}`. A garbage `Authorization` header is ignored: it gets 200 and does not feed the ban detector.
 - **Alternatives:** any valid token (credential for nothing); a new read-only token grant (more surface, same data);
   keeping the admin route only (SDK clients cannot use it).
 - **Consequences:** admin route unchanged. OpenAPI (public) regenerated; CHANGELOG, API and SDK docs updated.
