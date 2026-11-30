@@ -18,7 +18,7 @@
 
 | Area | Required layers |
 |---|---|
-| PL-KEY, PL-AUTH | U (generator tables, sealing, wrong key) + I (creds connect, AUTH.ERR, revoke → disconnect, restart persistence) |
+| PL-KEY, PL-AUTH | U (generator tables, sealing, wrong key) + I (creds connect, AUTH.ERR, revoke → disconnect, restart persistence) + I (responses limited to requester inboxes; fixed denies hold for responses; JetStream reply subjects refused; responders reconnect when their requesters change) |
 | PL-BUS, PL-ENV | U (subject grammar, envelope round trip, conformance vectors) + I (EVENTS ensure, dedupe, replay by time) |
 | PL-DB | U/I (pragmas on every connection, migrations, lock contention, prune) |
 | PL-EXP | Table-driven I tests for each read mode, cursor tampering, budgets |

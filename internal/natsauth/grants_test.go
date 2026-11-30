@@ -1,10 +1,15 @@
 package natsauth
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/nats-io/jwt/v2"
+	"github.com/nats-io/nkeys"
 )
 
 const cid = "01hzzabcdeabcdeabcdeabcdea"
@@ -52,7 +57,7 @@ func TestValidateGrant(t *testing.T) {
 func has(l jwt.StringList, s string) bool { return slices.Contains(l, s) }
 
 func TestPermissionsNoGrants(t *testing.T) {
-	p, err := Permissions(cid, nil)
+	p, err := Permissions(cid, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,11 +85,13 @@ func TestPermissionsByAction(t *testing.T) {
 		{Action: ActDurable, Subject: "evt.c.>", Name: "idx"},
 		{Action: ActReply, Subject: "svc.x"},
 		{Action: ActBlobs},
-	})
+	}, []string{InboxPrefix(cid), BridgeInboxPrefix})
 	if err != nil {
 		t.Fatal(err)
 	}
 	wantPub := []string{
+		"_INBOX_" + cid + ".>",
+		"_INBOX__bridge.>",
 		"evt.a.>",
 		"$JS.API.CONSUMER.CREATE.EVENTS.*.evt.b.>",
 		"$JS.API.DIRECT.GET.EVENTS.evt.b.>",
@@ -108,8 +115,8 @@ func TestPermissionsByAction(t *testing.T) {
 	if has(p.Pub.Allow, "$JS.API.CONSUMER.DELETE.EVENTS.*") {
 		t.Error("ephemeral grants must not delete arbitrary consumers")
 	}
-	if p.Resp == nil || p.Resp.MaxMsgs != 1 {
-		t.Error("reply grant without response permission")
+	if p.Resp != nil {
+		t.Error("reply grant set response permissions")
 	}
 	// Deterministic: same input, same output order.
 	q, _ := Permissions(cid, []Grant{
@@ -118,17 +125,17 @@ func TestPermissionsByAction(t *testing.T) {
 		{Action: ActDurable, Subject: "evt.c.>", Name: "idx"},
 		{Action: ActSubscribe, Subject: "evt.b.>"},
 		{Action: ActPublish, Subject: "evt.a.>"},
-	})
+	}, []string{BridgeInboxPrefix, InboxPrefix(cid)})
 	if !slices.Equal(p.Pub.Allow, q.Pub.Allow) || !slices.Equal(p.Sub.Allow, q.Sub.Allow) || !slices.Equal(p.Pub.Deny, q.Pub.Deny) {
 		t.Fatal("permissions depend on grant order")
 	}
 }
 
 func TestPermissionsRejectsBadInput(t *testing.T) {
-	if _, err := Permissions("BAD ID", nil); err == nil {
+	if _, err := Permissions("BAD ID", nil, nil); err == nil {
 		t.Fatal("bad client id accepted")
 	}
-	if _, err := Permissions(cid, []Grant{{Action: ActPublish, Subject: ">"}}); err == nil {
+	if _, err := Permissions(cid, []Grant{{Action: ActPublish, Subject: ">"}}, nil); err == nil {
 		t.Fatal("bad grant accepted")
 	}
 }
@@ -169,7 +176,7 @@ func TestSubsetAndAllows(t *testing.T) {
 // The state change events' subjects are reserved for pulsed (docs/design/states.md §5.6): every client's fixed publish
 // denies include them, whatever its grants, and publish/request/reply grants inside them are refused.
 func TestReservedStateEvents(t *testing.T) {
-	p, err := Permissions(cid, []Grant{{Action: ActPublish, Subject: "evt.>"}})
+	p, err := Permissions(cid, []Grant{{Action: ActPublish, Subject: "evt.>"}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,6 +211,170 @@ func TestReservedStateEvents(t *testing.T) {
 		"evt.>": false, "evt.pulse.>": false, "evt.pulse.stateful.x": false} {
 		if got := InsideReserved(s); got != want {
 			t.Errorf("InsideReserved(%q) = %v, want %v", s, got, want)
+		}
+	}
+}
+
+func TestOverlaps(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		want bool
+	}{
+		{"svc.x", "svc.x", true}, {"svc.x", "svc.y", false}, {"svc.*", "svc.x", true}, {"svc.x", "svc.*", true},
+		{"svc.>", "svc.x.y", true}, {"svc.x.y", "svc.>", true}, {"svc.>", "svc", false}, {"svc", "svc.>", false},
+		{"svc.>", "svc.*", true}, {"svc.*", "svc.>", true}, {"svc.*.a", "svc.b.*", true}, {"svc.*.a", "svc.b.c", false},
+		{"svc.*", "svc.x.y", false}, {"svc.x.y", "svc.*", false}, {"svc.>", "other.>", false}, {"*.x", "svc.>", true},
+		{"svc.a.>", "svc.*.b", true}, {"svc.a.>", "svc.b.>", false}, {"svc.x", "svc.x.y", false}, {">", "a", true},
+	} {
+		if got := Overlaps(c.a, c.b); got != c.want {
+			t.Errorf("Overlaps(%q, %q) = %v, want %v", c.a, c.b, got, c.want)
+		}
+		if got := Overlaps(c.b, c.a); got != c.want {
+			t.Errorf("Overlaps(%q, %q) = %v, want %v (symmetry)", c.b, c.a, got, c.want)
+		}
+	}
+}
+
+// allGrants is one grant of every action, reply included.
+var allGrants = []Grant{
+	{Action: ActPublish, Subject: "evt.a.>"},
+	{Action: ActSubscribe, Subject: "evt.b.>"},
+	{Action: ActRequest, Subject: "svc.q"},
+	{Action: ActReply, Subject: "svc.r"},
+	{Action: ActDurable, Subject: "evt.c.>", Name: "idx"},
+	{Action: ActBlobs},
+}
+
+// ADR-0044: generated permissions never enable dynamic response permissions, whatever the grants.
+func TestPermissionsNeverSetResponsePermissions(t *testing.T) {
+	for mask := 0; mask < 1<<len(allGrants); mask++ {
+		var gs []Grant
+		for i, g := range allGrants {
+			if mask&(1<<i) != 0 {
+				gs = append(gs, g)
+			}
+		}
+		scope := ClientScope{ClientID: cid, Grants: gs}
+		p, err := Permissions(cid, gs, ReplyTargets(scope, []ClientScope{scope}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Resp != nil {
+			t.Fatalf("grants %v: response permissions set", gs)
+		}
+	}
+}
+
+func TestReplyGrantTargets(t *testing.T) {
+	const r, q1, q2, q3, q4 = "responder01", "requester01", "publisher01", "wildcard001", "unrelated01"
+	responder := ClientScope{ClientID: r, Grants: []Grant{{Action: ActReply, Subject: "svc.weather.>"}, {Action: ActReply, Subject: "svc.time"}}}
+	clients := []ClientScope{
+		responder,
+		{ClientID: q1, Grants: []Grant{{Action: ActRequest, Subject: "svc.weather.today"}}},
+		{ClientID: q2, Grants: []Grant{{Action: ActPublish, Subject: "svc.time"}}},
+		{ClientID: q3, Grants: []Grant{{Action: ActRequest, Subject: "svc.*.today"}, {Action: ActRequest, Subject: "svc.>"}}},
+		{ClientID: q4, Grants: []Grant{
+			{Action: ActRequest, Subject: "svc.other"}, {Action: ActSubscribe, Subject: "svc.time"},
+			{Action: ActReply, Subject: "svc.weather.>"}, {Action: ActRequest, Subject: "svc.weather"},
+		}},
+	}
+	want := []string{BridgeInboxPrefix, InboxPrefix(q2), InboxPrefix(q1), InboxPrefix(q3)}
+	slices.Sort(want)
+	if got := ReplyTargets(responder, clients); !slices.Equal(got, want) {
+		t.Fatalf("targets %v, want %v", got, want)
+	}
+	// The responder's own request grant makes its own inbox a target; a requester missing from the list (revoked or
+	// expired clients are not in the spec) is not.
+	self := ClientScope{ClientID: r, Grants: append(slices.Clone(responder.Grants), Grant{Action: ActRequest, Subject: "svc.time"})}
+	if got := ReplyTargets(self, []ClientScope{self}); !slices.Equal(got, []string{BridgeInboxPrefix, InboxPrefix(r)}) {
+		t.Fatalf("self targets %v", got)
+	}
+	if got := ReplyTargets(clients[1], clients); got != nil {
+		t.Fatalf("client without reply grants has targets %v", got)
+	}
+
+	p, err := Permissions(r, responder.Grants, ReplyTargets(responder, clients))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPub := []string{"_INBOX__bridge.>", "_INBOX_" + q2 + ".>", "_INBOX_" + q1 + ".>", "_INBOX_" + q3 + ".>"}
+	slices.Sort(wantPub)
+	if !slices.Equal([]string(p.Pub.Allow), wantPub) {
+		t.Fatalf("pub allow %v, want %v", p.Pub.Allow, wantPub)
+	}
+	for _, bad := range []string{"_INBOX", "_INBOX.", "_INBOX_X", "evt.a", "_INBOX_" + r + ".>", "_INBOX__bridge.x"} {
+		if _, err := Permissions(r, responder.Grants, []string{bad}); err == nil {
+			t.Errorf("reply target %q accepted", bad)
+		}
+	}
+}
+
+// ADR-0044: no JWT pulsed generates carries response permissions.
+func TestGeneratedJWTsCarryNoResponsePermissions(t *testing.T) {
+	op, _ := nkeys.CreateOperator()
+	acct, _ := nkeys.CreateAccount()
+	signer, _ := nkeys.CreateAccount()
+	acctPub, _ := acct.PublicKey()
+	signerPub, _ := signer.PublicKey()
+	var spec AppAccountSpec
+	spec.SigningKey = signerPub
+	for i, id := range []string{"client000001", "client000002", "client000003"} {
+		sk, _ := nkeys.CreateAccount()
+		skPub, _ := sk.PublicKey()
+		spec.Clients = append(spec.Clients, ClientScope{ClientID: id, SigningKey: skPub, Grants: allGrants[i:]})
+	}
+	ac, err := AppAccountClaims(acctPub, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, err := EncodeAccount(ac, op)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec, err := jwt.DecodeAccountClaims(tok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scopes := 0
+	for k := range dec.SigningKeys {
+		s, ok := dec.SigningKeys.GetScope(k)
+		if !ok || s == nil {
+			continue
+		}
+		scopes++
+		if us, ok := s.(*jwt.UserScope); !ok || us.Template.Resp != nil {
+			t.Fatalf("scope %s carries response permissions", k)
+		}
+	}
+	if scopes != len(spec.Clients) {
+		t.Fatalf("%d scopes, want %d", scopes, len(spec.Clients))
+	}
+	iss, err := IssueClient("client000001", "c", acctPub, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, _ := nkeys.CreateUser()
+	userPub, _ := user.PublicKey()
+	plain, err := UserJWT(userPub, acctPub, signer, UserOptions{Name: "pulsed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	userTok := strings.SplitN(strings.SplitN(string(iss.Creds), "-----\n", 2)[1], "\n", 2)[0]
+	for name, tok := range map[string]string{"account": tok, "client": userTok, "pulsed": plain} {
+		parts := strings.Split(tok, ".")
+		if len(parts) != 3 {
+			t.Fatalf("%s: not a JWT", name)
+		}
+		body, err := base64.RawURLEncoding.DecodeString(parts[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]any
+		if err := json.Unmarshal(body, &m); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(body), `"resp"`) {
+			t.Fatalf("%s JWT carries response permissions: %s", name, body)
 		}
 	}
 }

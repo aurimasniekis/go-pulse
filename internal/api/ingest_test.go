@@ -10,6 +10,10 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
+
+	"github.com/aurimasniekis/go-pulse/internal/audit"
+	"github.com/aurimasniekis/go-pulse/internal/clients"
+	"github.com/aurimasniekis/go-pulse/internal/natsauth"
 )
 
 func (h *harness) token(t *testing.T, body string) string {
@@ -104,6 +108,24 @@ func TestIngest(t *testing.T) {
 	resp, out = do(t, "POST", pub+"/request/svc.echo", "ping", bearer(tok, nil))
 	if resp.StatusCode != http.StatusOK || out != "echo:ping" || resp.Header.Get("Content-Type") != "text/plain" {
 		t.Fatalf("request: %d %q %s", resp.StatusCode, out, resp.Header.Get("Content-Type"))
+	}
+	// A client with a reply grant answers bridge requests on the bridge's own inbox (ADR-0044).
+	c, creds, err := h.deps.Clients.Create(context.Background(), clients.CreateInput{Name: "svc", Grants: []natsauth.Grant{{Action: natsauth.ActReply, Subject: "svc.client"}}}, audit.Actor{Name: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc, err := h.env.ConnectCreds(creds, nats.CustomInboxPrefix(c.InboxPrefix()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rc.Close()
+	if _, err := rc.Subscribe("svc.client", func(m *nats.Msg) { _ = m.Respond(append([]byte("client:"), m.Data...)) }); err != nil {
+		t.Fatal(err)
+	}
+	_ = rc.Flush()
+	resp, out = do(t, "POST", pub+"/request/svc.client", "ping", bearer(tok, nil))
+	if resp.StatusCode != http.StatusOK || out != "client:ping" {
+		t.Fatalf("request to a client responder: %d %q", resp.StatusCode, out)
 	}
 	if resp, _ := do(t, "POST", pub+"/request/svc.none?timeout_ms=300", "ping", bearer(tok, nil)); resp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("no responders: %d", resp.StatusCode)

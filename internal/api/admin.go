@@ -48,6 +48,8 @@ type Deps struct {
 	Profile string
 	DB      *store.DB
 	NC      *nats.Conn
+	// Bridge is the request bridge's own APP connection, with natsauth.BridgeInboxPrefix as its inbox prefix (ADR-0044).
+	Bridge  *nats.Conn
 	JS      jetstream.JetStream
 	Sys     *sysapi.Client
 	Query   *query.Engine

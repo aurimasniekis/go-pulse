@@ -22,7 +22,8 @@ const (
 	ActSubscribe Action = "subscribe"
 	// ActRequest allows sending requests to Subject.
 	ActRequest Action = "request"
-	// ActReply allows serving requests on Subject (subscribe + respond to reply subjects).
+	// ActReply allows serving requests on Subject: subscribe, and answer the inboxes of clients allowed to request it
+	// and of the request bridge (ADR-0044).
 	ActReply Action = "reply"
 	// ActDurable allows a named durable consumer "<client-id>_<Name>" on Stream filtered to Subject.
 	ActDurable Action = "durable"
@@ -138,6 +139,58 @@ func ValidateClientID(id string) error {
 // InboxPrefix is the per-client inbox prefix (PL-SDK-007).
 func InboxPrefix(clientID string) string { return "_INBOX_" + clientID }
 
+// BridgeInboxPrefix is the inbox prefix of pulsed's HTTP request bridge connection (ADR-0044). Client IDs match
+// ^[a-z0-9]{6,32}$, so no client inbox can equal it.
+const BridgeInboxPrefix = "_INBOX__bridge"
+
+// ReplyTargets returns the inbox prefixes a client may answer (ADR-0044), sorted and de-duplicated: the inbox of every
+// client in clients (the client itself included) holding a publish or request grant that overlaps one of r's reply
+// grants, plus the request bridge's inbox. It returns nil when r has no reply grant. clients must hold only active,
+// unexpired clients.
+func ReplyTargets(r ClientScope, clients []ClientScope) []string {
+	var served []string
+	for _, g := range r.Grants {
+		if g.Action == ActReply {
+			served = append(served, g.Subject)
+		}
+	}
+	if len(served) == 0 {
+		return nil
+	}
+	out := []string{BridgeInboxPrefix}
+	for _, q := range clients {
+		if requestsAny(q.Grants, served) {
+			out = append(out, InboxPrefix(q.ClientID))
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// requestsAny reports whether grants hold a publish or request grant overlapping one of subjects. Publish grants count
+// because NATS does not tell a request from a publish with a reply subject.
+func requestsAny(grants []Grant, subjects []string) bool {
+	for _, g := range grants {
+		if g.Action != ActPublish && g.Action != ActRequest {
+			continue
+		}
+		for _, s := range subjects {
+			if Overlaps(g.Subject, s) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func validReplyTarget(t string) bool {
+	if t == BridgeInboxPrefix {
+		return true
+	}
+	id, ok := strings.CutPrefix(t, "_INBOX_")
+	return ok && ValidateClientID(id) == nil
+}
+
 // DurableName is the consumer name a durable grant allows.
 func DurableName(clientID, name string) string { return clientID + "_" + name }
 
@@ -194,16 +247,24 @@ func fixedPubDenies(streams []string, blobs bool) []string {
 	return d
 }
 
-// Permissions generates the NATS permissions for a client's grants. The output is deterministic (sorted, de-duplicated).
-func Permissions(clientID string, grants []Grant) (jwt.Permissions, error) {
+// Permissions generates the NATS permissions for a client's grants. replyTargets are the inbox prefixes the client may
+// answer (see ReplyTargets); each one becomes a publish allow for its subtree. Response permissions (allow_responses)
+// are never set, so the publish allow and deny lists govern every publish, responses included (ADR-0044). The output
+// is deterministic (sorted, de-duplicated).
+func Permissions(clientID string, grants []Grant, replyTargets []string) (jwt.Permissions, error) {
 	if err := ValidateClientID(clientID); err != nil {
 		return jwt.Permissions{}, err
 	}
 	var pub, sub []string
 	streams := map[string]bool{DefaultStream: true}
 	blobs := false
-	reply := false
 	sub = append(sub, InboxPrefix(clientID)+".>")
+	for _, t := range replyTargets {
+		if !validReplyTarget(t) {
+			return jwt.Permissions{}, fmt.Errorf("invalid reply target %q", t)
+		}
+		pub = append(pub, t+".>")
+	}
 	for _, g := range grants {
 		if err := g.Validate(); err != nil {
 			return jwt.Permissions{}, fmt.Errorf("grant %+v: %w", g, err)
@@ -213,7 +274,6 @@ func Permissions(clientID string, grants []Grant) (jwt.Permissions, error) {
 			pub = append(pub, g.Subject)
 		case ActReply:
 			sub = append(sub, g.Subject)
-			reply = true
 		case ActSubscribe:
 			s := g.stream()
 			streams[s] = true
@@ -269,9 +329,6 @@ func Permissions(clientID string, grants []Grant) (jwt.Permissions, error) {
 	perms := jwt.Permissions{
 		Pub: jwt.Permission{Allow: uniq(pub), Deny: uniq(fixedPubDenies(streamList, blobs))},
 		Sub: jwt.Permission{Allow: uniq(sub), Deny: []string{"$SYS.>", "$KV.>"}},
-	}
-	if reply {
-		perms.Resp = &jwt.ResponsePermission{MaxMsgs: 1, Expires: 0}
 	}
 	return perms, nil
 }
