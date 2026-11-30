@@ -20,6 +20,7 @@ import (
 	"github.com/oklog/ulid/v2"
 
 	"github.com/aurimasniekis/go-pulse/internal/audit"
+	"github.com/aurimasniekis/go-pulse/internal/config"
 	"github.com/aurimasniekis/go-pulse/internal/states/expr"
 	"github.com/aurimasniekis/go-pulse/internal/store"
 	"github.com/aurimasniekis/go-pulse/pkg/pulse/envelope"
@@ -160,11 +161,11 @@ type Limits struct {
 
 // Validate checks the ranges of design §5.5.
 func (l Limits) Validate() error {
-	if l.MaxStates < 1 || l.MaxStates > 16384 {
-		return errors.New("states: max states must be between 1 and 16384")
+	if l.MaxStates < 1 || l.MaxStates > config.StatesMaxCeiling {
+		return fmt.Errorf("states: max states must be between 1 and %d", config.StatesMaxCeiling)
 	}
-	if l.MaxWindows < 0 || l.MaxWindows > min(MaxWindowsPerState*l.MaxStates, 16384) {
-		return errors.New("states: max windows must be between 0 and 4 × max states (at most 16384)")
+	if l.MaxWindows < 0 || l.MaxWindows > min(MaxWindowsPerState*l.MaxStates, config.StatesMaxCeiling) {
+		return fmt.Errorf("states: max windows must be between 0 and 4 × max states (at most %d)", config.StatesMaxCeiling)
 	}
 	return nil
 }
@@ -188,13 +189,13 @@ func invalid(format string, a ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, a...))
 }
 
-// ValidateName checks the name grammar (§2) and the reserved pulse. prefix.
+// ValidateName checks the name grammar (§2) and the reserved pulse name and pulse. prefix.
 func ValidateName(n string) error {
 	if len(n) > MaxNameBytes || !nameRe.MatchString(n) {
 		return invalid("name must be 1–4 dot-separated tokens of [a-z0-9_-], at most %d bytes", MaxNameBytes)
 	}
-	if strings.HasPrefix(n, "pulse.") {
-		return invalid("names starting with pulse. are reserved")
+	if n == "pulse" || strings.HasPrefix(n, "pulse.") {
+		return invalid("the name pulse and names starting with pulse. are reserved")
 	}
 	return nil
 }
@@ -434,8 +435,8 @@ func (in *Input) auditDetails() map[string]any {
 }
 
 func windowRow(ctx context.Context, tx *sql.Tx, id string, w Window) error {
-	_, err := tx.ExecContext(ctx, "INSERT INTO state_windows(state_id, window, def_hash, width_ms, complete_from) VALUES (?, ?, ?, ?, 0)",
-		id, w.Name, w.Hash(), w.WidthMS())
+	_, err := tx.ExecContext(ctx, "INSERT INTO state_windows(state_id, window, def_hash, width_ms, complete_from) VALUES (?, ?, ?, ?, ?)",
+		id, w.Name, w.Hash(), w.WidthMS(), CompleteFromPending)
 	return err
 }
 
@@ -564,6 +565,7 @@ func (s *Service) Update(ctx context.Context, id string, in Input, actor audit.A
 		}
 		// A cleared state reports the initial value, so a new initial is a value change.
 		if !cur.Current.Active && string(cur.Current.Value) != string(in.Initial) {
+			// TODO(S4): engine-owned write (design §5.2), see Reset.
 			if _, err := tx.ExecContext(ctx, "UPDATE state_values SET value = ?, changed_at = ?, revision = revision + 1 WHERE state_id = ?",
 				string(in.Initial), now, id); err != nil {
 				return err
@@ -612,8 +614,12 @@ func (s *Service) Reset(ctx context.Context, id string, actor audit.Actor) (*Sta
 			return err
 		}
 		if active == 1 || value != initial {
-			if _, err := tx.ExecContext(ctx, `UPDATE state_values SET active = 0, value = ?, since = CASE WHEN active = 1 THEN ? ELSE since END,
-				changed_at = ?, expires_at = NULL, revision = revision + 1 WHERE state_id = ?`, initial, now, now, id); err != nil {
+			// TODO(S4): this and the initial-value write in Update write state_values directly with the wall clock; the
+			// engine must own these writes (flush the pending window first, stream time) per design §5.2.
+			// changed_at moves only when the value does, not when only active changes.
+			if _, err := tx.ExecContext(ctx, `UPDATE state_values SET active = 0, since = CASE WHEN active = 1 THEN ? ELSE since END,
+				changed_at = CASE WHEN value != ? THEN ? ELSE changed_at END, value = ?, expires_at = NULL, revision = revision + 1 WHERE state_id = ?`,
+				now, initial, now, initial, id); err != nil {
 				return err
 			}
 		}

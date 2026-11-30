@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -108,14 +109,15 @@ func TestValidation(t *testing.T) {
 	bigInitial := json.RawMessage(`"` + strings.Repeat("x", 4100) + `"`)
 	win := func(w Window) func(*Input) { return func(in *Input) { in.Windows = []Window{w} } }
 	cases := map[string]func(*Input){
-		"empty name":  func(in *Input) { in.Name = "" },
-		"uppercase":   func(in *Input) { in.Name = "Car.Driving" },
-		"five tokens": func(in *Input) { in.Name = "a.b.c.d.e" },
-		"empty token": func(in *Input) { in.Name = "a..b" },
-		"too long":    func(in *Input) { in.Name = long },
-		"reserved":    func(in *Input) { in.Name = "pulse.up" },
-		"description": func(in *Input) { in.Description = strings.Repeat("d", 513) },
-		"no filters":  func(in *Input) { in.Filters = nil },
+		"empty name":    func(in *Input) { in.Name = "" },
+		"uppercase":     func(in *Input) { in.Name = "Car.Driving" },
+		"five tokens":   func(in *Input) { in.Name = "a.b.c.d.e" },
+		"empty token":   func(in *Input) { in.Name = "a..b" },
+		"too long":      func(in *Input) { in.Name = long },
+		"reserved":      func(in *Input) { in.Name = "pulse.up" },
+		"reserved bare": func(in *Input) { in.Name = "pulse" },
+		"description":   func(in *Input) { in.Description = strings.Repeat("d", 513) },
+		"no filters":    func(in *Input) { in.Filters = nil },
 		"nine filters": func(in *Input) {
 			in.Filters = []string{"evt.a.1", "evt.a.2", "evt.a.3", "evt.a.4", "evt.a.5", "evt.a.6", "evt.a.7", "evt.a.8", "evt.a.9"}
 		},
@@ -391,6 +393,24 @@ func TestUpdateInitialWhileCleared(t *testing.T) {
 	}
 }
 
+func TestResetKeepsChangedAtWhenOnlyActiveChanges(t *testing.T) {
+	ctx := context.Background()
+	s, db := newSvc(t, defaults)
+	in := def("car.parked")
+	in.Initial = json.RawMessage("0")
+	st, _ := s.Create(ctx, in, admin)
+	if err := db.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "UPDATE state_values SET active = 1, value = '0', changed_at = 5 WHERE state_id = ?", st.ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Reset(ctx, st.ID, admin)
+	if err != nil || got.Current.Active || got.Current.ChangedAt.UnixMilli() != 5 {
+		t.Fatalf("%+v %v", got.Current, err)
+	}
+}
+
 func TestReset(t *testing.T) {
 	ctx := context.Background()
 	s, db := newSvc(t, defaults)
@@ -466,6 +486,67 @@ func TestAudit(t *testing.T) {
 	}
 	if d := byAction["state.delete"].Details; d["name"] != "car.driving" {
 		t.Errorf("delete details %v", d)
+	}
+}
+
+func TestNonFiniteBuckets(t *testing.T) {
+	ctx := context.Background()
+	s, db := newSvc(t, defaults)
+	in := def("nf")
+	in.Windows = []Window{{Name: "x", DurationSeconds: 600, Key: "k"}}
+	st, _ := s.Create(ctx, in, admin)
+	f := func(v float64) *float64 { return &v }
+	add := func(b Bucket) error {
+		return db.Write(ctx, func(tx *sql.Tx) error { return AddToBucket(ctx, tx, st.ID, "x", b) })
+	}
+	if err := add(Bucket{Bucket: 1, Count: 1, Sum: 1e308, Min: f(1e308), Max: f(1e308)}); err != nil {
+		t.Fatal(err)
+	}
+	for name, b := range map[string]Bucket{
+		"nan":      {Bucket: 2, Count: 1, Sum: math.NaN()},
+		"nan min":  {Bucket: 2, Count: 1, Min: f(math.NaN())},
+		"inf max":  {Bucket: 2, Count: 1, Max: f(math.Inf(1))},
+		"overflow": {Bucket: 1, Count: 1, Sum: 1e308},
+		"inf":      {Bucket: 3, Count: 1, Sum: math.Inf(1)},
+		"-inf":     {Bucket: 3, Count: 1, Sum: math.Inf(-1)},
+	} {
+		if err := add(b); !errors.Is(err, ErrNonFinite) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// The transaction stays usable after a refusal.
+	if err := db.Write(ctx, func(tx *sql.Tx) error {
+		if err := AddToBucket(ctx, tx, st.ID, "x", Bucket{Bucket: 1, Sum: math.Inf(1)}); !errors.Is(err, ErrNonFinite) {
+			return fmt.Errorf("got %w", err)
+		}
+		return AddToBucket(ctx, tx, st.ID, "x", Bucket{Bucket: 4, Count: 1, Sum: 2})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	bs, _ := s.Buckets(ctx, st.ID, "x")
+	if len(bs) != 2 || bs[0].Sum != 1e308 || bs[1].Bucket != 4 {
+		t.Errorf("%+v", bs)
+	}
+}
+
+func TestWindowCompleteFromPending(t *testing.T) {
+	ctx := context.Background()
+	s, _ := newSvc(t, defaults)
+	in := def("cf")
+	in.Windows = []Window{{Name: "x", DurationSeconds: 600, Key: "k"}}
+	st, _ := s.Create(ctx, in, admin)
+	ws, err := s.Windows(ctx, st.ID)
+	if err != nil || len(ws) != 1 || ws[0].CompleteFrom != CompleteFromPending || !ws[0].Pending() {
+		t.Fatalf("%+v %v", ws, err)
+	}
+	in.Windows = append(in.Windows, Window{Name: "y", DurationSeconds: 600, Key: "k"})
+	in.Version = st.Version
+	st, err = s.Update(ctx, st.ID, in, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ws, _ = s.Windows(ctx, st.ID); len(ws) != 2 || !ws[1].Pending() {
+		t.Fatalf("%+v", ws)
 	}
 }
 
