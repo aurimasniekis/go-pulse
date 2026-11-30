@@ -67,6 +67,7 @@ func (a *App) setupObservability(ctx context.Context, cfg *config.Config, deps *
 		TailSessions:  a.Tail.Active,
 		ActiveBans:    a.Bans.ActiveCount,
 		AlertsFiring:  func() map[string]int { return a.Alerts.Firing(a.loopCtx) }, //nolint:contextcheck // scrape-time read
+		States:        a.StateEng.Gauges,
 		Certs: func() []metrics.CertExpiry {
 			var out []metrics.CertExpiry
 			for _, c := range certs() {

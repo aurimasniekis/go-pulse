@@ -32,6 +32,7 @@ import (
 	"github.com/aurimasniekis/go-pulse/internal/outbound"
 	"github.com/aurimasniekis/go-pulse/internal/query"
 	"github.com/aurimasniekis/go-pulse/internal/rollup"
+	"github.com/aurimasniekis/go-pulse/internal/states"
 	"github.com/aurimasniekis/go-pulse/internal/store"
 	"github.com/aurimasniekis/go-pulse/internal/streams"
 	"github.com/aurimasniekis/go-pulse/internal/sysapi"
@@ -56,6 +57,8 @@ type App struct {
 	Query    *query.Engine
 	Tail     *tail.Manager
 	Rollup   *rollup.Engine
+	States   *states.Service
+	StateEng *states.Engine
 	Outbound *outbound.Service
 	Bans     *ban.Service
 
@@ -162,6 +165,22 @@ func Start(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 	go func() {
 		defer a.wg.Done()
 		a.Rollup.Run(a.loopCtx) //nolint:contextcheck // runs until Close; flushes on exit
+	}()
+	limits := states.Limits{MaxStates: cfg.StatesMax, MaxWindows: cfg.StatesMaxWindows, Public: cfg.StatesPublic}
+	if limits.MaxStates == 0 { // a configuration built in code rather than loaded (tests): the defaults
+		limits.MaxStates, limits.MaxWindows = config.StatesMaxDefault, config.StatesMaxWindowsDefault
+	}
+	a.States, err = states.New(a.DB, limits)
+	if err != nil {
+		return nil, err
+	}
+	a.StateEng = states.NewEngine(a.States, a.JS, a.AppConn, states.EngineOptions{Log: log})
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		if err := a.StateEng.Run(a.loopCtx); err != nil && !errors.Is(err, context.Canceled) { //nolint:contextcheck // runs until Close; commits on exit
+			log.Error("states engine", "err", err)
+		}
 	}()
 	a.Outbound, err = outbound.New(a.DB, a.JS, cfg.MasterKey, outbound.Options{Allow: cfg.OutboundAllow, Version: Version, Log: log})
 	if err != nil {

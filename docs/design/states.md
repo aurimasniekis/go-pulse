@@ -126,7 +126,9 @@ CREATE TABLE state_values (
   last_error      TEXT,                        -- <= 256 bytes, never payload contents
   last_error_at   INTEGER,
   revision        INTEGER NOT NULL DEFAULT 0,  -- +1 per committed change of active/value
-  published_rev   INTEGER NOT NULL DEFAULT 0   -- last revision published to EVENTS (§5.6)
+  published_rev   INTEGER NOT NULL DEFAULT 0,  -- last revision published to EVENTS (§5.6)
+  cause           TEXT NOT NULL DEFAULT ''     -- cause of the last change (§5.6); migration 0012, added by S4 so a
+                                               -- change event republished after a restart carries it
 );
 
 CREATE TABLE state_engine (                    -- one row: the shared consumer's checkpoint
@@ -141,7 +143,9 @@ CREATE TABLE state_windows (
   window      TEXT NOT NULL,                   -- window name, ^[a-z][a-z0-9_]{0,31}$
   def_hash    TEXT NOT NULL,                   -- sha256 of the window definition; a change triggers a rebuild
   width_ms    INTEGER NOT NULL,                -- bucket width = duration / 60
-  complete_from INTEGER NOT NULL,              -- ms stream time from which buckets are complete (partial before)
+  complete_from INTEGER NOT NULL,              -- ms stream time from which buckets are complete (partial before);
+                                               -- -1 = backfill pending (new or rebuilt window): partial, never
+                                               -- "complete since the epoch" (§5.2)
   overflow    INTEGER NOT NULL DEFAULT 0,      -- distinct keys evicted (cap reached)
   PRIMARY KEY (state_id, window)
 ) STRICT, WITHOUT ROWID;
@@ -527,7 +531,8 @@ An operator can also trigger a backfill from the admin API (§7).
   (a boolean, a small document) use a few KiB, so real use is far lower. Raising either limit needs a matching memory
   budget: the operator guide gives the per-state and per-window figures, and the engine reports its live estimate in
   `pulse_state_memory_bytes` (values, snapshot, programs) and `pulse_state_window_memory_bytes`.
-- **Lag:** `pulse_state_lag_messages` (stream last sequence − checkpoint, sampled at scrape) shows whether the engine
+- **Lag:** `pulse_state_lag_messages` (the filtered consumer's `num_pending`, sampled at scrape, the same measure
+  as "caught up" in §5.2; the stream's last sequence minus the checkpoint would count unrelated subjects) shows whether the engine
   keeps up; the expected rate is personal (tens of events per second).
 - **Shutdown:** flush the window and stop within PL-OPS-010's 20 s.
 
@@ -737,6 +742,32 @@ cancels a queued or running catch-up for the same state and starts again.
 Why 7 days: it covers "today/this week" questions; with 60 buckets the width stays ≤ 3 h, and a 7-day catch-up stays
 within the backfill cap for personal event rates (≈ 0.3 events/s on the state's filters). Longer horizons are rollup
 territory (Q16).
+
+
+### 5.8 Engine implementation notes (S4)
+
+Details the engine settled while implementing §5.1–§5.6; none relaxes a requirement.
+
+- **TTL is deterministic.** An expiry clears the state at its `expires_at` (stream time + TTL), as `since` and
+  `changed_at`, whether the sweeper commits it, a read applies it on the fly, or a later event of the state notices it
+  first (an event whose stream time is past the expiry clears the state before its rules run). So replaying a backlog,
+  where the sweeper waits until the engine has caught up, gives the same values as live processing.
+- **Disabled states are frozen**, TTL included: neither the sweeper nor reads expire them.
+- **No enabled state:** no consumer runs and the checkpoint moves to the stream's end, as on a first start, so a state
+  created later does not begin with a replay of everything published meanwhile.
+- **Republishing without duplicates:** before republishing a state whose `published_rev < revision` at start, the
+  engine reads the last stored message on its change subject; if its `Nats-Msg-Id` is that revision's, the event is
+  already stored and only the record is written. This also holds after JetStream's 2-minute de-duplication window.
+- **Definition changes before S5:** a cleared state whose `initial` changed reports the new initial value through the
+  engine's commit (cause `backfill`); the S5 backfill replaces this with a real re-derivation.
+- **`last_error`:** the first line of the message, quoted strings replaced by `"…"`, and every string or number of the
+  event's payload, headers and previous value removed (expr-lang prints some runtime values unquoted).
+- **Reserved subjects:** the dashboard's admin publish refuses `evt.pulse.state.>` too (403), like HTTP publish and
+  the request bridge. Grant checks run on create and update, not when NATS permissions are generated, so a grant
+  stored before the reservation cannot block the account push; the fixed deny makes it inert.
+- **Seams left for S4W and S5:** windows read as empty and `partial` until S4W adds buckets (with `ErrNonFinite` as an
+  evaluation error of that state); "checkpoint ahead of the stream" and definition changes call the backfill seam, which
+  only logs until S5.
 
 ## 6. Read API (public listener)
 

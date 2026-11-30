@@ -1,0 +1,100 @@
+package states
+
+import (
+	"encoding/json"
+	"maps"
+	"time"
+
+	"github.com/aurimasniekis/go-pulse/internal/store"
+)
+
+// Entry is a state's committed value as readers see it (design §6). Reads never touch SQLite or NATS: they are
+// answered from the engine's in-memory snapshot, swapped after each commit.
+type Entry struct {
+	ID          string
+	Name        string
+	Active      bool
+	Value       json.RawMessage
+	Since       time.Time
+	ChangedAt   time.Time
+	ExpiresAt   time.Time
+	Enabled     bool
+	Visibility  string
+	PublicTimes bool
+	Initial     json.RawMessage
+	Revision    int64
+}
+
+// At returns the entry as of now, applying an expiry the sweeper has not committed yet (§5.5: reads apply expiry on
+// the fly, so a late sweep is never visible). The result matches what the sweep will commit. A disabled state keeps
+// its value (§4), so neither applies to it.
+func (en Entry) At(now time.Time) Entry {
+	if en.Enabled && en.Active && !en.ExpiresAt.IsZero() && !now.Before(en.ExpiresAt) {
+		if string(en.Value) != string(en.Initial) {
+			en.ChangedAt = en.ExpiresAt
+		}
+		en.Active, en.Value, en.Since, en.ExpiresAt = false, en.Initial, en.ExpiresAt, time.Time{}
+	}
+	return en
+}
+
+type snapshot struct {
+	byName map[string]*Entry
+	byID   map[string]*Entry
+}
+
+// Lookup returns the committed state with that name, with expiry applied at the wall clock.
+func (e *Engine) Lookup(name string) (Entry, bool) {
+	en, ok := e.snap.Load().byName[name]
+	if !ok {
+		return Entry{}, false
+	}
+	return en.At(e.o.Now()), true
+}
+
+// Entries returns every committed state (unordered), with expiry applied.
+func (e *Engine) Entries() []Entry {
+	s := e.snap.Load()
+	now := e.o.Now()
+	out := make([]Entry, 0, len(s.byID))
+	for _, en := range s.byID {
+		out = append(out, en.At(now))
+	}
+	return out
+}
+
+func (e *Engine) entry(d *stateDef, v *val) *Entry {
+	return &Entry{ID: d.st.ID, Name: d.st.Name, Active: v.active, Value: json.RawMessage(v.value), Since: store.FromMs(v.since),
+		ChangedAt: store.FromMs(v.changedAt), ExpiresAt: store.FromMs(v.expiresAt), Enabled: d.st.Enabled,
+		Visibility: d.st.Visibility, PublicTimes: d.st.PublicTimes, Initial: json.RawMessage(d.initial), Revision: v.revision}
+}
+
+// rebuildSnapshot builds the snapshot from every committed value (start, definition changes).
+func (e *Engine) rebuildSnapshot() {
+	s := &snapshot{byName: make(map[string]*Entry, len(e.defs)), byID: make(map[string]*Entry, len(e.defs))}
+	for id, d := range e.defs {
+		if v := e.vals[id]; v != nil {
+			en := e.entry(d, v)
+			s.byName[en.Name], s.byID[id] = en, en
+		}
+	}
+	e.snap.Store(s)
+}
+
+// updateSnapshot replaces the entries of the committed states ids.
+func (e *Engine) updateSnapshot(ids []string) {
+	old := e.snap.Load()
+	s := &snapshot{byName: maps.Clone(old.byName), byID: maps.Clone(old.byID)}
+	for _, id := range ids {
+		d, v := e.defs[id], e.vals[id]
+		if d == nil || v == nil {
+			continue
+		}
+		if prev := s.byID[id]; prev != nil && prev.Name != d.st.Name {
+			delete(s.byName, prev.Name)
+		}
+		en := e.entry(d, v)
+		s.byName[en.Name], s.byID[id] = en, en
+	}
+	e.snap.Store(s)
+}

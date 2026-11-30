@@ -27,6 +27,13 @@ type Sources struct {
 	ActiveBans    func() int
 	AlertsFiring  func() map[string]int // by severity
 	Certs         func() []CertExpiry
+	States        func() StatesGauges
+}
+
+// StatesGauges are the States engine's scrape-time gauges.
+type StatesGauges struct {
+	ByVisibility map[string]int // states by visibility (protected, public)
+	Lag          uint64         // messages matching the engine's filters not processed yet
 }
 
 // Collector exports gauges from Sources. NATS data is cached for a few seconds so concurrent scrapes share requests.
@@ -97,13 +104,15 @@ var (
 	dStreamMsgs   = d("pulse_stream_messages", "Messages in the stream.", "stream")
 	dStreamCons   = d("pulse_stream_consumers", "Consumers on the stream.", "stream")
 	dStreamFirst  = d("pulse_stream_first_timestamp_seconds", "Timestamp of the oldest message (retention horizon).", "stream")
+	dStates       = d("pulse_states", "States, by visibility.", "visibility")
+	dStateLag     = d("pulse_state_lag_messages", "Messages matching the States engine's filters that it has not processed yet (its consumer's num_pending).")
 )
 
 // Describe implements prometheus.Collector (unchecked: label sets depend on runtime data).
 func (c *Collector) Describe(ch chan<- *prometheus.Desc) {
 	for _, x := range []*prometheus.Desc{dBuild, dNATSConn, dTail, dBans, dAlerts, dCert, dNATSUp, dNATSConns, dNATSTotConns,
 		dNATSSubs, dNATSInMsgs, dNATSOutMsgs, dNATSInBytes, dNATSOutBytes, dNATSSlow, dNATSMem, dNATSCPU, dJSStore, dJSStoreMax,
-		dJSMem, dJSStreams, dJSConsumers, dJSMsgs, dJSAPI, dJSAPIErr, dStreamBytes, dStreamMax, dStreamMsgs, dStreamCons, dStreamFirst} {
+		dJSMem, dJSStreams, dJSConsumers, dJSMsgs, dJSAPI, dJSAPIErr, dStreamBytes, dStreamMax, dStreamMsgs, dStreamCons, dStreamFirst, dStates, dStateLag} {
 		ch <- x
 	}
 }
@@ -178,6 +187,13 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 		for _, ce := range s.Certs() {
 			gauge(ch, dCert, float64(ce.NotAfter.Unix()), ce.Name)
 		}
+	}
+	if s.States != nil {
+		g := s.States()
+		for _, v := range []string{"protected", "public"} {
+			gauge(ch, dStates, float64(g.ByVisibility[v]), v)
+		}
+		gauge(ch, dStateLag, float64(g.Lag))
 	}
 	if s.Sys == nil && s.JS == nil {
 		return

@@ -55,6 +55,16 @@ var (
 		Help: "ACME issue/renew attempts, by result (ok, error)."}, []string{"result"})
 	StateEvalSlow = f.NewCounter(prometheus.CounterOpts{Name: "pulse_state_eval_slow_total",
 		Help: "State expression evaluations that took longer than 25 ms."})
+	StateEvents = f.NewCounter(prometheus.CounterOpts{Name: "pulse_state_events_total",
+		Help: "Events the States engine evaluated (events matching at least one state's filters)."})
+	StateChanges = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_state_changes_total",
+		Help: "Committed state changes (active or value), by cause (event, tick, ttl, reset, backfill)."}, []string{"cause"})
+	StateEvalErrors = f.NewCounter(prometheus.CounterOpts{Name: "pulse_state_eval_errors_total",
+		Help: "State evaluations that failed (expression errors, limits, values that are not valid); the state is left unchanged."})
+	StateChangeEvents = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_state_change_events_total",
+		Help: "State change events published into EVENTS, by result (published, duplicate, error)."}, []string{"result"})
+	StateChangeEventsCoalesced = f.NewCounter(prometheus.CounterOpts{Name: "pulse_state_change_events_coalesced_total",
+		Help: "State changes not published as their own change event because a newer change of the same state replaced them (at most one per state per second)."})
 	StateEvalAborted = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_state_eval_aborted_total",
 		Help: "State expression evaluations stopped by a limit, by reason (cost: the deterministic cost budget; deadline: the 40 ms backstop)."}, []string{"reason"})
 )

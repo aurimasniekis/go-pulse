@@ -27,6 +27,13 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   `PULSE_STATES_MAX` (maximum number of states, default 4096, 1 to 16384), `PULSE_STATES_MAX_WINDOWS` (windows in
   total, default 1024, at most 4 per state) and `PULSE_STATES_PUBLIC` (allow public states, default false). Lowering a
   limit never deletes anything; it only blocks creating more.
+- Groundwork for States (not reachable yet): the evaluation engine now runs inside pulsed. With no states defined it
+  reads nothing. It evaluates states from one ordered consumer on `EVENTS`, commits values with its checkpoint, and
+  applies TTLs. Each change is announced on `_sys.state.<name>` and, for states with change events on, stored as an
+  event `evt.pulse.state.changed.<name>` (type `pulse.state.changed.v1`, at most one per state per second). Database
+  migration 0012 adds the cause of a state's last change. New metrics: `pulse_states`, `pulse_state_events_total`,
+  `pulse_state_changes_total{cause}`, `pulse_state_eval_errors_total`, `pulse_state_lag_messages`,
+  `pulse_state_change_events_total{result}` and `pulse_state_change_events_coalesced_total`.
 
 ### Changed
 - Subjects under `evt.pulse.state.>` are reserved for pulsed, which will publish state change events there once

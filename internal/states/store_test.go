@@ -375,75 +375,6 @@ func TestUpdateVersionAndWindows(t *testing.T) {
 	}
 }
 
-func TestUpdateInitialWhileCleared(t *testing.T) {
-	ctx := context.Background()
-	s, _ := newSvc(t, defaults)
-	in := def("n")
-	in.Initial = json.RawMessage("0")
-	st, _ := s.Create(ctx, in, admin)
-	in.Initial, in.Version = json.RawMessage("1"), st.Version
-	got, err := s.Update(ctx, st.ID, in, admin)
-	if err != nil || string(got.Current.Value) != "1" || got.Current.Revision != 1 {
-		t.Fatalf("%+v %v", got.Current, err)
-	}
-	in.Version = got.Version
-	same, _ := s.Update(ctx, st.ID, in, admin)
-	if same.Current.Revision != 1 {
-		t.Fatalf("revision bumped without a value change: %d", same.Current.Revision)
-	}
-}
-
-func TestResetKeepsChangedAtWhenOnlyActiveChanges(t *testing.T) {
-	ctx := context.Background()
-	s, db := newSvc(t, defaults)
-	in := def("car.parked")
-	in.Initial = json.RawMessage("0")
-	st, _ := s.Create(ctx, in, admin)
-	if err := db.Write(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, "UPDATE state_values SET active = 1, value = '0', changed_at = 5 WHERE state_id = ?", st.ID)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	got, err := s.Reset(ctx, st.ID, admin)
-	if err != nil || got.Current.Active || got.Current.ChangedAt.UnixMilli() != 5 {
-		t.Fatalf("%+v %v", got.Current, err)
-	}
-}
-
-func TestReset(t *testing.T) {
-	ctx := context.Background()
-	s, db := newSvc(t, defaults)
-	in := def("car.driving")
-	in.Initial = json.RawMessage(`{"driving":false}`)
-	st, _ := s.Create(ctx, in, admin)
-	if _, err := db.R().Exec("SELECT 1"); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Write(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE state_values SET active = 1, value = '{"driving":true}', since = 5, changed_at = 5, expires_at = 99, revision = 3
-			WHERE state_id = ?`, st.ID)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	got, err := s.Reset(ctx, st.ID, admin)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := got.Current
-	if c.Active || string(c.Value) != `{"driving":false}` || !c.ExpiresAt.IsZero() || c.Revision != 4 || c.Since.IsZero() {
-		t.Fatalf("%+v", c)
-	}
-	again, _ := s.Reset(ctx, st.ID, admin)
-	if again.Current.Revision != 4 {
-		t.Fatalf("reset of a cleared state changed it: %+v", again.Current)
-	}
-	if _, err := s.Reset(ctx, "missing", admin); !errors.Is(err, ErrNotFound) {
-		t.Fatal(err)
-	}
-}
-
 func TestAudit(t *testing.T) {
 	ctx := context.Background()
 	s, db := newSvc(t, defaults)
@@ -452,7 +383,10 @@ func TestAudit(t *testing.T) {
 	st, _ := s.Create(ctx, in, admin)
 	in.Version, in.Value, in.TTLSeconds = st.Version, "{'a': 2}", 60
 	st, _ = s.Update(ctx, st.ID, in, admin)
-	_, _ = s.Reset(ctx, st.ID, admin)
+	// Without an engine there is no reset: values are the engine's (TestEngineReset covers state.reset).
+	if _, err := s.Reset(ctx, st.ID, admin); !errors.Is(err, ErrNoEngine) {
+		t.Fatalf("reset without an engine: %v", err)
+	}
 	// A refused change leaves no entry.
 	bad := in
 	bad.Version, bad.Name = st.Version, "Bad"
@@ -473,7 +407,7 @@ func TestAudit(t *testing.T) {
 			t.Errorf("%+v", es[i])
 		}
 	}
-	if strings.Join(got, ",") != "state.create,state.update,state.reset,state.delete" {
+	if strings.Join(got, ",") != "state.create,state.update,state.delete" {
 		t.Fatalf("audit entries: %v", got)
 	}
 	c := byAction["state.create"].Details
