@@ -5,6 +5,30 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## [Unreleased]
 
+### Added
+- Groundwork for States (not reachable yet): the evaluation engine now runs inside pulsed. With no states defined it
+  reads nothing. It evaluates states from one ordered consumer on `EVENTS`, commits values with its checkpoint, and
+  applies TTLs. Each change is announced on `_sys.state.<name>` and, for states with change events on, stored as an
+  event `evt.pulse.state.changed.<name>` (type `pulse.state.changed.v1`, at most one per state per second). Database
+  migration 0012 adds the cause of a state's last change. New metrics: `pulse_states`, `pulse_state_events_total`,
+  `pulse_state_changes_total{cause}`, `pulse_state_eval_errors_total`, `pulse_state_lag_messages`,
+  `pulse_state_change_events_total{result}` and `pulse_state_change_events_coalesced_total`.
+- State change events and `_sys.state` notifications are signed by pulsed (Ed25519, header `Pulse-State-Signature`),
+  so readers can authenticate them. The key is added to `keys.enc` at the next start; existing keys are unchanged.
+  Outbound webhooks skip state change events that fail verification, the explorer and the live tail return
+  `verified` for these subjects, and the new metric `pulse_state_events_unverified_total{via}` with the built-in alert
+  `state_unverified` reports failures. The public keys are at `GET /api/admin/v1/states/keys` (new permission
+  `states.read`, held by every role). The Go SDK adds `pulse.VerifyStateChange` and the `statesig` package.
+
+### Changed
+- Subjects under `evt.pulse.state.>` are reserved for pulsed, which will publish state change events there once
+  States ship. Every client's NATS permissions now deny publishing there, even with an `evt.>` publish grant
+  (existing clients get this with the next account push, at start and every minute after). HTTP publish (single and
+  batch), the request bridge and the dashboard's publish answer 403 for these subjects. New publish, request or reply
+  grants (tokens and clients) and inbound webhooks under them are refused with 422; a webhook stored earlier with such
+  a subject answers 403 and publishes nothing. Subscribing to them stays an
+  ordinary `subscribe` grant.
+
 ## [0.1.8] - 2026-11-30
 
 ### Added

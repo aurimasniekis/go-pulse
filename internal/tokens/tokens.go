@@ -170,6 +170,9 @@ func (s *Service) Create(ctx context.Context, in CreateInput, actor audit.Actor)
 		if err := g.Validate(); err != nil {
 			return nil, "", fmt.Errorf("%w: grant %d: %w", ErrInvalid, i, err)
 		}
+		if err := g.CheckReserved(); err != nil {
+			return nil, "", fmt.Errorf("%w: grant %d: %w", ErrInvalid, i, err)
+		}
 	}
 	cidrs, err := normalizeCIDRs(in.CIDRs)
 	if err != nil {

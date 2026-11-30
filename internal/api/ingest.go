@@ -51,10 +51,25 @@ func (d *Deps) authorize(ctx context.Context, authz string, action natsauth.Acti
 		}
 		return nil, unauthorized()
 	}
+	if subject != "" && (action == natsauth.ActPublish || action == natsauth.ActRequest) {
+		if err := reservedSubject(subject); err != nil {
+			return nil, err
+		}
+	}
 	if subject != "" && !natsauth.Allows(tok.Grants, action, subject) {
 		return nil, huma.Error403Forbidden("token has no " + string(action) + " grant for " + subject)
 	}
 	return tok, nil
+}
+
+// reservedSubject refuses publishing and requests under the state change events' subjects whatever the token's grants:
+// pulsed is their only publisher (docs/design/states.md §5.6). The request bridge sends on pulsed's own connection,
+// which the client publish deny does not cover, so it needs this check too.
+func reservedSubject(subject string) error {
+	if natsauth.InsideReserved(subject) {
+		return huma.Error403Forbidden(subject + " is reserved for pulsed's state change events")
+	}
+	return nil
 }
 
 // PublishOutput is the acknowledgement of one published event.
@@ -137,6 +152,9 @@ func registerIngest(api huma.API, d *Deps) {
 			}
 			payloads := make([][]byte, len(in.Body.Events))
 			for i, e := range in.Body.Events {
+				if err := reservedSubject(e.Subject); err != nil {
+					return nil, err
+				}
 				if !natsauth.Allows(tok.Grants, natsauth.ActPublish, e.Subject) {
 					return nil, huma.Error403Forbidden("token has no publish grant for " + e.Subject)
 				}
@@ -230,7 +248,7 @@ func registerIngest(api huma.API, d *Deps) {
 			p := EventsPage{Events: make([]EventDTO, 0, len(res.Messages)), Next: res.Next, Scanned: res.Scanned,
 				ScannedBytes: res.ScannedBytes, Partial: res.Partial, Reason: res.Reason, FirstSeq: res.FirstSeq, LastSeq: res.LastSeq}
 			for _, m := range res.Messages {
-				p.Events = append(p.Events, toDTO(m))
+				p.Events = append(p.Events, d.eventDTO(m))
 			}
 			return &struct{ Body EventsPage }{p}, nil
 		})
@@ -339,7 +357,7 @@ func streamTail(ctx context.Context, d *Deps, r tail.Request, send sse.Sender) {
 		case it := <-s.Items():
 			var err error
 			if it.Msg != nil {
-				err = send(sse.Message{ID: int(it.Msg.Seq), Data: toDTO(*it.Msg)}) //nolint:gosec // sequences fit int on 64-bit
+				err = send(sse.Message{ID: int(it.Msg.Seq), Data: d.eventDTO(*it.Msg)}) //nolint:gosec // sequences fit int on 64-bit
 			} else {
 				err = send.Data(*it.Notice)
 			}

@@ -44,7 +44,8 @@ func (a *App) setupObservability(ctx context.Context, cfg *config.Config, deps *
 	certs := func() []alerts.Cert { return certExpiries(deps.CertSources) }
 	a.Alerts = alerts.New(a.DB, alerts.Providers{
 		JS: a.JS, Sys: a.Sys, Rollup: a.Rollup, Certs: certs, Backup: backupStatus,
-		NATSConnected: func() bool { return a.SysConn != nil && a.SysConn.IsConnected() },
+		NATSConnected:   func() bool { return a.SysConn != nil && a.SysConn.IsConnected() },
+		StateUnverified: a.StateMon.Unverified,
 	}, alerts.Options{Interval: cfg.AlertInterval, Repeat: cfg.AlertRepeat, Publish: a.AppConn, Notifiers: notifiers(cfg, a), Log: a.Log.With("component", "alerts")})
 	if err := a.Alerts.Seed(ctx); err != nil {
 		return err
@@ -67,6 +68,7 @@ func (a *App) setupObservability(ctx context.Context, cfg *config.Config, deps *
 		TailSessions:  a.Tail.Active,
 		ActiveBans:    a.Bans.ActiveCount,
 		AlertsFiring:  func() map[string]int { return a.Alerts.Firing(a.loopCtx) }, //nolint:contextcheck // scrape-time read
+		States:        a.StateEng.Gauges,
 		Certs: func() []metrics.CertExpiry {
 			var out []metrics.CertExpiry
 			for _, c := range certs() {

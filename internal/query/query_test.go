@@ -176,6 +176,56 @@ func TestBackwardEndsAt(t *testing.T) {
 	}
 }
 
+// A copy published with an extra Nats-Subject header is listed under the subject it is stored under.
+func TestStoredSubjectOnRead(t *testing.T) {
+	js, _, _ := fixture(t)
+	ctx := context.Background()
+	const other = "evt.pulse.state.changed.example"
+	m := nats.NewMsg("evt.d.copy.created")
+	m.Header.Set("Nats-Subject", other)
+	m.Data = []byte("{}")
+	ack, err := js.PublishMsg(ctx, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := New(js, 4, DefaultBudget)
+	for _, dir := range []Direction{Forward, Backward} {
+		res, err := e.Run(ctx, Request{Stream: streams.Events, Dir: dir, StartSeq: ack.Sequence, Limit: 1})
+		if err != nil || len(res.Messages) != 1 {
+			t.Fatalf("%v: %v %v", dir, res, err)
+		}
+		if got := res.Messages[0].Subject; got != "evt.d.copy.created" {
+			t.Errorf("%v: subject = %q", dir, got)
+		}
+		if res, err := e.Run(ctx, Request{Stream: streams.Events, Subjects: []string{other}}); err != nil || len(res.Messages) != 0 {
+			t.Errorf("%v: copy listed under %s: %v %v", dir, other, res, err)
+		}
+	}
+}
+
+// On the consumer path there is no server-appended Nats-Subject, so a publisher's header must not move a copy to
+// another subject.
+func TestForwardConsumerIgnoresInjectedSubject(t *testing.T) {
+	js, _, _ := fixture(t)
+	ctx := context.Background()
+	const real, other = "evt.d.copy.created", "evt.pulse.state.changed.example"
+	m := nats.NewMsg(real)
+	m.Header.Set("Nats-Subject", other)
+	m.Data = []byte("{}")
+	ack, err := js.PublishMsg(ctx, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := New(js, 4, DefaultBudget)
+	res, err := e.Run(ctx, Request{Stream: streams.Events, StartSeq: ack.Sequence, Subjects: []string{real, other}})
+	if err != nil || len(res.Messages) != 1 {
+		t.Fatalf("%v %v", res, err)
+	}
+	if got := res.Messages[0].Subject; got != real {
+		t.Errorf("subject = %q, want %q", got, real)
+	}
+}
+
 func TestCursorTampering(t *testing.T) {
 	js, _, _ := fixture(t)
 	e := New(js, 4, DefaultBudget)
@@ -270,6 +320,16 @@ func TestJSONLookup(t *testing.T) {
 	}
 	if _, ok := jsonLookup([]byte("not json"), "a"); ok {
 		t.Error("non-JSON matched")
+	}
+}
+
+func TestStoredSubject(t *testing.T) {
+	h := nats.Header{"Nats-Subject": {"evt.copy.x.y", "evt.real.x.y"}}
+	if got := StoredSubject("fallback", h); got != "evt.real.x.y" {
+		t.Errorf("subject = %q, want the last value", got)
+	}
+	if got := StoredSubject("fallback", nats.Header{}); got != "fallback" {
+		t.Errorf("no header: subject = %q", got)
 	}
 }
 

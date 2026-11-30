@@ -29,6 +29,7 @@ type EventDTO struct {
 	Untyped      bool                `json:"untyped"`
 	SubjectValid bool                `json:"subject_valid" doc:"Subject follows evt.<domain>.<entity>.<action>[.<key>]"`
 	Blob         *envelope.BlobRef   `json:"blob,omitempty"`
+	Verified     *bool               `json:"verified,omitempty" doc:"Only for state change subjects (evt.pulse.state.>): whether pulsed's signature verified. Do not rely on an unverified one."`
 }
 
 func toDTO(m query.Message) EventDTO {

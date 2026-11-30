@@ -6,7 +6,9 @@ import (
 
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/aurimasniekis/go-pulse/internal/metrics"
 	"github.com/aurimasniekis/go-pulse/pkg/pulse/envelope"
+	"github.com/aurimasniekis/go-pulse/pkg/pulse/statesig"
 )
 
 type runner struct {
@@ -143,6 +145,15 @@ func (s *Service) handle(ctx context.Context, hookID string, m jetstream.Msg) {
 	if err != nil {
 		_ = m.Term()
 		return
+	}
+	// State change events are delivered only when pulsed's signature verifies (T-38).
+	if statesig.Covered(m.Subject()) {
+		if err := statesig.Verify(m.Subject(), m.Headers(), m.Data(), s.keys); err != nil {
+			metrics.StateEventsUnverified.WithLabelValues("hook").Inc()
+			s.log.Warn("webhook skipped a state change event that failed verification", "hook", hookID, "seq", md.Sequence.Stream, "err", err)
+			_ = m.Term()
+			return
+		}
 	}
 	// Reload per message so URL, header and secret changes apply immediately.
 	r, err := s.load(ctx, hookID)

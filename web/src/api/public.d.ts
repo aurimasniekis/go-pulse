@@ -222,6 +222,8 @@ export interface components {
             subject_valid: boolean;
             type?: string;
             untyped: boolean;
+            /** @description Only for state change subjects (evt.pulse.state.>): whether pulsed's signature verified. Do not rely on an unverified one. */
+            verified?: boolean;
         };
         EventsPage: {
             /**

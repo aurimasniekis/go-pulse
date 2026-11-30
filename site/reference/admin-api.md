@@ -164,6 +164,12 @@ more get 429.
 | GET | `/alerts/history` | Transitions: `rule`, `before_id`, `limit` |
 | POST | `/alerts/notifiers/{name}/test` | Send a test notification (502 with the reason on failure) |
 
+### States
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/states/keys` | Public keys that verify the `Pulse-State-Signature` header of state change events and notifications |
+
 ### Backups
 
 | Method | Path | Purpose |

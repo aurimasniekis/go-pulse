@@ -162,6 +162,18 @@ func (x *run) exhausted() bool {
 var directGetHeaders = []string{"Nats-Stream", "Nats-Subject", "Nats-Sequence", "Nats-Time-Stamp", "Nats-Last-Sequence",
 	"Nats-Num-Pending", "Nats-UpTo-Sequence"}
 
+// StoredSubject is the subject a message is stored under, as read through direct get. The server appends its own
+// Nats-Subject header after the headers the publisher set, so the last value is the stored subject; earlier values
+// come from the publisher and are ignored. Without the header it returns fallback.
+func StoredSubject(fallback string, h nats.Header) string {
+	if vs := h[directGetSubject]; len(vs) > 0 {
+		return vs[len(vs)-1]
+	}
+	return fallback
+}
+
+const directGetSubject = "Nats-Subject"
+
 // StripReadHeaders removes direct-get metadata headers in place.
 func StripReadHeaders(h nats.Header) {
 	for _, k := range directGetHeaders {
@@ -182,6 +194,7 @@ func MessageSize(subject string, h nats.Header, data []byte) int {
 	return size
 }
 
+// consider takes a trusted subject: direct-get callers pass StoredSubject, consumer callers the delivery subject.
 func (x *run) consider(stream string, seq uint64, subject string, t time.Time, h nats.Header, data []byte) {
 	StripReadHeaders(h)
 	x.res.Scanned++
@@ -373,7 +386,7 @@ func (x *run) drain(msgs iter.Seq2[*jetstream.RawStreamMsg, error], stop func() 
 		}
 		n++
 		last = m.Sequence
-		x.consider(x.r.Stream, m.Sequence, m.Subject, m.Time, m.Header, m.Data)
+		x.consider(x.r.Stream, m.Sequence, StoredSubject(m.Subject, m.Header), m.Time, m.Header, m.Data)
 		if stop() {
 			break
 		}
@@ -461,7 +474,7 @@ func (x *run) backward(st jetstream.StreamState) (uint64, error) {
 			if m.Sequence > hi {
 				break // a sparse subject filter can jump past the window
 			}
-			x.consider(x.r.Stream, m.Sequence, m.Subject, m.Time, m.Header, m.Data)
+			x.consider(x.r.Stream, m.Sequence, StoredSubject(m.Subject, m.Header), m.Time, m.Header, m.Data)
 		}
 		page = x.res.Messages
 		x.res.Messages = saved

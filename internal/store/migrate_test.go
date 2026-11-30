@@ -192,3 +192,52 @@ func TestMigrationStates(t *testing.T) {
 		}
 	}
 }
+
+// TestMigrationStateCause: migration 0012 adds state_values.cause to existing rows with the default ”.
+func TestMigrationStateCause(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "pulse.db")
+	ms, err := loadMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const before = 11 // schema version before 0012
+	if len(ms) <= before || ms[before].name != "state_cause" {
+		t.Fatalf("migration 0012 not found: %d migrations", len(ms))
+	}
+	w, err := sql.Open("sqlite", dsn(path, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.ExecContext(ctx, `CREATE TABLE schema_migrations (
+		version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL) STRICT`); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range ms[:before] {
+		if _, err := w.ExecContext(ctx, m.sql); err != nil {
+			t.Fatalf("%04d: %v", m.version, err)
+		}
+		if _, err := w.ExecContext(ctx, "INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, 0)", m.version, m.name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, q := range []string{
+		`INSERT INTO states(id, name, filters, set_expr, created_at, updated_at) VALUES ('s1', 'car.driving', '["evt.car.>"]', 'true', 1, 1)`,
+		`INSERT INTO state_values(state_id, active, value, revision) VALUES ('s1', 1, 'true', 3)`,
+	} {
+		if _, err := w.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = w.Close()
+	db, err := Open(ctx, Options{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var cause string
+	var rev int
+	if err := db.R().QueryRowContext(ctx, "SELECT cause, revision FROM state_values WHERE state_id = 's1'").Scan(&cause, &rev); err != nil || cause != "" || rev != 3 {
+		t.Fatalf("cause %q revision %d: %v", cause, rev, err)
+	}
+}

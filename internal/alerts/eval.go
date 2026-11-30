@@ -86,6 +86,11 @@ func (e *Engine) eval(ctx context.Context, r *AlertRule, now time.Time) (finding
 			findings = append(findings, Finding{Value: 1, Summary: "pulsed is not connected to NATS"})
 		}
 		return findings, "", nil
+	case KindStateUnverified:
+		if e.p.StateUnverified == nil {
+			return nil, "state change messages are not monitored", nil
+		}
+		return e.evalStateUnverified(p, now), "", nil
 	case KindThreshold:
 		if e.p.Rollup == nil {
 			return nil, "rollups are not available", nil
@@ -195,6 +200,26 @@ func (e *Engine) evalSlow(ctx context.Context, p RuleParams, now time.Time) ([]F
 		return []Finding{{Value: float64(d), Summary: fmt.Sprintf("%d new slow consumers in the last %d minutes", d, p.WindowMinutes)}}, "", nil
 	}
 	return nil, "", nil
+}
+
+func (e *Engine) evalStateUnverified(p RuleParams, now time.Time) []Finding {
+	n := e.p.StateUnverified()
+	window := time.Duration(p.WindowMinutes) * time.Minute
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.unverified) == 0 && n > 0 {
+		// The first evaluation after a start: the counter started at 0 with pulsed, so everything counted happened
+		// since then (less than one interval ago).
+		e.unverified = append(e.unverified, slowSample{at: now, count: 0})
+	}
+	e.unverified = append(e.unverified, slowSample{at: now, count: n})
+	for len(e.unverified) > 2 && now.Sub(e.unverified[1].at) > window {
+		e.unverified = e.unverified[1:]
+	}
+	if d := n - e.unverified[0].count; d > 0 {
+		return []Finding{{Value: float64(d), Summary: fmt.Sprintf("%d state change messages failed verification in the last %d minutes", d, p.WindowMinutes)}}
+	}
+	return nil
 }
 
 func (e *Engine) evalDeadLetters(ctx context.Context, p RuleParams, now time.Time) ([]Finding, string, error) {

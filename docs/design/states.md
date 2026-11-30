@@ -126,7 +126,9 @@ CREATE TABLE state_values (
   last_error      TEXT,                        -- <= 256 bytes, never payload contents
   last_error_at   INTEGER,
   revision        INTEGER NOT NULL DEFAULT 0,  -- +1 per committed change of active/value
-  published_rev   INTEGER NOT NULL DEFAULT 0   -- last revision published to EVENTS (§5.6)
+  published_rev   INTEGER NOT NULL DEFAULT 0,  -- last revision published to EVENTS (§5.6)
+  cause           TEXT NOT NULL DEFAULT ''     -- cause of the last change (§5.6); migration 0012, added by S4 so a
+                                               -- change event republished after a restart carries it
 );
 
 CREATE TABLE state_engine (                    -- one row: the shared consumer's checkpoint
@@ -141,7 +143,9 @@ CREATE TABLE state_windows (
   window      TEXT NOT NULL,                   -- window name, ^[a-z][a-z0-9_]{0,31}$
   def_hash    TEXT NOT NULL,                   -- sha256 of the window definition; a change triggers a rebuild
   width_ms    INTEGER NOT NULL,                -- bucket width = duration / 60
-  complete_from INTEGER NOT NULL,              -- ms stream time from which buckets are complete (partial before)
+  complete_from INTEGER NOT NULL,              -- ms stream time from which buckets are complete (partial before);
+                                               -- -1 = backfill pending (new or rebuilt window): partial, never
+                                               -- "complete since the epoch" (§5.2)
   overflow    INTEGER NOT NULL DEFAULT 0,      -- distinct keys evicted (cap reached)
   PRIMARY KEY (state_id, window)
 ) STRICT, WITHOUT ROWID;
@@ -378,7 +382,9 @@ changes apply from the next event (plus backfill, §5.4).
   (a reset waits, after flushing the pending window first), and
   **engine time is the newest processed stream time**, not the wall clock; once caught up, engine time is
   `max(wall clock, newest processed stream time)` again and the deferred ticks run (§5.7.3). Reads still apply expiry
-  on the fly.
+  on the fly, at **engine time** while the engine lags (and not at all before it has processed an event of the
+  backlog): a backlog event can still renew a TTL the wall clock has passed, so a reader must never see a clear the
+  engine will not commit. Once caught up, reads use the wall clock.
 - No network I/O inside the transaction (PL-DB-004): notifications and change events go out after the commit.
 - A non-finite number (NaN, ±Inf, or a sum that overflows to ±Inf) makes the bucket write return `ErrNonFinite` before any SQL; the engine treats it as an evaluation error for that state (counted in the metrics) and never fails the commit.
 - `complete_from = -1` marks a new or rebuilt window whose backfill is pending: readers treat it as incomplete (`partial`), never as complete since the epoch; the catch-up (§5.7.4) replaces it.
@@ -511,7 +517,10 @@ An operator can also trigger a backfill from the admin API (§7).
 - **NATS down:** reads keep serving the committed values; the consumer restarts like rollup workers do.
 - **TTL sweeper:** once a second, clears set states whose `expires_at` has passed (NATS and pulsed share the host
   clock), through the normal commit path (it flushes the pending event window first and commits with its checkpoint, §5.2; it
-  waits while the engine lags), and notifies. Reads also apply
+  waits while the engine lags), and notifies. Before it clears anything it asks the consumer for its current
+  position: if an event is undelivered or not yet processed, the sweep waits for it, and it only clears expiries older
+  than that check (less one second of clock skew), so an event stored just before an expiry is applied before the
+  clear, as in a replay (no clear-and-set flap). Reads also apply
   expiry on the fly, so a late sweep is never visible. After downtime, the first sweep clears what expired meanwhile.
 - **Evaluation errors** increment `errors` and set `last_error`; the event is skipped for that state only. After 10
   consecutive errors the state shows a warning badge. It is never disabled automatically (Q7).
@@ -527,7 +536,8 @@ An operator can also trigger a backfill from the admin API (§7).
   (a boolean, a small document) use a few KiB, so real use is far lower. Raising either limit needs a matching memory
   budget: the operator guide gives the per-state and per-window figures, and the engine reports its live estimate in
   `pulse_state_memory_bytes` (values, snapshot, programs) and `pulse_state_window_memory_bytes`.
-- **Lag:** `pulse_state_lag_messages` (stream last sequence − checkpoint, sampled at scrape) shows whether the engine
+- **Lag:** `pulse_state_lag_messages` (the filtered consumer's `num_pending`, sampled at scrape, the same measure
+  as "caught up" in §5.2; the stream's last sequence minus the checkpoint would count unrelated subjects) shows whether the engine
   keeps up; the expected rate is personal (tens of events per second).
 - **Shutdown:** flush the window and stop within PL-OPS-010's 20 s.
 
@@ -737,6 +747,32 @@ cancels a queued or running catch-up for the same state and starts again.
 Why 7 days: it covers "today/this week" questions; with 60 buckets the width stays ≤ 3 h, and a 7-day catch-up stays
 within the backfill cap for personal event rates (≈ 0.3 events/s on the state's filters). Longer horizons are rollup
 territory (Q16).
+
+
+### 5.8 Engine implementation notes (S4)
+
+Details the engine settled while implementing §5.1–§5.6; none relaxes a requirement.
+
+- **TTL is deterministic.** An expiry clears the state at its `expires_at` (stream time + TTL), as `since` and
+  `changed_at`, whether the sweeper commits it, a read applies it on the fly, or a later event of the state notices it
+  first (an event whose stream time is past the expiry clears the state before its rules run). So replaying a backlog,
+  where the sweeper waits until the engine has caught up, gives the same values as live processing.
+- **Disabled states are frozen**, TTL included: neither the sweeper nor reads expire them.
+- **No enabled state:** no consumer runs and the checkpoint moves to the stream's end, as on a first start, so a state
+  created later does not begin with a replay of everything published meanwhile.
+- **Republishing without duplicates:** before republishing a state whose `published_rev < revision` at start, the
+  engine reads the last stored message on its change subject; if its `Nats-Msg-Id` is that revision's, the event is
+  already stored and only the record is written. This also holds after JetStream's 2-minute de-duplication window.
+- **Definition changes before S5:** a cleared state whose `initial` changed reports the new initial value through the
+  engine's commit (cause `backfill`); the S5 backfill replaces this with a real re-derivation.
+- **`last_error`:** the first line of the message, quoted strings replaced by `"…"`, and every string or number of the
+  event's payload, headers and previous value removed (expr-lang prints some runtime values unquoted).
+- **Reserved subjects:** the dashboard's admin publish refuses `evt.pulse.state.>` too (403), like HTTP publish and
+  the request bridge. Grant checks run on create and update, not when NATS permissions are generated, so a grant
+  stored before the reservation cannot block the account push; the fixed deny makes it inert.
+- **Seams left for S4W and S5:** windows read as empty and `partial` until S4W adds buckets (with `ErrNonFinite` as an
+  evaluation error of that state); "checkpoint ahead of the stream" and definition changes call the backfill seam, which
+  only logs until S5.
 
 ## 6. Read API (public listener)
 

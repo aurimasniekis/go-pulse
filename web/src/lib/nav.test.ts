@@ -18,7 +18,7 @@ test('every nav entry has a route', async () => {
 test('every nav entry names a permission and is hidden without it', () => {
   for (const n of nav) expect(n.perm).toMatch(/^[a-z]+\.[a-z]+$/)
   expect(visibleNav([])).toEqual([])
-  const viewer = ['dashboard.read', 'events.read', 'clients.read', 'webhooks.read', 'security.read', 'alerts.read', 'backups.read', 'system.read']
+  const viewer = ['dashboard.read', 'events.read', 'clients.read', 'webhooks.read', 'security.read', 'alerts.read', 'backups.read', 'system.read', 'states.read']
   const labels = visibleNav(viewer).map((n) => n.label)
   expect(labels).toContain('Overview')
   expect(labels).not.toContain('Audit')

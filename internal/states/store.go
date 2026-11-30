@@ -150,6 +150,7 @@ type CurrentValue struct {
 	LastErrorAt   time.Time       `json:"last_error_at,omitzero"`
 	Revision      int64           `json:"revision"`
 	PublishedRev  int64           `json:"published_rev"`
+	cause         string          // the cause of the last change (event, ttl, reset, …), for a republished change event
 }
 
 // Limits are the operator's caps (PULSE_STATES_MAX, PULSE_STATES_MAX_WINDOWS, PULSE_STATES_PUBLIC).
@@ -170,11 +171,41 @@ func (l Limits) Validate() error {
 	return nil
 }
 
-// Service stores state definitions.
+// Service stores state definitions. Values are written only by the engine (design §5.2): resets go through it, and
+// definition changes make it reload.
 type Service struct {
 	db     *store.DB
 	limits Limits
 	now    func() time.Time
+	engine *Engine // set by NewEngine
+}
+
+// ErrNoEngine is returned by operations that need the engine (Reset) when none runs.
+var ErrNoEngine = errors.New("the states engine is not running")
+
+// definitionsChanged tells the engine to reread the definitions.
+func (s *Service) definitionsChanged() {
+	if s.engine != nil {
+		s.engine.Reload()
+	}
+}
+
+// all returns every state with its committed value (the engine's load).
+func (s *Service) all(ctx context.Context) ([]*State, error) {
+	rows, err := s.db.R().QueryContext(ctx, "SELECT "+stateCols+stateFrom+" ORDER BY s.name")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*State
+	for rows.Next() {
+		st, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, st)
+	}
+	return out, rows.Err()
 }
 
 // New returns a service. Limits are checked on creation only: lowering them never deletes anything.
@@ -320,7 +351,7 @@ func boolInt(b bool) int {
 const stateCols = "s.id, s.name, s.description, s.filters, s.set_expr, s.clear_expr, s.value_expr, s.initial, s.ttl_seconds, s.visibility, " +
 	"s.public_times, s.windows, s.backfill, s.backfill_seconds, s.change_events, s.enabled, s.version, s.created_at, s.updated_at, " +
 	"v.active, v.value, v.since, v.changed_at, v.expires_at, v.source_seq, v.source_subject, v.source_event_id, v.matched, v.errors, " +
-	"v.last_error, v.last_error_at, v.revision, v.published_rev"
+	"v.last_error, v.last_error_at, v.revision, v.published_rev, v.cause"
 
 const stateFrom = " FROM states s JOIN state_values v ON v.state_id = s.id"
 
@@ -336,7 +367,7 @@ func scan(row interface{ Scan(...any) error }) (*State, error) {
 	if err := row.Scan(&s.ID, &s.Name, &s.Description, &filters, &s.Set, &s.Clear, &s.Value, &initial, &s.TTLSeconds, &s.Visibility, &pt,
 		&windows, &s.Backfill, &s.BackfillSeconds, &ce, &en, &s.Version, &created, &updated, &active, &curValue, &since, &changed,
 		&expires, &seq, &srcSubject, &srcID, &s.Current.Matched, &s.Current.Errors, &lastErr, &errAt, &s.Current.Revision,
-		&s.Current.PublishedRev); err != nil {
+		&s.Current.PublishedRev, &s.Current.cause); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal([]byte(filters), &s.Filters); err != nil {
@@ -491,6 +522,7 @@ func (s *Service) Create(ctx context.Context, in Input, actor audit.Actor) (*Sta
 	if err != nil {
 		return nil, err
 	}
+	s.definitionsChanged()
 	return s.Get(ctx, id)
 }
 
@@ -563,14 +595,8 @@ func (s *Service) Update(ctx context.Context, id string, in Input, actor audit.A
 			}
 			return err
 		}
-		// A cleared state reports the initial value, so a new initial is a value change.
-		if !cur.Current.Active && string(cur.Current.Value) != string(in.Initial) {
-			// TODO(S4): engine-owned write (design §5.2), see Reset.
-			if _, err := tx.ExecContext(ctx, "UPDATE state_values SET value = ?, changed_at = ?, revision = revision + 1 WHERE state_id = ?",
-				string(in.Initial), now, id); err != nil {
-				return err
-			}
-		}
+		// The value is the engine's: a cleared state whose initial value changed reports the new one once the engine
+		// has reloaded the definition (through its commit, at engine time, §5.2).
 		d := in.auditDetails()
 		d["changed"] = changedFields(cur, &in)
 		return audit.Insert(ctx, tx, actor, "state.update", id, audit.OK, d)
@@ -578,12 +604,13 @@ func (s *Service) Update(ctx context.Context, id string, in Input, actor audit.A
 	if err != nil {
 		return nil, err
 	}
+	s.definitionsChanged()
 	return s.Get(ctx, id)
 }
 
 // Delete removes a state with its value, windows, buckets and keys.
 func (s *Service) Delete(ctx context.Context, id string, actor audit.Actor) error {
-	return s.db.Write(ctx, func(tx *sql.Tx) error {
+	err := s.db.Write(ctx, func(tx *sql.Tx) error {
 		var name, vis string
 		if err := tx.QueryRowContext(ctx, "SELECT name, visibility FROM states WHERE id = ?", id).Scan(&name, &vis); errors.Is(err, sql.ErrNoRows) {
 			return ErrNotFound
@@ -595,35 +622,27 @@ func (s *Service) Delete(ctx context.Context, id string, actor audit.Actor) erro
 		}
 		return audit.Insert(ctx, tx, actor, "state.delete", id, audit.OK, map[string]any{"name": name, "visibility": vis})
 	})
+	if err == nil {
+		s.definitionsChanged()
+	}
+	return err
 }
 
-// Reset clears a state to its initial value now (an admin action, audited). A state that is already cleared at its
-// initial value is left alone besides the audit entry.
+// Reset clears a state to its initial value (an admin action, audited). The engine applies it through its commit
+// path (design §5.2): after it has caught up, at engine time, in one transaction with the pending event window and
+// the audit entry. A state that is already cleared at its initial value is left alone besides the audit entry.
 func (s *Service) Reset(ctx context.Context, id string, actor audit.Actor) (*State, error) {
-	now := store.Ms(s.now())
-	err := s.db.Write(ctx, func(tx *sql.Tx) error {
-		var name, initial string
-		if err := tx.QueryRowContext(ctx, "SELECT name, initial FROM states WHERE id = ?", id).Scan(&name, &initial); errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
-		} else if err != nil {
-			return err
-		}
-		var active int
-		var value string
-		if err := tx.QueryRowContext(ctx, "SELECT active, value FROM state_values WHERE state_id = ?", id).Scan(&active, &value); err != nil {
-			return err
-		}
-		if active == 1 || value != initial {
-			// TODO(S4): this and the initial-value write in Update write state_values directly with the wall clock; the
-			// engine must own these writes (flush the pending window first, stream time) per design §5.2.
-			// changed_at moves only when the value does, not when only active changes.
-			if _, err := tx.ExecContext(ctx, `UPDATE state_values SET active = 0, since = CASE WHEN active = 1 THEN ? ELSE since END,
-				changed_at = CASE WHEN value != ? THEN ? ELSE changed_at END, value = ?, expires_at = NULL, revision = revision + 1 WHERE state_id = ?`,
-				now, initial, now, initial, id); err != nil {
-				return err
-			}
-		}
-		return audit.Insert(ctx, tx, actor, "state.reset", id, audit.OK, map[string]any{"name": name, "was_active": active == 1})
+	var name string
+	if err := s.db.R().QueryRowContext(ctx, "SELECT name FROM states WHERE id = ?", id).Scan(&name); errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	} else if err != nil {
+		return nil, err
+	}
+	if s.engine == nil {
+		return nil, ErrNoEngine
+	}
+	err := s.engine.reset(ctx, id, func(tx *sql.Tx, wasActive bool) error {
+		return audit.Insert(ctx, tx, actor, "state.reset", id, audit.OK, map[string]any{"name": name, "was_active": wasActive})
 	})
 	if err != nil {
 		return nil, err

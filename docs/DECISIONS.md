@@ -622,6 +622,21 @@
   default because a state value derives only from `evt.>` events plus time (T-37). Ticks, TTL sweeps and resets
   flush the pending window with its checkpoint and wait until the engine is caught up, so exactly-once holds. The
   `_sys.alert.` grant gap (every action allowed) is pre-existing and tracked separately.
+- **Amendment (2026-11-30) — change events are signed — security-relevant change (strengthening):**
+  - Change events and `_sys.state` notifications are signed by pulsed with an Ed25519 key kept in the key set
+    (`keys.enc`: created by `init`, added to an existing install at its next start, encrypted at rest and in backups
+    like the other keys). Header `Pulse-State-Signature: v1;kid=<id>;sig=<base64url>` over
+    `pulse.state.changed.v1`, the subject, the `Nats-Msg-Id` and the SHA-256 of the body, so a message only counts as
+    a state change when it verifies, not because of its subject. The document carries the name and revision; readers
+    keep the highest revision per state. Re-publishes after a restart or crash carry the same valid signature and stay
+    de-duplicated; the start-up check counts a stored event as published only when it verifies.
+  - Readers verify: pulsed's outbound webhooks skip state change events that fail verification; the explorer and the
+    tail return `verified` for these subjects; pulsed watches `evt.pulse.state.>` and `_sys.state.>` and counts
+    failures (`pulse_state_events_unverified_total{via}`, built-in alert `state_unverified`); the Go SDK gains
+    `pulse.VerifyStateChange` (verification by default in typed handlers, and Python/TypeScript helpers, follow).
+  - Public keys: `GET /api/admin/v1/states/keys` under a new `states.read` permission (every role, as planned for the
+    States admin API). Rotation keeps earlier public keys listed so history keeps verifying.
+  - The reserved-subject publish deny and the grant, hook and filter refusals stay; nothing is relaxed.
 
 ### ADR-0044 — Response permissions name the requesters' inboxes; nats-server v2.15.3 — **security-relevant change (strengthening)**
 

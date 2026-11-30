@@ -209,6 +209,10 @@
           },
           "untyped": {
             "type": "boolean"
+          },
+          "verified": {
+            "description": "Only for state change subjects (evt.pulse.state.\u003e): whether pulsed's signature verified. Do not rely on an unverified one.",
+            "type": "boolean"
           }
         },
         "required": [

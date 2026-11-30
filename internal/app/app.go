@@ -33,6 +33,7 @@ import (
 	"github.com/aurimasniekis/go-pulse/internal/outbound"
 	"github.com/aurimasniekis/go-pulse/internal/query"
 	"github.com/aurimasniekis/go-pulse/internal/rollup"
+	"github.com/aurimasniekis/go-pulse/internal/states"
 	"github.com/aurimasniekis/go-pulse/internal/store"
 	"github.com/aurimasniekis/go-pulse/internal/streams"
 	"github.com/aurimasniekis/go-pulse/internal/sysapi"
@@ -59,6 +60,9 @@ type App struct {
 	Query      *query.Engine
 	Tail       *tail.Manager
 	Rollup     *rollup.Engine
+	States     *states.Service
+	StateEng   *states.Engine
+	StateMon   *states.Monitor
 	Outbound   *outbound.Service
 	Bans       *ban.Service
 
@@ -113,7 +117,19 @@ func Start(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 	if err != nil {
 		return nil, err
 	}
-	a.Keys, err = bootstrap.LoadKeySet(cfg.Layout.KeysFile(), cfg.MasterKey)
+	var upgraded bool
+	a.Keys, upgraded, err = bootstrap.Upgrade(cfg.Layout.KeysFile(), cfg.MasterKey, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	if upgraded {
+		log.Info("key set upgraded with new keys", "path", cfg.Layout.KeysFile())
+	}
+	stateSigner, err := a.Keys.StateSigner()
+	if err != nil {
+		return nil, err
+	}
+	stateKeys, err := a.Keys.StateKeys()
 	if err != nil {
 		return nil, err
 	}
@@ -170,7 +186,27 @@ func Start(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		defer a.wg.Done()
 		a.Rollup.Run(a.loopCtx) //nolint:contextcheck // runs until Close; flushes on exit
 	}()
-	a.Outbound, err = outbound.New(a.DB, a.JS, cfg.MasterKey, outbound.Options{Allow: cfg.OutboundAllow, Version: Version, Log: log})
+	limits := states.Limits{MaxStates: cfg.StatesMax, MaxWindows: cfg.StatesMaxWindows, Public: cfg.StatesPublic}
+	if limits.MaxStates == 0 { // a configuration built in code rather than loaded (tests): the defaults
+		limits.MaxStates, limits.MaxWindows = config.StatesMaxDefault, config.StatesMaxWindowsDefault
+	}
+	a.States, err = states.New(a.DB, limits)
+	if err != nil {
+		return nil, err
+	}
+	a.StateEng = states.NewEngine(a.States, a.JS, a.AppConn, states.EngineOptions{Log: log, Signer: stateSigner, Keys: stateKeys})
+	a.StateMon, err = states.StartMonitor(a.AppConn, stateKeys, log)
+	if err != nil {
+		return nil, fmt.Errorf("monitor state change subjects: %w", err)
+	}
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		if err := a.StateEng.Run(a.loopCtx); err != nil && !errors.Is(err, context.Canceled) { //nolint:contextcheck // runs until Close; commits on exit
+			log.Error("states engine", "err", err)
+		}
+	}()
+	a.Outbound, err = outbound.New(a.DB, a.JS, cfg.MasterKey, outbound.Options{Allow: cfg.OutboundAllow, Version: Version, Log: log, StateKeys: stateKeys})
 	if err != nil {
 		return nil, err
 	}
@@ -184,7 +220,7 @@ func Start(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 	}
 	deps := &api.Deps{Log: log, Version: Version, Profile: cfg.Profile, DB: a.DB, NC: a.AppConn, Bridge: a.BridgeConn, JS: a.JS, Sys: a.Sys,
 		Query: a.Query, Tail: a.Tail, Rollup: a.Rollup, Tokens: tokens.New(a.DB), Clients: a.Clients,
-		Hooks: hookSvc, Outbound: a.Outbound, Users: userSvc, OIDC: oidcSvc, ReauthWindow: cfg.ReauthWindow,
+		Hooks: hookSvc, Outbound: a.Outbound, StateKeys: stateKeys, Users: userSvc, OIDC: oidcSvc, ReauthWindow: cfg.ReauthWindow,
 		PublicNATSURL: cfg.PublicNATSURL, PublicURL: cfg.PublicURL, CACertPEM: a.Keys.CACert, AdminHosts: cfg.AdminHosts, Ready: a.Ready,
 		PublicAPIHost: strings.ToLower(cfg.PublicHost), PublicTLS: cfg.OriginCertFile != ""}
 	if cfg.AdminPublic {

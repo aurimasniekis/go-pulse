@@ -22,6 +22,7 @@ import (
 
 	"github.com/aurimasniekis/go-pulse/internal/audit"
 	"github.com/aurimasniekis/go-pulse/internal/metrics"
+	"github.com/aurimasniekis/go-pulse/internal/natsauth"
 	"github.com/aurimasniekis/go-pulse/internal/secretbox"
 	"github.com/aurimasniekis/go-pulse/internal/store"
 	"github.com/aurimasniekis/go-pulse/pkg/pulse/envelope"
@@ -110,6 +111,9 @@ func (in *Input) validate() error {
 	}
 	if err := envelope.ValidateSubject(in.Subject); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	if natsauth.InsideReserved(in.Subject) {
+		return fmt.Errorf("%w: subjects under %s are reserved for pulsed's state change events", ErrInvalid, natsauth.ReservedStateEvents)
 	}
 	if in.Config.Encoding != "" && in.Config.Encoding != "hex" && in.Config.Encoding != "base64" {
 		return fmt.Errorf("%w: encoding must be hex or base64", ErrInvalid)
@@ -299,6 +303,14 @@ func (s *Service) Handler() http.Handler {
 		h, secret, err := s.lookup(r.Context(), name)
 		if err != nil || !h.Enabled {
 			http.Error(w, "not found", http.StatusNotFound)
+			return
+		}
+		if natsauth.InsideReserved(h.Subject) {
+			// Stored before the subjects were reserved for pulsed's state change events (create and update refuse them
+			// now): never publish there, whatever the hook's grants once were.
+			metrics.InboundHooks.WithLabelValues("rejected").Inc()
+			s.log.Warn("webhook subject is reserved; not publishing", "hook", h.Name)
+			http.Error(w, "hook subject is reserved", http.StatusForbidden)
 			return
 		}
 		body, err := io.ReadAll(r.Body)

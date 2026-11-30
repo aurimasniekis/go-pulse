@@ -55,6 +55,19 @@ var (
 		Help: "ACME issue/renew attempts, by result (ok, error)."}, []string{"result"})
 	StateEvalSlow = f.NewCounter(prometheus.CounterOpts{Name: "pulse_state_eval_slow_total",
 		Help: "State expression evaluations that took longer than 25 ms."})
+	StateEvents = f.NewCounter(prometheus.CounterOpts{Name: "pulse_state_events_total",
+		Help: "Events the States engine evaluated (events matching at least one state's filters)."})
+	StateChanges = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_state_changes_total",
+		Help: "Committed state changes (active or value), by cause (event, tick, ttl, reset, backfill)."}, []string{"cause"})
+	StateEvalErrors = f.NewCounter(prometheus.CounterOpts{Name: "pulse_state_eval_errors_total",
+		Help: "State evaluations that failed (expression errors, limits, values that are not valid); the state is left unchanged."})
+	StateChangeEvents = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_state_change_events_total",
+		Help: "State change events published into EVENTS, by result (published, duplicate, error)."}, []string{"result"})
+	StateChangeEventsCoalesced = f.NewCounter(prometheus.CounterOpts{Name: "pulse_state_change_events_coalesced_total",
+		Help: "State changes not published as their own change event because a newer change of the same state replaced them (at most one per state per second)."})
+	StateEventsUnverified = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_state_events_unverified_total",
+		Help: "Messages on the state change subjects (evt.pulse.state.>, _sys.state.>) whose signature did not verify, by where pulsed saw them " +
+			"(monitor: pulsed's own subscription to those subjects; hook: an outbound webhook, which drops them)."}, []string{"via"})
 	StateEvalAborted = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_state_eval_aborted_total",
 		Help: "State expression evaluations stopped by a limit, by reason (cost: the deterministic cost budget; deadline: the 40 ms backstop)."}, []string{"reason"})
 )
@@ -93,6 +106,7 @@ var routeSegments = map[string]bool{
 	"system": true, "streams": true, "events": true, "tail": true, "overview": true, "throughput": true, "subjects": true, "clients": true,
 	"tokens": true, "audit": true, "hooks": true, "security": true, "alerts": true, "backups": true, "kv": true, "objects": true, "auth": true,
 	"account": true, "users": true, "invitations": true, "sso": true, "openapi": true, "publish": true, "request": true, "health": true,
+	"states": true,
 }
 
 func routeSegment(s string) bool { return routeSegments[s] }
