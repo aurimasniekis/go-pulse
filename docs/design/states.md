@@ -380,6 +380,8 @@ changes apply from the next event (plus backfill, §5.4).
   `max(wall clock, newest processed stream time)` again and the deferred ticks run (§5.7.3). Reads still apply expiry
   on the fly.
 - No network I/O inside the transaction (PL-DB-004): notifications and change events go out after the commit.
+- A non-finite number (NaN, ±Inf, or a sum that overflows to ±Inf) makes the bucket write return `ErrNonFinite` before any SQL; the engine treats it as an evaluation error for that state (counted in the metrics) and never fails the commit.
+- `complete_from = -1` marks a new or rebuilt window whose backfill is pending: readers treat it as incomplete (`partial`), never as complete since the epoch; the catch-up (§5.7.4) replaces it.
 
 ### 5.3 expr-lang sandbox
 

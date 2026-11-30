@@ -5,7 +5,18 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 )
+
+// CompleteFromPending is the complete_from of a new or rebuilt window whose backfill has not run: readers treat the
+// window as incomplete (partial), never as complete since the epoch. The catch-up (S5) replaces it (design §5.7.4).
+const CompleteFromPending int64 = -1
+
+// ErrNonFinite is returned by AddToBucket when an input or the merged result is NaN or ±Inf. The transaction is not
+// touched, so the caller's commit is not poisoned (design §5.7).
+var ErrNonFinite = errors.New("states: non-finite number in window bucket")
+
+func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
 
 // The helpers below are what the engine (S4) uses inside its commit transaction (docs/design/states.md §5.7); they
 // own the SQL, so the bucket layout (bucket = floor(stream_ms / width_ms), 60 buckets per window) stays in one place.
@@ -18,6 +29,9 @@ type WindowStatus struct {
 	CompleteFrom int64 // stream ms from which the buckets are complete; earlier history is partial
 	Overflow     int64 // distinct keys evicted at the cap
 }
+
+// Pending reports that the window's backfill has not run, so its history is incomplete.
+func (w WindowStatus) Pending() bool { return w.CompleteFrom < 0 }
 
 // Bucket is the aggregate of one window bucket. Min and Max are nil while no event carried a number.
 type Bucket struct {
@@ -72,7 +86,20 @@ func (s *Service) Buckets(ctx context.Context, stateID, window string) ([]Bucket
 }
 
 // AddToBucket merges b into the window's bucket (count and sum add, min and max combine; nil leaves them alone).
+// It returns ErrNonFinite, before any write, when b or the merged sum is not finite.
 func AddToBucket(ctx context.Context, tx *sql.Tx, stateID, window string, b Bucket) error {
+	if !finite(b.Sum) || (b.Min != nil && !finite(*b.Min)) || (b.Max != nil && !finite(*b.Max)) {
+		return ErrNonFinite
+	}
+	var old float64
+	switch err := tx.QueryRowContext(ctx, "SELECT sum FROM state_window_buckets WHERE state_id = ? AND window = ? AND bucket = ?", stateID, window, b.Bucket).Scan(&old); {
+	case err == nil:
+		if !finite(old + b.Sum) {
+			return ErrNonFinite
+		}
+	case !errors.Is(err, sql.ErrNoRows):
+		return err
+	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO state_window_buckets(state_id, window, bucket, count, sum, min, max) VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(state_id, window, bucket) DO UPDATE SET count = count + excluded.count, sum = sum + excluded.sum,
 		min = CASE WHEN excluded.min IS NULL THEN min WHEN min IS NULL THEN excluded.min ELSE MIN(min, excluded.min) END,
