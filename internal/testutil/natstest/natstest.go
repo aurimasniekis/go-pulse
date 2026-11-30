@@ -19,6 +19,7 @@ import (
 
 	"github.com/aurimasniekis/go-pulse/internal/bootstrap"
 	"github.com/aurimasniekis/go-pulse/internal/certs"
+	"github.com/aurimasniekis/go-pulse/internal/natsauth"
 	"github.com/aurimasniekis/go-pulse/internal/natsconn"
 	"github.com/aurimasniekis/go-pulse/internal/secretbox"
 )
@@ -231,7 +232,7 @@ func (e *Env) SysConn() *nats.Conn {
 	if err != nil {
 		e.T.Fatal(err)
 	}
-	return e.connect(tok, seed, "pulsed-sys-test")
+	return e.connect(tok, seed, "pulsed-sys-test", "")
 }
 
 // AppConn connects as pulsed's APP user. The APP account must have been pushed first.
@@ -241,14 +242,24 @@ func (e *Env) AppConn() *nats.Conn {
 	if err != nil {
 		e.T.Fatal(err)
 	}
-	return e.connect(tok, seed, "pulsed-app-test")
+	return e.connect(tok, seed, "pulsed-app-test", "")
 }
 
-func (e *Env) connect(tok string, seed []byte, name string) *nats.Conn {
+// BridgeConn connects as pulsed's APP user with the request bridge's inbox prefix, as pulsed's bridge connection does.
+func (e *Env) BridgeConn() *nats.Conn {
+	e.T.Helper()
+	tok, seed, err := e.Keys.AppUser()
+	if err != nil {
+		e.T.Fatal(err)
+	}
+	return e.connect(tok, seed, "pulsed-bridge-test", natsauth.BridgeInboxPrefix)
+}
+
+func (e *Env) connect(tok string, seed []byte, name, inboxPrefix string) *nats.Conn {
 	e.T.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	nc, err := natsconn.Connect(ctx, natsconn.Options{URL: e.ClientURL, TLS: e.ClientTLS(), JWT: tok, Seed: seed, Name: name})
+	nc, err := natsconn.Connect(ctx, natsconn.Options{URL: e.ClientURL, TLS: e.ClientTLS(), JWT: tok, Seed: seed, Name: name, InboxPrefix: inboxPrefix})
 	if err != nil {
 		e.T.Fatal(err)
 	}
