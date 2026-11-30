@@ -524,6 +524,37 @@
   where possible, revocation, the audit log and the ban detector. A changed egress address needs a new token: networks
   cannot be edited.
 
+### ADR-0042 — Never-expiring narrow publish-only HTTP tokens — **security-relevant change**
+
+- **Status:** accepted (operator decision, 2026-11-30, option A of the never-expiring-token question). Weakens PL-ING-001
+  ("bearer tokens with grants, expiry and optional source CIDRs") for tokens that opt in and stay inside a narrow scope.
+- **Context:** phone and IoT publishers (e.g. iOS Shortcuts automations, small sensors) hold an HTTP token in a place that
+  is awkward to update: every rotation means editing each device or automation by hand. With a mandatory expiry (at most
+  3650 days) such tokens either expire unnoticed, silently dropping events, or are created with the maximum lifetime
+  anyway.
+- **Decision:**
+  - `POST /tokens` accepts `never_expires: true`, exclusive with `expires_in_days` (both set: 422). The token is stored
+    with a NULL `expires_at` (migration 0010 rebuilds `http_tokens` to make the column nullable; existing tokens keep
+    their expiry) and stays active until it is revoked. Responses carry `never_expires: true` and omit `expires_at`;
+    such a token cannot be deleted until it is revoked.
+  - Qualifying scope, enforced by the server (`tokens.CheckNeverExpiresScope`), 422 otherwise: at least one grant;
+    only `publish` grants (no `subscribe` or `request`); every subject has no `>`, at least 4 tokens, and starts with
+    the literal tokens `evt.<domain>.<entity>`, so `*` is allowed only from the 4th token on. `evt.car.driving.*` and
+    `evt.car.driving.started` qualify; `evt.>`, `evt.car.>`, `evt.*.*.*`, `evt.car.driving` and subjects outside
+    `evt` (e.g. `_sys.alert.…`) do not. Source CIDRs stay optional.
+  - HTTP token grants cannot be changed after creation (there is no update operation), so a never-expiring token cannot
+    be broadened later; any future update operation must re-check the scope.
+  - The `token.create` audit entry records `never_expires`.
+  - Defaults are unchanged: without the flag a token expires after 365 days (at most 3650).
+- **Alternatives:** keep mandatory expiry with the 3650-day maximum (the same practical exposure, but tokens still
+  expire silently); allow never-expiring tokens with any grants (a leaked token could read events or publish anywhere
+  forever); automatic rotation (the devices in question cannot fetch a new secret).
+- **Consequences:** a leaked never-expiring token lets its holder publish forged events on its few subjects until the
+  operator notices and revokes it; it cannot read events, send requests or publish elsewhere. Mitigations: publish-only
+  grants on narrow subjects, revocation (immediate on the next request), the 401 ban detector against guessing, optional
+  source CIDRs, last-use time and address on the token, and the audit log. Consumers of those subjects should treat
+  them as coming from a device-class publisher. Documented in THREAT_MODEL T-29.
+
 ## 2. Open review items
 
 | ID | Item | Default until decided |

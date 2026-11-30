@@ -112,7 +112,7 @@ function Tokens() {
                 </Table.Td>
                 <Table.Td ff="monospace">{t.cidrs.join(', ') || 'any'}</Table.Td>
                 <Table.Td>{t.last_used_at ? `${timeAgo(t.last_used_at)} from ${t.last_used_ip}` : 'never'}</Table.Td>
-                <Table.Td>{new Date(t.expires_at).toLocaleDateString()}</Table.Td>
+                <Table.Td>{t.never_expires || !t.expires_at ? 'never' : new Date(t.expires_at).toLocaleDateString()}</Table.Td>
                 <Table.Td>
                   {t.status === 'active' && (
                     <Can perm="clients.write">

@@ -3887,14 +3887,19 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             description: string;
-            /** Format: date-time */
-            expires_at: string;
+            /**
+             * Format: date-time
+             * @description Absent when never_expires is set
+             */
+            expires_at?: string;
             grants: components["schemas"]["Grant"][];
             id: string;
             /** Format: date-time */
             last_used_at?: string;
             last_used_ip?: string;
             name: string;
+            /** @description The token has no expiry and stays active until revoked */
+            never_expires: boolean;
             /** @description First characters of the token, for recognizing it */
             prefix: string;
             /** Format: date-time */
@@ -3911,11 +3916,16 @@ export interface components {
             readonly $schema?: string;
             cidrs?: string[];
             description?: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description 0 = 365 days
+             */
             expires_in_days?: number;
             /** @description publish, subscribe or request */
             grants?: components["schemas"]["Grant"][];
             name: string;
+            /** @description No expiry; the token stays active until revoked. Exclusive with expires_in_days. Only publish grants on subjects starting with literal evt.<domain>.<entity>, with at least 4 tokens, no '>' and '*' only from the 4th token, qualify (422 otherwise). */
+            never_expires?: boolean;
         };
         "Update-client-grantsRequest": {
             /**

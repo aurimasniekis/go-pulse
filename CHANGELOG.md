@@ -5,6 +5,14 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## [Unreleased]
 
+### Added
+- HTTP tokens can be created without expiry (`never_expires: true` on `POST /tokens`) for phone and IoT publishers that
+  are hard to rotate. Only publish-only tokens qualify, and every subject must start with literal
+  `evt.<domain>.<entity>`, have at least 4 tokens and no `>` (`*` from the 4th token on); other requests get 422. Such
+  a token stays active until it is revoked. Token responses gain `never_expires` and omit `expires_at` for these
+  tokens. Existing tokens and the defaults (365 days, at most 3650) are unchanged. The database migration makes
+  `http_tokens.expires_at` nullable. Dashboard support follows.
+
 ## [0.1.7] - 2026-11-19
 
 Includes every change from 0.1.6, which was tagged but not published: its image failed the release's vulnerability
