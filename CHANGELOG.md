@@ -16,7 +16,9 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 - Groundwork for States (not reachable yet): the sandbox that will evaluate state expressions, built on the new
   dependency `github.com/expr-lang/expr` v1.18.1. Expressions are limited in size (2 KiB, 256 nodes), memory and
   work (a deterministic cost budget per evaluation, with a 40 ms time limit as a backstop), and cannot read the clock
-  or use regular expressions built from event data. New metrics (0 until states ship): `pulse_state_eval_slow_total`
+  or use regular expressions built from event data. Only an allowlist of expression functions is available, and
+  the ones that could be slow or order-dependent (`uniq`, `keys`, `values`, `toPairs`, `toJSON`, `fromJSON`, `replace`,
+  `trim`) are bounded, sorted or capped. New metrics (0 until states ship): `pulse_state_eval_slow_total`
   (evaluations slower than 25 ms) and `pulse_state_eval_aborted_total{reason}` (evaluations stopped by the cost
   budget or the time limit).
 

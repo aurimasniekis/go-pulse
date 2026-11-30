@@ -422,9 +422,10 @@ same environment without `window` (no recursion) and with `trigger == 'event'`.
 | Result type | `set`/`clear` bool (`expr.AsBool()`); `value` any JSON value | compile option, JSON conversion |
 | Value | ≤ 4 KiB as JSON, string map keys, depth ≤ 8 | after evaluation; else an evaluation error |
 | Payload parsing | ≤ 64 KiB, JSON depth ≤ 32 | before evaluation; larger payloads give `payload == nil` |
-| Disabled builtins | `now` (determinism), `repeat` (amplification) | `expr.DisableBuiltin(…)` |
-| Custom functions | `merge(map, map)`, `omit(map, key)` for map reducers (`merge` replaces expr-lang's builtin of that name); both copy, at most 1 024 keys in and out, results bounded by the value cap | `expr.Function` with typed signatures |
+| Builtin allowlist | Only the builtins in the package documentation's table can be called, each with its complexity, charge and determinism; all others are disabled by name (`now` determinism, `repeat` amplification, `date`/`timezone` host time zone database, and anything a library upgrade adds until it is classified) | `expr.DisableBuiltin(…)` for every library builtin outside `allowedBuiltins`; `TestBuiltinClassification` fails on an unclassified one |
+| Custom functions | `merge(map, map)`, `omit(map, key)` for map reducers (`merge` replaces expr-lang's builtin of that name); both copy, at most 1 024 keys in and out, results bounded by the value cap. Bounded replacements of builtins with a hazard: `uniq` (hash set, linear; scalar elements), `keys`/`values`/`toPairs` (sorted by key, so deterministic), `toJSON` (compact, result ≤ 64 KiB, charged by output size), `fromJSON` (same 64 KiB / depth 32 caps as the payload; larger or deeper input is an error), `replace` (result ≤ 256 KiB) | `expr.Function` with typed signatures |
 | Window `where` / `value` / `key` | bool / number (int or float, finite) / string ≤ 64 bytes; anything else is an evaluation error and the event is not added to that window | compile options, runtime check |
+| `trim` | the cutset must be a string literal; cost weight is 4 × its length | AST patch visitor |
 | Regular expressions | literal patterns only (compiled at definition time); patterns from data are refused; at most 1 000 compiled instructions | AST patch visitor; Go RE2 is linear in input × program size, so the cost weight of `matches` grows with the program (below) |
 | Cost budget | 10 000 000 units per run, deterministic; exhaustion is an evaluation error (`cost budget exceeded`) | AST patch: guards and operand charges (below) |
 | Deadline (backstop) | 40 ms wall clock per run, checked by the same guards | counted in `pulse_state_eval_aborted_total{reason="deadline"}` and logged |
@@ -441,7 +442,7 @@ So `internal/states/expr` adds a **deterministic cost budget**:
   units. The wrapper keeps the operand's static type, so type checking is unchanged. Size: 8 per scalar, 8 plus the length per
   string, 8 plus the elements (and keys) per array or map, counted deeply but never past the remaining budget. Weight:
   4 by default, higher for operations that cost more per byte (`==`/`!=`/`in` 16 for deep equality, `replace` 24,
-  `toJSON` 32, `fromJSON` 48, …), and for `matches` 8 × the pattern's compiled instruction count (at least 64).
+  `toJSON` 32, `fromJSON` 48, `keys`/`values`/`toPairs`/`median` 24, …), and for `matches` 8 × the pattern's compiled instruction count (at least 64).
 - Operands are charged **before** the operation runs, so an expensive operation is refused before it starts.
 - When the budget is spent the run stops with `cost budget exceeded`, an ordinary evaluation error (state unchanged,
   counted in `pulse_state_eval_aborted_total{reason="cost"}`). The same expression over the same environment stops at
@@ -453,9 +454,12 @@ So `internal/states/expr` adds a **deterministic cost budget**:
 - **Backstop:** the guards also check a 40 ms wall-clock deadline for work the cost model misses. Only that outcome
   depends on the clock; it is counted separately (`reason="deadline"`) and logged, so a gap in the model shows up.
 
-A fuzz test (`FuzzEval`, 30 s in CI) with adversarial payloads and expressions runs **with the deadline disabled** and
-asserts < 50 ms per evaluation, so the cost budget alone must hold the bound; a library change that loosens a limit
-or adds an uncharged expensive operation fails that test.
+A fuzz test (`FuzzEval`, 30 s in CI) with adversarial payloads (including a 64 KiB numeric array and deeply nested
+input) and expressions runs **with the deadline disabled** and asserts < 50 ms per evaluation. This is a check, not a
+proof: the cost budget is *meant* to hold the bound on its own, and what supports that is the builtin allowlist, the
+calibration test, one adversarial test per allowed builtin (`TestBuiltinsEndByBudget`: it must end by the budget or
+finish under 50 ms) and the fuzzer. The 40 ms deadline remains as the backstop for any gap those miss; a library
+change that loosens a limit or adds an uncharged expensive operation should fail one of them.
 
 **Validation at definition time:** all three expressions are compiled against the environment type; errors return
 422 with the compiler message. The admin API also offers a dry run (§7).
@@ -997,7 +1001,7 @@ Recorded in `docs/THREAT_MODEL.md` with their requirement IDs; T-29 now also men
 |---|---|---|---|---|
 | T-30 | A public state discloses personal activity (presence, routines) | ADV-1 | Double opt-in (`PULSE_STATES_PUBLIC` and per state), re-authentication to make public, explicit `value` mapping (null by default, lint for whole payloads), timestamps hidden by default, UI warning, audit of visibility changes | Anyone can poll the value and infer transition times. |
 | T-31 | Forged events flip a state others rely on | ADV-3 (e.g. a leaked never-expiring publish token) | Narrow publish grants (ADR-0042), revocation, rules can check `source`/`type`, audit | A state is as trustworthy as its least-trusted publisher. |
-| T-32 | Crafted payloads make expressions slow or memory-hungry | ADV-3 | Node limit, VM memory budget, payload parse cap 64 KiB and depth 32, no regex from data, `repeat` disabled, slow-evaluation metric, fuzz test | An inefficient definition written by the operator can be slow within those bounds. |
+| T-32 | Crafted payloads make expressions slow or memory-hungry | ADV-3 | Node limit, VM memory budget, payload parse cap 64 KiB and depth 32, no regex from data, builtin allowlist (each with complexity and charge; hazardous ones replaced by bounded, sorted or capped versions), per-builtin adversarial tests, deterministic cost budget with a 40 ms deadline backstop, slow-evaluation metric, fuzz test | An inefficient definition written by the operator can be slow within those bounds. |
 | T-33 | Enumeration and polling floods of `/api/v1/states` | ADV-1 | Identical 404s for missing, protected and switched-off, a 2 req/s per-IP bucket on top of the listener's, bans, in-memory reads, no names in metric labels | Names of public states are guessable; their values are public by design. |
 | T-34 | A CDN caches a state and serves it to the wrong reader | ADV-1 | `Cache-Control`, `CDN-Cache-Control` and `Cloudflare-CDN-Cache-Control` `no-store`, `Vary: Authorization` | A Cloudflare rule that overrides origin headers ("cache everything" with an edge TTL) would still cache; the operator guide says so. |
 | T-35 | State and window cost: many states, a flood of events or keys inflates memory, tick load, backfill I/O or the cover | ADV-3 (publish token) or a mistaken definition | `PULSE_STATES_MAX` (4096) and `PULSE_STATES_MAX_WINDOWS` (1 024) with a documented worst case, fixed 60 buckets per window regardless of rate, 256-key cap with eviction, 4 windows per state, ticks only at boundaries where buckets expire, a 256-subject cover cap, one catch-up at a time capped at 200 000 messages / 60 s, memory and tick-latency metrics | A flood can saturate a `distinct` (lower bound, flagged) or skew a count the attacker can publish to anyway (T-31); raised limits need a memory budget. |
