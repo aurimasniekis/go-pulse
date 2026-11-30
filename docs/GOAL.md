@@ -227,7 +227,7 @@ Requirement IDs are stable: `PL-<AREA>-NNN`. They are never reused or renumbered
 
 | ID | Requirement |
 |---|---|
-| PL-ING-001 | **HTTP tokens.** The operator creates bearer tokens with grants, expiry and optional source CIDRs. The secret is shown once and stored as a SHA-256 hash with a prefix for identification. |
+| PL-ING-001 | **HTTP tokens.** The operator creates bearer tokens with grants, expiry and optional source CIDRs. The secret is shown once and stored as a SHA-256 hash with a prefix for identification. A token may be created without expiry only when it is publish-only and every subject starts with the literal `evt.<domain>.<entity>`, has at least 4 tokens and no `>` (ADR-0042); it stays active until revoked. |
 | PL-ING-002 | **Publish.** `POST /api/v1/publish/{subject}` publishes the body with envelope headers derived from request headers and returns the stream sequence. It honors `Idempotency-Key` as `Nats-Msg-Id`. |
 | PL-ING-003 | **Batch publish.** `POST /api/v1/publish` accepts up to 100 events in one JSON request. |
 | PL-ING-004 | **Request bridge.** `POST /api/v1/request/{subject}` does a NATS request with a bounded timeout (max 30 s) and returns the reply. |
