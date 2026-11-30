@@ -423,15 +423,39 @@ same environment without `window` (no recursion) and with `trigger == 'event'`.
 | Value | ≤ 4 KiB as JSON, string map keys, depth ≤ 8 | after evaluation; else an evaluation error |
 | Payload parsing | ≤ 64 KiB, JSON depth ≤ 32 | before evaluation; larger payloads give `payload == nil` |
 | Disabled builtins | `now` (determinism), `repeat` (amplification) | `expr.DisableBuiltin(…)` |
-| Custom functions | `merge(map, map)`, `omit(map, key)` for map reducers; both copy, results bounded by the value cap | `expr.Function` with typed signatures |
+| Custom functions | `merge(map, map)`, `omit(map, key)` for map reducers (`merge` replaces expr-lang's builtin of that name); both copy, at most 1 024 keys in and out, results bounded by the value cap | `expr.Function` with typed signatures |
 | Window `where` / `value` / `key` | bool / number (int or float, finite) / string ≤ 64 bytes; anything else is an evaluation error and the event is not added to that window | compile options, runtime check |
-| Regular expressions | literal patterns only (compiled at definition time); patterns from data are refused | AST patch visitor; Go RE2 is linear-time |
+| Regular expressions | literal patterns only (compiled at definition time); patterns from data are refused; at most 1 000 compiled instructions | AST patch visitor; Go RE2 is linear in input × program size, so the cost weight of `matches` grows with the program (below) |
+| Cost budget | 10 000 000 units per run, deterministic; exhaustion is an evaluation error (`cost budget exceeded`) | AST patch: guards and operand charges (below) |
+| Deadline (backstop) | 40 ms wall clock per run, checked by the same guards | counted in `pulse_state_eval_aborted_total{reason="deadline"}` and logged |
 | Slow evaluation | > 25 ms logs a warning and counts `pulse_state_eval_slow_total` | wall clock around `Run` |
 
-expr-lang has no preemption, so there is no hard timeout: the bound comes from the inputs. A program of at most 256
-nodes over an environment of at most 64 KiB, under a memory budget, finishes in bounded time; a fuzz test with
-adversarial payloads and expressions asserts < 50 ms per evaluation. The implementor confirms the options against the
-pinned version; a library change that loosens them fails that test.
+**Bounding evaluation time (cost budget).** expr-lang has no preemption, and the limits above do not bound the time
+on their own: the memory budget caps the number of loop iterations (about 65 000 in total), not the work per
+iteration, and string operations and regular expressions over a 64 KiB payload are not charged. Measured on v1.18.1,
+`count(1..20000, text matches '(a|b)*c')` runs for 35 s and a single `text matches '(?:ab|ba|…){1,300}z'` for 1.6 s.
+So `internal/states/expr` adds a **deterministic cost budget**:
+
+- At compile time an AST patch inserts a guard before every call, builtin, binary operation and loop body (100 units
+  each), and wraps every non-literal operand of a call, builtin or binary operation in a charge of *size × weight*
+  units. The wrapper keeps the operand's static type, so type checking is unchanged. Size: 8 per scalar, 8 plus the length per
+  string, 8 plus the elements (and keys) per array or map, counted deeply but never past the remaining budget. Weight:
+  4 by default, higher for operations that cost more per byte (`==`/`!=`/`in` 16 for deep equality, `replace` 24,
+  `toJSON` 32, `fromJSON` 48, …), and for `matches` 8 × the pattern's compiled instruction count (at least 64).
+- Operands are charged **before** the operation runs, so an expensive operation is refused before it starts.
+- When the budget is spent the run stops with `cost budget exceeded`, an ordinary evaluation error (state unchanged,
+  counted in `pulse_state_eval_aborted_total{reason="cost"}`). The same expression over the same environment stops at
+  the same point after the same work, so replays after a crash re-derive the same result (§5.2).
+- **Calibration:** `TestCostCalibration` runs every charged operation over a 64 KiB text and a large payload and fails
+  if any costs more than 50 ms / budget = 5 ns per unit. On the reference node the worst is about 0.7 ns per unit (a
+  `reduce` over 60 000 elements), so the budget alone ends an evaluation after about 7 ms there; the margin covers
+  slower machines and the fuzzer's instrumentation (two to three times slower).
+- **Backstop:** the guards also check a 40 ms wall-clock deadline for work the cost model misses. Only that outcome
+  depends on the clock; it is counted separately (`reason="deadline"`) and logged, so a gap in the model shows up.
+
+A fuzz test (`FuzzEval`, 30 s in CI) with adversarial payloads and expressions runs **with the deadline disabled** and
+asserts < 50 ms per evaluation, so the cost budget alone must hold the bound; a library change that loosens a limit
+or adds an uncharged expensive operation fails that test.
 
 **Validation at definition time:** all three expressions are compiled against the environment type; errors return
 422 with the compiler message. The admin API also offers a dry run (§7).
@@ -868,6 +892,7 @@ access log and metrics.
 
 **Metrics** (bounded labels, no names): `pulse_states` (gauge by `visibility`), `pulse_state_events_total`,
 `pulse_state_changes_total{cause}`, `pulse_state_eval_errors_total`, `pulse_state_eval_slow_total`,
+`pulse_state_eval_aborted_total{reason}` (`cost`, `deadline`; §5.3),
 `pulse_state_reads_total{access="public|token",result}`, `pulse_state_lag_messages`, `pulse_state_windows`,
 `pulse_state_ticks_total`, `pulse_state_tick_seconds` (histogram: boundary to commit), `pulse_state_window_memory_bytes`,
 `pulse_state_window_key_evictions_total`, `pulse_state_memory_bytes`, `pulse_state_change_events_total{result}`,

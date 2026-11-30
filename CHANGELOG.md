@@ -13,6 +13,12 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   tokens. Existing tokens and the defaults (365 days, at most 3650) are unchanged. The database migration makes
   `http_tokens.expires_at` nullable. The dashboard's token form has a **Never expires** option (enabled only when the
   grants qualify, with the reason when not) and the list shows **Never**; the website documents the rule.
+- Groundwork for States (not reachable yet): the sandbox that will evaluate state expressions, built on the new
+  dependency `github.com/expr-lang/expr` v1.18.1. Expressions are limited in size (2 KiB, 256 nodes), memory and
+  work (a deterministic cost budget per evaluation, with a 40 ms time limit as a backstop), and cannot read the clock
+  or use regular expressions built from event data. New metrics (0 until states ship): `pulse_state_eval_slow_total`
+  (evaluations slower than 25 ms) and `pulse_state_eval_aborted_total{reason}` (evaluations stopped by the cost
+  budget or the time limit).
 
 ## [0.1.7] - 2026-11-19
 
