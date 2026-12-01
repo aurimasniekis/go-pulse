@@ -105,6 +105,7 @@ export function tokenSnippets(publicUrl: string, grants: Grant[]): Record<string
   const base = (publicUrl || 'https://events.example.com') + '/api/v1'
   const pubGrant = firstGrant(grants, 'publish')
   const sub = firstGrant(grants, 'subscribe')?.subject
+  const state = firstGrant(grants, 'state')?.subject
   const out: Record<string, string> = {}
   if (pubGrant) {
     out.Publish = `curl -X POST ${base}/publish/${exampleSubject(pubGrant.subject!)} \\
@@ -117,6 +118,13 @@ export function tokenSnippets(publicUrl: string, grants: Grant[]): Record<string
     out.Replay = `curl -G ${base}/events -H "Authorization: Bearer $PULSE_TOKEN" \\
   --data-urlencode 'subject=${sub}' --data-urlencode 'since=2026-01-01T00:00:00Z'`
     out.Tail = `curl -N -G ${base}/tail -H "Authorization: Bearer $PULSE_TOKEN" --data-urlencode 'subject=${sub}'`
+  }
+  if (state) {
+    const name = state
+      .split('.')
+      .map((t) => (t === '*' || t === '>' ? 'thing' : t))
+      .join('.')
+    out['Read state'] = `curl ${base}/states/${name} -H "Authorization: Bearer $PULSE_TOKEN"`
   }
   return out
 }

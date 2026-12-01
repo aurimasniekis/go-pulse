@@ -20,6 +20,13 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   publish and request bridge refuse those subjects with 403 for every token.
 
 ### Added
+- Dashboard: a **States** page under Events (permissions `states.read` and `states.write`). It lists states with
+  their value, visibility and error counters and shows the configured limits. A detail view shows the current value,
+  the source event, per-window aggregates with partial, overflow and backfilling badges and a copyable `curl` for the
+  read URL, with reset, backfill and delete. The editor covers filters, expressions, windows, TTL, visibility, change
+  events and backfill, warns when a state is public or publishes its value into EVENTS, and has a dry-run **Test**
+  panel. The HTTP token form now offers the `state` grant (a state name or pattern); **Never expires** stays
+  available for narrow `state` grants, exactly as the server decides.
 - States admin API: `GET/POST /api/admin/v1/states` (paged list, create), `GET/PUT/DELETE /states/{id}` (the state with
   its value, `backfilling` and per-window aggregates; replace with the `version` you read; delete with
   `?confirm=<name>`), `POST /states/{id}/reset`, `POST /states/{id}/backfill` and `POST /states/test`, a dry run of an

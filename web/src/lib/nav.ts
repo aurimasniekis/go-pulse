@@ -1,6 +1,6 @@
 import {
   IconActivity, IconAlertTriangle, IconArchive, IconBinaryTree2, IconDatabase, IconFileText, IconGauge, IconKey,
-  IconLayoutDashboard, IconListSearch, IconPlugConnected, IconServer, IconSettings, IconShieldLock, IconTicket, IconUsers, IconWebhook,
+  IconLayoutDashboard, IconListSearch, IconPlugConnected, IconServer, IconSettings, IconShieldLock, IconToggleRight, IconTicket, IconUsers, IconWebhook,
 } from '@tabler/icons-react'
 import type { ComponentType } from 'react'
 import type { Perm } from '@/api/auth'
@@ -20,6 +20,7 @@ export const nav: NavItem[] = [
   { to: '/tail', label: 'Live tail', icon: IconActivity, group: 'Events', perm: 'events.read' },
   { to: '/subjects', label: 'Subjects', icon: IconBinaryTree2, group: 'Events', perm: 'dashboard.read' },
   { to: '/streams', label: 'Streams', icon: IconDatabase, group: 'Events', perm: 'dashboard.read' },
+  { to: '/states', label: 'States', icon: IconToggleRight, group: 'Events', perm: 'states.read' },
   { to: '/kv', label: 'KV & Objects', icon: IconArchive, group: 'Events', perm: 'dashboard.read' },
   { to: '/clients', label: 'Clients', icon: IconPlugConnected, group: 'Access', perm: 'clients.read' },
   { to: '/tokens', label: 'HTTP tokens', icon: IconTicket, group: 'Access', perm: 'clients.read' },

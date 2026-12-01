@@ -21,6 +21,7 @@ import { Route as RecoverRouteImport } from './routes/recover'
 import { Route as SecurityRouteImport } from './routes/security'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as SetupRouteImport } from './routes/setup'
+import { Route as StatesRouteImport } from './routes/states'
 import { Route as SubjectsRouteImport } from './routes/subjects'
 import { Route as SystemRouteImport } from './routes/system'
 import { Route as TailRouteImport } from './routes/tail'
@@ -93,6 +94,11 @@ const SettingsRoute = SettingsRouteImport.update({
 const SetupRoute = SetupRouteImport.update({
   id: '/setup',
   path: '/setup',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const StatesRoute = StatesRouteImport.update({
+  id: '/states',
+  path: '/states',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SubjectsRoute = SubjectsRouteImport.update({
@@ -174,6 +180,7 @@ export interface FileRoutesByFullPath {
   '/security': typeof SecurityRoute
   '/settings': typeof SettingsRoute
   '/setup': typeof SetupRoute
+  '/states': typeof StatesRoute
   '/subjects': typeof SubjectsRoute
   '/system': typeof SystemRoute
   '/tail': typeof TailRoute
@@ -201,6 +208,7 @@ export interface FileRoutesByTo {
   '/security': typeof SecurityRoute
   '/settings': typeof SettingsRoute
   '/setup': typeof SetupRoute
+  '/states': typeof StatesRoute
   '/subjects': typeof SubjectsRoute
   '/system': typeof SystemRoute
   '/tail': typeof TailRoute
@@ -229,6 +237,7 @@ export interface FileRoutesById {
   '/security': typeof SecurityRoute
   '/settings': typeof SettingsRoute
   '/setup': typeof SetupRoute
+  '/states': typeof StatesRoute
   '/subjects': typeof SubjectsRoute
   '/system': typeof SystemRoute
   '/tail': typeof TailRoute
@@ -258,6 +267,7 @@ export interface FileRouteTypes {
     | '/security'
     | '/settings'
     | '/setup'
+    | '/states'
     | '/subjects'
     | '/system'
     | '/tail'
@@ -285,6 +295,7 @@ export interface FileRouteTypes {
     | '/security'
     | '/settings'
     | '/setup'
+    | '/states'
     | '/subjects'
     | '/system'
     | '/tail'
@@ -312,6 +323,7 @@ export interface FileRouteTypes {
     | '/security'
     | '/settings'
     | '/setup'
+    | '/states'
     | '/subjects'
     | '/system'
     | '/tail'
@@ -340,6 +352,7 @@ export interface RootRouteChildren {
   SecurityRoute: typeof SecurityRoute
   SettingsRoute: typeof SettingsRoute
   SetupRoute: typeof SetupRoute
+  StatesRoute: typeof StatesRoute
   SubjectsRoute: typeof SubjectsRoute
   SystemRoute: typeof SystemRoute
   TailRoute: typeof TailRoute
@@ -439,6 +452,13 @@ declare module '@tanstack/react-router' {
       path: '/setup'
       fullPath: '/setup'
       preLoaderRoute: typeof SetupRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/states': {
+      id: '/states'
+      path: '/states'
+      fullPath: '/states'
+      preLoaderRoute: typeof StatesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/subjects': {
@@ -548,6 +568,7 @@ const rootRouteChildren: RootRouteChildren = {
   SecurityRoute: SecurityRoute,
   SettingsRoute: SettingsRoute,
   SetupRoute: SetupRoute,
+  StatesRoute: StatesRoute,
   SubjectsRoute: SubjectsRoute,
   SystemRoute: SystemRoute,
   TailRoute: TailRoute,
