@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"slices"
 	"strings"
@@ -153,11 +154,15 @@ type CurrentValue struct {
 	cause         string          // the cause of the last change (event, ttl, reset, …), for a republished change event
 }
 
-// Limits are the operator's caps (PULSE_STATES_MAX, PULSE_STATES_MAX_WINDOWS, PULSE_STATES_PUBLIC).
+// Limits are the operator's caps (PULSE_STATES_MAX, PULSE_STATES_MAX_WINDOWS, PULSE_STATES_MAX_PROGRAM_BYTES,
+// PULSE_STATES_PUBLIC).
 type Limits struct {
 	MaxStates  int
 	MaxWindows int
-	Public     bool // PULSE_STATES_PUBLIC: public states may be created
+	// MaxProgramBytes is the budget for the estimated size of all compiled expressions (programBytes); 0 means the
+	// default, config.StatesMaxProgramBytesDefault.
+	MaxProgramBytes int64
+	Public          bool // PULSE_STATES_PUBLIC: public states may be created
 }
 
 // Validate checks the ranges of design §5.5.
@@ -167,6 +172,9 @@ func (l Limits) Validate() error {
 	}
 	if l.MaxWindows < 0 || l.MaxWindows > min(MaxWindowsPerState*l.MaxStates, config.StatesMaxCeiling) {
 		return fmt.Errorf("states: max windows must be between 0 and 4 × max states (at most %d)", config.StatesMaxCeiling)
+	}
+	if l.MaxProgramBytes < 0 {
+		return errors.New("states: max program bytes must not be negative")
 	}
 	return nil
 }
@@ -213,7 +221,109 @@ func New(db *store.DB, l Limits) (*Service, error) {
 	if err := l.Validate(); err != nil {
 		return nil, err
 	}
+	if l.MaxProgramBytes == 0 {
+		l.MaxProgramBytes = config.StatesMaxProgramBytesDefault
+	}
 	return &Service{db: db, limits: l, now: store.Now}, nil
+}
+
+// programTotal returns the estimated size of the compiled expressions of every state, leaving out the state skip
+// (empty for none). It sums the figure kept with each state (states.program_bytes), so it parses nothing.
+func programTotal(ctx context.Context, tx queryer, skip string) (int64, error) {
+	var total int64
+	err := tx.QueryRowContext(ctx, "SELECT COALESCE(SUM(program_bytes), 0) FROM states WHERE id != ?", skip).Scan(&total)
+	return total, err
+}
+
+// refreshProgramBytes recomputes states.program_bytes of every state: the estimate may change between versions and
+// states written before the column existed have 0.
+func refreshProgramBytes(ctx context.Context, db *store.DB) error {
+	return db.Write(ctx, func(tx *sql.Tx) error {
+		fixes, err := staleProgramBytes(ctx, tx)
+		if err != nil {
+			return err
+		}
+		for id, n := range fixes {
+			if _, err := tx.ExecContext(ctx, "UPDATE states SET program_bytes = ? WHERE id = ?", n, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// staleProgramBytes returns the current estimate of each state whose stored figure differs.
+func staleProgramBytes(ctx context.Context, tx *sql.Tx) (map[string]int64, error) {
+	rows, err := tx.QueryContext(ctx, "SELECT id, set_expr, clear_expr, value_expr, windows, program_bytes FROM states")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	fixes := map[string]int64{}
+	for rows.Next() {
+		var id, set, clear, value, windows string
+		var have int64
+		if err := rows.Scan(&id, &set, &clear, &value, &windows, &have); err != nil {
+			return nil, err
+		}
+		var ws []Window
+		_ = json.Unmarshal([]byte(windows), &ws) // a row this package wrote
+		if n := programsBytes(set, clear, value, ws); n != have {
+			fixes[id] = n
+		}
+	}
+	return fixes, rows.Err()
+}
+
+// programsBytes is the estimated size of the compiled expressions of one state definition.
+func programsBytes(set, clear, value string, ws []Window) int64 {
+	n := programBytes(set) + programBytes(clear) + programBytes(value)
+	for _, w := range ws {
+		n += programBytes(w.Where) + programBytes(w.Value) + programBytes(w.Key)
+	}
+	return n
+}
+
+func programLimitErr(total, limit int64) error {
+	return limitErr("the compiled expressions of all states would take about %s, over the budget of %s (PULSE_STATES_MAX_PROGRAM_BYTES); "+
+		"shorten the expressions, delete states or ask the operator to raise the budget", byteSize(total), byteSize(limit))
+}
+
+func byteSize(n int64) string {
+	switch {
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
+	case n >= 1<<10:
+		return fmt.Sprintf("%.1f KiB", float64(n)/(1<<10))
+	}
+	return fmt.Sprintf("%d bytes", n)
+}
+
+// CheckLimits first refills the stored program estimates (they may differ after an upgrade), then logs a warning for each limit the stored definitions exceed (a limit lowered below the current use).
+// Nothing is deleted or disabled: the limits only block creating and growing states.
+func (s *Service) CheckLimits(ctx context.Context, log *slog.Logger) error {
+	if err := refreshProgramBytes(ctx, s.db); err != nil {
+		return fmt.Errorf("states: refresh program sizes: %w", err)
+	}
+	ns, nw, err := usage(ctx, s.db.R())
+	if err != nil {
+		return err
+	}
+	if ns > s.limits.MaxStates {
+		log.Warn("states: more states than PULSE_STATES_MAX; none are deleted, no state can be created", "states", ns, "limit", s.limits.MaxStates)
+	}
+	if nw > s.limits.MaxWindows {
+		log.Warn("states: more windows than PULSE_STATES_MAX_WINDOWS; none are deleted, no window can be added", "windows", nw, "limit", s.limits.MaxWindows)
+	}
+	total, err := programTotal(ctx, s.db.R(), "")
+	if err != nil {
+		return err
+	}
+	if total > s.limits.MaxProgramBytes {
+		log.Warn("states: the compiled expressions exceed PULSE_STATES_MAX_PROGRAM_BYTES; none are deleted, no state can grow",
+			"estimated_bytes", total, "limit", s.limits.MaxProgramBytes)
+	}
+	return nil
 }
 
 func invalid(format string, a ...any) error {
@@ -499,11 +609,17 @@ func (s *Service) Create(ctx context.Context, in Input, actor audit.Actor) (*Sta
 		if nw+len(in.Windows) > s.limits.MaxWindows {
 			return limitErr("at most %d windows in total (PULSE_STATES_MAX_WINDOWS)", s.limits.MaxWindows)
 		}
+		own := programsBytes(in.Set, in.Clear, in.Value, in.Windows)
+		if total, err := programTotal(ctx, tx, ""); err != nil {
+			return err
+		} else if total+own > s.limits.MaxProgramBytes {
+			return programLimitErr(total+own, s.limits.MaxProgramBytes)
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO states(id, name, description, filters, set_expr, clear_expr, value_expr, initial, ttl_seconds, visibility,
-			public_times, windows, backfill, backfill_seconds, change_events, enabled, version, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+			public_times, windows, backfill, backfill_seconds, change_events, enabled, version, created_at, updated_at, program_bytes)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
 			id, in.Name, in.Description, string(filters), in.Set, in.Clear, in.Value, string(in.Initial), in.TTLSeconds, in.Visibility,
-			boolInt(in.PublicTimes), string(windows), in.Backfill, in.BackfillSeconds, boolInt(in.ChangeEvents), boolInt(in.Enabled), now, now); err != nil {
+			boolInt(in.PublicTimes), string(windows), in.Backfill, in.BackfillSeconds, boolInt(in.ChangeEvents), boolInt(in.Enabled), now, now, own); err != nil {
 			if uniqueViolation(err) {
 				return fmt.Errorf("%w: %q", ErrConflict, in.Name)
 			}
@@ -558,6 +674,15 @@ func (s *Service) Update(ctx context.Context, id string, in Input, actor audit.A
 				return limitErr("at most %d windows in total (PULSE_STATES_MAX_WINDOWS)", s.limits.MaxWindows)
 			}
 		}
+		// The program budget: only an update that grows the state's expressions can be refused by it.
+		own := programsBytes(in.Set, in.Clear, in.Value, in.Windows)
+		if grow := own - programsBytes(cur.Set, cur.Clear, cur.Value, cur.Windows); grow > 0 {
+			if total, err := programTotal(ctx, tx, id); err != nil {
+				return err
+			} else if now := total + own; now > s.limits.MaxProgramBytes {
+				return programLimitErr(now, s.limits.MaxProgramBytes)
+			}
+		}
 		// Windows: keep the rows of unchanged ones, replace the rest.
 		filtersChanged := !slices.Equal(cur.Filters, in.Filters)
 		old := map[string]Window{}
@@ -587,9 +712,9 @@ func (s *Service) Update(ctx context.Context, id string, in Input, actor audit.A
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE states SET name = ?, description = ?, filters = ?, set_expr = ?, clear_expr = ?, value_expr = ?, initial = ?,
 			ttl_seconds = ?, visibility = ?, public_times = ?, windows = ?, backfill = ?, backfill_seconds = ?, change_events = ?, enabled = ?,
-			version = version + 1, updated_at = ? WHERE id = ?`,
+			version = version + 1, updated_at = ?, program_bytes = ? WHERE id = ?`,
 			in.Name, in.Description, string(filters), in.Set, in.Clear, in.Value, string(in.Initial), in.TTLSeconds, in.Visibility,
-			boolInt(in.PublicTimes), string(windows), in.Backfill, in.BackfillSeconds, boolInt(in.ChangeEvents), boolInt(in.Enabled), now, id); err != nil {
+			boolInt(in.PublicTimes), string(windows), in.Backfill, in.BackfillSeconds, boolInt(in.ChangeEvents), boolInt(in.Enabled), now, own, id); err != nil {
 			if uniqueViolation(err) {
 				return fmt.Errorf("%w: %q", ErrConflict, in.Name)
 			}

@@ -119,6 +119,9 @@ type Config struct {
 	StatesPublic     bool // PULSE_STATES_PUBLIC: allow public states (served without a token)
 	StatesMax        int  // PULSE_STATES_MAX: states in total (1 … 16384, default 4096)
 	StatesMaxWindows int  // PULSE_STATES_MAX_WINDOWS: windows in total (0 … 4 × StatesMax, at most 16384, default min(1024, 4 × StatesMax))
+	// StatesMaxProgramBytes is PULSE_STATES_MAX_PROGRAM_BYTES: budget for the estimated size of all compiled state
+	// expressions (1MiB … 4GiB, default 64MiB).
+	StatesMaxProgramBytes int64
 
 	ShutdownTimeout time.Duration
 }
@@ -129,6 +132,10 @@ const (
 	StatesMaxCeiling        = 16384
 	StatesMaxWindowsDefault = 1024
 	StatesWindowsPerState   = 4
+
+	StatesMaxProgramBytesDefault = 64 << 20
+	StatesMaxProgramBytesMin     = 1 << 20
+	StatesMaxProgramBytesMax     = 4 << 30
 )
 
 // Getenv abstracts os.Getenv for tests.
@@ -198,6 +205,7 @@ func Load(getenv Getenv) (*Config, error) {
 	c.StatesPublic = e.bool("PULSE_STATES_PUBLIC", false)
 	c.StatesMax = e.int("PULSE_STATES_MAX", StatesMaxDefault)
 	c.StatesMaxWindows = e.int("PULSE_STATES_MAX_WINDOWS", min(StatesMaxWindowsDefault, StatesWindowsPerState*c.StatesMax))
+	c.StatesMaxProgramBytes = e.bytes("PULSE_STATES_MAX_PROGRAM_BYTES", StatesMaxProgramBytesDefault)
 	c.AlertInterval = e.dur("PULSE_ALERT_INTERVAL", time.Minute)
 	if v := strings.TrimSpace(getenv("PULSE_ALERT_REPEAT")); v == "off" || v == "0" {
 		c.AlertRepeat = -1
@@ -415,6 +423,9 @@ func (c *Config) Validate() error {
 	} else if c.StatesMaxWindows < 0 || c.StatesMaxWindows > min(StatesWindowsPerState*c.StatesMax, StatesMaxCeiling) {
 		errs = append(errs, fmt.Errorf("PULSE_STATES_MAX_WINDOWS must be between 0 and %d (4 × PULSE_STATES_MAX, at most %d)",
 			min(StatesWindowsPerState*c.StatesMax, StatesMaxCeiling), StatesMaxCeiling))
+	}
+	if c.StatesMaxProgramBytes < StatesMaxProgramBytesMin || c.StatesMaxProgramBytes > StatesMaxProgramBytesMax {
+		errs = append(errs, errors.New("PULSE_STATES_MAX_PROGRAM_BYTES must be between 1MiB and 4GiB"))
 	}
 	if c.EventsMaxBytes < 64<<20 {
 		errs = append(errs, errors.New("PULSE_EVENTS_MAX_BYTES must be at least 64MiB"))

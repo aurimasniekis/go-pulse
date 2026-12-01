@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -357,6 +358,18 @@ func TestDeadlineBackstop(t *testing.T) {
 
 func TestRegexComplexity(t *testing.T) {
 	compileErr(t, KindSet, "subject matches '(?:a|b|c|d|e){1,500}z'", Options{}, "too complex")
+	// Rune tables: an anchored class repeat copies its table into every instruction of the one-pass program.
+	compileErr(t, KindSet, "subject matches '^(?i)[\\\\pL\\\\pN\\\\pS]{990}$'", Options{}, "too large")
+	// The limit is per expression: each of these is accepted alone, both together are not.
+	one := "subject matches '^\\\\pL{2,100}$'"
+	if err := Validate(KindSet, one, Options{}); err != nil {
+		t.Fatal(err)
+	}
+	compileErr(t, KindSet, one+" || "+one, Options{}, "too large")
+	// A long case-folded literal is accepted: its instructions slice one array.
+	if err := Validate(KindSet, "subject matches '^(?i)"+strings.Repeat("k", 600)+"$'", Options{}); err != nil {
+		t.Fatal(err)
+	}
 	if err := Validate(KindSet, "subject matches '^evt[.](car|bike)[.][a-z]+$'", Options{}); err != nil {
 		t.Fatal(err)
 	}
@@ -537,4 +550,24 @@ func TestDesignExamples(t *testing.T) {
 			t.Fatalf("tick: %s %v", got, err)
 		}
 	})
+}
+
+// TestRegexRefusedCheaply: a refused pattern is not compiled by expr-lang's checker afterwards, nor are the patterns
+// after it, so refusing the third review's expression (52 anchored class repeats, about 500 MiB once compiled) costs
+// little memory.
+func TestRegexRefusedCheaply(t *testing.T) {
+	src := strings.TrimSuffix(strings.Repeat("t matches `^(?i)[\\pL\\pN\\pS]{990}$`||", 52), "||")
+	if len(src) > MaxSourceBytes {
+		t.Fatalf("source %d bytes", len(src))
+	}
+	var m0, m1 runtime.MemStats
+	runtime.ReadMemStats(&m0)
+	err := Validate(KindSet, src, Options{})
+	runtime.ReadMemStats(&m1)
+	if err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("err = %v", err)
+	}
+	if alloc := m1.TotalAlloc - m0.TotalAlloc; alloc > 16<<20 {
+		t.Fatalf("refusing allocated %d bytes", alloc)
+	}
 }

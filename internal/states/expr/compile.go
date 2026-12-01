@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
-	"regexp/syntax"
 	"time"
 	"unicode/utf8"
 
@@ -13,6 +12,7 @@ import (
 	"github.com/expr-lang/expr/ast"
 	"github.com/expr-lang/expr/builtin"
 	"github.com/expr-lang/expr/conf"
+	"github.com/expr-lang/expr/parser"
 	"github.com/expr-lang/expr/vm"
 )
 
@@ -72,25 +72,59 @@ var weights = map[string]int{
 
 // RE2 scans in time proportional to input length × program size, so the weight of matches grows with the compiled
 // pattern: regexWeightPerInst units per byte and instruction, and at most MaxRegexInsts instructions.
+//
+// MaxRegexRunes bounds the rune tables of all the patterns of one expression together (regexProfile.runes: the
+// character-class tables and the bound of their one-pass copies, design §5.5). With MaxRegexInsts it makes the memory
+// of an expression's patterns bounded by construction; ordinary patterns use a few thousand runes (the table of \pL
+// is 2 048), an anchored ^[\pL\pN_-]{1,64}$ about 200 000 and ^\pL{2,100}$ about 275 000.
 const (
 	regexWeightPerInst = 8
 	MaxRegexInsts      = 1000
+	MaxRegexRunes      = 1 << 19
 )
 
-// regexInsts returns the size of the compiled program of a literal pattern, refusing patterns over MaxRegexInsts.
-func regexInsts(pattern string) (int, error) {
-	re, err := syntax.Parse(pattern, syntax.Perl)
+// regexInsts returns the size of the compiled program of a literal pattern, refusing patterns over MaxRegexInsts and,
+// counting from used (the runes of the expression's earlier patterns), expressions over MaxRegexRunes. It returns the
+// instructions and the runes used so far including this pattern.
+func regexInsts(pattern string, used int64) (int, int64, error) {
+	p, err := analyzeRegex(pattern, MaxRegexRunes-used)
 	if err != nil {
-		return 0, fmt.Errorf("invalid regular expression: %w", err)
+		return 0, used, fmt.Errorf("invalid regular expression: %w", err)
 	}
-	prog, err := syntax.Compile(re.Simplify())
-	if err != nil {
-		return 0, fmt.Errorf("invalid regular expression: %w", err)
+	if p.insts > MaxRegexInsts {
+		return 0, used, fmt.Errorf("regular expression is too complex (%d instructions, at most %d)", p.insts, MaxRegexInsts)
 	}
-	if len(prog.Inst) > MaxRegexInsts {
-		return 0, fmt.Errorf("regular expression is too complex (%d instructions, at most %d)", len(prog.Inst), MaxRegexInsts)
+	if used += p.runes(); used > MaxRegexRunes {
+		return 0, used, fmt.Errorf("regular expressions are too large: their character tables hold more than %d runes "+
+			"(use smaller character classes or fewer repetitions)", MaxRegexRunes)
 	}
-	return len(prog.Inst), nil
+	return int(p.insts), used, nil
+}
+
+// checkPatterns applies the regular expression limits to the literal patterns of src before expr-lang compiles it:
+// its type checker compiles every pattern (and runs before the patcher), so a refused pattern must never reach it.
+// Parse errors and non-literal patterns are left to the compiler and the patcher.
+func checkPatterns(src string) error {
+	c := patternChecker{}
+	if tree, err := parser.Parse(src); err == nil {
+		ast.Walk(&tree.Node, &c)
+	}
+	return c.err
+}
+
+type patternChecker struct {
+	runes int64
+	err   error
+}
+
+func (c *patternChecker) Visit(node *ast.Node) {
+	n, ok := (*node).(*ast.BinaryNode)
+	if !ok || n.Operator != "matches" || c.err != nil {
+		return
+	}
+	if lit, ok := n.Right.(*ast.StringNode); ok {
+		_, c.runes, c.err = regexInsts(lit.Value, c.runes)
+	}
 }
 
 func weightOf(op string) int {
@@ -220,6 +254,9 @@ func (e *Evaluator) Compile(kind Kind, src string, opts Options) (*Program, erro
 	}
 	if !utf8.ValidString(src) {
 		return nil, fmt.Errorf("%s: expression is not valid UTF-8", kind)
+	}
+	if err := checkPatterns(src); err != nil {
+		return nil, fmt.Errorf("%s: %w", kind, err)
 	}
 	pt := &patcher{}
 	if !kind.windowKind() {
@@ -432,7 +469,8 @@ func wrapCall(node *ast.Node, name string, n int) {
 type patcher struct {
 	windows map[string]bool // nil for window expressions
 	err     error
-	sites   int // substring search call sites wrapped so far
+	sites   int   // substring search call sites wrapped so far
+	runes   int64 // regexProfile.runes of the matches patterns so far
 }
 
 func (p *patcher) fail(err error) {
@@ -451,11 +489,12 @@ func (p *patcher) Visit(node *ast.Node) {
 				p.fail(errors.New("the pattern of matches must be a string literal"))
 				return
 			}
-			insts, err := regexInsts(lit.Value)
+			insts, runes, err := regexInsts(lit.Value, p.runes)
 			if err != nil {
 				p.fail(err)
 				return
 			}
+			p.runes = runes
 			w = max(w, regexWeightPerInst*insts)
 		}
 		costNode(&n.Left, w)

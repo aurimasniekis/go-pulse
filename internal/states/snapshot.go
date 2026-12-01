@@ -5,6 +5,7 @@ import (
 	"maps"
 	"time"
 
+	"github.com/aurimasniekis/go-pulse/internal/states/expr"
 	"github.com/aurimasniekis/go-pulse/internal/store"
 )
 
@@ -85,21 +86,12 @@ func (e *Engine) entry(d *stateDef, v *val) *Entry {
 // Memory estimate of a state (§5.5, pulse_state_memory_bytes): its definition and compiled programs, its value (held
 // once: the snapshot entry shares it) and the fixed parts of the value, the entry and the definition.
 //
-// A compiled program keeps its AST, the cost-budget patches and the bytecode. Measured with expr-lang v1.18.1: about
-// 1.6 KiB for "window.opens.count", 8.7 KiB for the 62-byte reducer of §4.3 (b) and 97 KiB for a 621-byte expression
-// at the 256-node cap, so the estimate grows with the source length.
-const (
-	programBase    = 256
-	programPerByte = 160
-	stateOverhead  = 2 << 10
-)
+// A compiled program keeps its AST, the cost-budget patches and the bytecode: its estimate is deterministic and grows
+// with the AST node count and, slightly, with the bytes of string literals (expr.EstimateBytes). The same estimate
+// is what PULSE_STATES_MAX_PROGRAM_BYTES bounds.
+const stateOverhead = 2 << 10
 
-func programBytes(src string) int64 {
-	if src == "" {
-		return 0
-	}
-	return programBase + programPerByte*int64(len(src))
-}
+func programBytes(src string) int64 { return expr.EstimateBytes(src) }
 
 func definitionBytes(st *State) int64 {
 	n := int64(len(st.ID) + len(st.Name) + len(st.Description) + 2*len(st.Initial))

@@ -15,6 +15,10 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   `reply` grant on `_sys.alert.` subjects; `subscribe` is unchanged.
 
 ### Added
+- New setting `PULSE_STATES_MAX_PROGRAM_BYTES` (default `64MiB`, 1MiB to 4GiB): a global budget for the estimated size
+  of all compiled state expressions. Creating a state, or updating one so its expressions grow, beyond the budget is
+  refused with 422. The estimate is deterministic (512 bytes + 640 bytes per expression node + 3 bytes per string literal byte, plus for every `matches` pattern an upper bound of the compiled regular expression computed from its compiled program, including the one-pass copy Go keeps for patterns anchored with `^`; at most about 18.6 MiB for one expression; the metric `pulse_state_memory_bytes` uses it too). Regular expressions get a second limit besides 1 000 instructions per pattern: the patterns of one expression may hold at most 524 288 runes of character-class tables together (one-pass copies included), so a pattern such as `^(?i)[\pL\pN\pS]{990}$` is refused with 422. Lowering the budget deletes
+  nothing; it logs a warning at start. The estimate of each state is kept with it (database migration 0013, refilled at start).
 - Groundwork for States (not reachable yet): the evaluation engine now runs inside pulsed. With no states defined it
   reads nothing. It evaluates states from one ordered consumer on `EVENTS`, commits values with its checkpoint, and
   applies TTLs. Each change is announced on `_sys.state.<name>` and, for states with change events on, stored as an
