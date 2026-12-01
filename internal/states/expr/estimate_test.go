@@ -169,12 +169,22 @@ func TestEstimateCalibration(t *testing.T) {
 	}
 }
 
-// TestRegexBound checks the per-pattern bound against the heap of regexp.Compile alone, for patterns that stress
-// each part of it: class tables (and their capacity left over by merging), one-pass copies, alternations whose one-pass
-// rune sets merge, case folding and plain repeats.
 // TestRegexCompileCost: a pattern whose one-pass analysis is quadratic is refused before it is compiled, and the ones
-// that are accepted compile within the transient allocation the limit stands for.
+// that are accepted compile within the transient allocation the limit stands for. The largest run of distinct optional
+// runes under the cap compiles within 32 MB, and one more is refused.
 func TestRegexCompileCost(t *testing.T) {
+	const edge = 77 // onePassWork of ^ + edge optional runes + \pN$ is just under MaxOnePassWork; edge+1 is over it
+	atEdge := "^" + optionalRunes(edge) + "\\pN$"
+	if _, _, err := regexInsts(atEdge, 0); err != nil {
+		t.Fatalf("%d optional runes refused: %v", edge, err)
+	}
+	if got := compileAlloc(atEdge); got > 32<<20 {
+		t.Errorf("%d optional runes: compile allocated %d bytes", edge, got)
+	}
+	overEdge := "^" + optionalRunes(edge+1) + "\\pN$"
+	if _, _, err := regexInsts(overEdge, 0); err == nil || !strings.Contains(err.Error(), "too costly") {
+		t.Fatalf("%d optional runes: expected a compile cost refusal, got %v", edge+1, err)
+	}
 	bad := "^" + optionalRunes(400) + "\\pN$"
 	if _, _, err := regexInsts(bad, 0); err == nil || !strings.Contains(err.Error(), "too costly") {
 		t.Fatalf("expected a compile cost refusal, got %v", err)
@@ -185,7 +195,7 @@ func TestRegexCompileCost(t *testing.T) {
 	good := []string{
 		"^[\\pL\\pN_-]{1,64}$", "^\\pL{2,100}$", "^(?:\\pL\\pN?){1,50}$", "^[a-z]{997}",
 		"^(?i:hello|world)+[0-9]{1,20}$", "^[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}$", "^" + alternation(100) + "$",
-		"^" + optionalRunes(50) + "\\pN$", "^" + strings.Repeat("a?", 30) + "$",
+		"^" + optionalRunes(50) + "\\pN$", "^" + strings.Repeat("a?", 100) + "$",
 	}
 	for _, pat := range good {
 		if _, _, err := regexInsts(pat, 0); err != nil {
@@ -198,7 +208,7 @@ func TestRegexCompileCost(t *testing.T) {
 	}
 	// Unbounded, the refused pattern allocates far more: the test shows what the limit guards against.
 	if got := compileAlloc(bad); got < 128<<20 {
-		t.Errorf("reviewer pattern allocated only %d bytes: the test no longer shows the cost", got)
+		t.Errorf("unbounded, the pattern of 400 optional runes allocated only %d bytes: the test no longer shows the cost", got)
 	}
 }
 
@@ -220,6 +230,9 @@ func compileAlloc(pat string) uint64 {
 	return b.TotalAlloc - a.TotalAlloc
 }
 
+// TestRegexBound checks the per-pattern bound against the heap of regexp.Compile alone, for patterns that stress
+// each part of it: class tables (and their capacity left over by merging), one-pass copies, alternations whose one-pass
+// rune sets merge, case folding and plain repeats.
 func TestRegexBound(t *testing.T) {
 	if testing.Short() || raceEnabled {
 		t.Skip("heap measurement: not under -short or -race")

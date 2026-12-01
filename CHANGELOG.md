@@ -15,10 +15,6 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   `reply` grant on `_sys.alert.` subjects; `subscribe` is unchanged.
 
 ### Added
-- States: regular expressions anchored with `^` now have a bound on their compile cost. A pattern whose one-pass
-  analysis would merge more than 1 048 576 runes (for instance `^` followed by hundreds of distinct optional runes) is
-  refused with 422 before it is compiled; before, such a pattern could allocate hundreds of megabytes transiently.
-  Ordinary patterns are not affected.
 - New setting `PULSE_STATES_MAX_PROGRAM_BYTES` (default `64MiB`, 1MiB to 4GiB): a global budget for the estimated size
   of all compiled state expressions. Creating a state, or updating one so its expressions grow, beyond the budget is
   refused with 422. The estimate is deterministic (512 bytes + 640 bytes per expression node + 3 bytes per string literal byte, plus for every `matches` pattern an upper bound of the compiled regular expression computed from its compiled program, including the one-pass copy Go keeps for patterns anchored with `^`; at most about 18.6 MiB for one expression; the metric `pulse_state_memory_bytes` uses it too). Regular expressions get a second limit besides 1 000 instructions per pattern: the patterns of one expression may hold at most 524 288 runes of character-class tables together (one-pass copies included), so a pattern such as `^(?i)[\pL\pN\pS]{990}$` is refused with 422. Lowering the budget deletes
@@ -67,6 +63,12 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   grants (tokens and clients) and inbound webhooks under them are refused with 422; a webhook stored earlier with such
   a subject answers 403 and publishes nothing. Subscribing to them stays an
   ordinary `subscribe` grant.
+
+### Fixed
+- States: bound the compile cost of regular expressions anchored with `^`. A pattern whose one-pass
+  analysis would merge more than 1 048 576 runes (for instance `^` followed by 78 or more distinct optional runes) is
+  refused with 422 before it is compiled; before, such a pattern could allocate hundreds of megabytes transiently.
+  Ordinary patterns are not affected.
 
 ## [0.1.8] - 2026-11-30
 
