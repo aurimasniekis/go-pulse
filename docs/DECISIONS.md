@@ -715,6 +715,33 @@
   keeping the admin route only (SDK clients cannot use it).
 - **Consequences:** admin route unchanged. OpenAPI (public) regenerated; CHANGELOG, API and SDK docs updated.
 
+### ADR-0046 — The tick latency gate measures twice before it fails
+
+Status: accepted (proposed by the implementor; the operator confirms the bound handling before merge).
+
+`TestTickLatency` (`make test-cost`) failed in CI on shared runners although main is unchanged: p99 218 ms and 186 ms
+over 300 ticks, the test taking 31 s instead of about 12 s, and a re-run passed. Locally the median is about 28 ms, p99
+about 41 ms (one maximum near 290 ms). At least four ticks over 100 ms in one run is sustained slowness of the runner,
+not an outlier, so more samples or a different percentile cannot absorb it. The wall clock on a shared runner cannot be
+made stable.
+
+Options weighed: CPU time instead of wall time (misses the SQLite commit and fsync, which the bound of §5.7.5 covers);
+a looser CI tail (relaxes the bound for good, and a 2x slowdown at p99 41 ms to 82 ms would then pass); a non-blocking
+trend job (catches nothing); retrying once.
+
+Decision: keep the bounds of §5.7.5 (p99 < 100 ms) and the median bound (< 50 ms) unchanged, and let the gate measure up
+to twice, each on a fresh engine; it fails only if both attempts break a bound. A real regression shows in every
+attempt (a 2x slowdown puts the median over the bound), a noisy neighbour rarely does twice in a row. The test
+always logs median, p99 and max of every attempt (make test-cost runs with -v, so CI shows them on green runs too).
+
+Measured margin (local, injected 2x slowdown; baseline median 28.7 ms, p99 37.9 ms): attempt 1's median was 51.9 ms,
+3.8% over the 50 ms bound, so the injection measured 1.81x, and the median bound corresponds to 50 / 28.7 = 1.74x of the
+local baseline. So a slowdown up to about 1.74x passes the median bound on attempt 1 and the gate stays green; the p99
+bound (100 ms, 2.6x the baseline p99) does not catch it either. The median bound is
+provisional: revisit it once the CI medians are visible in the green logs, and move it to the CI baseline if the runners
+are slower than this machine. This is not a relaxation of a security requirement.
+Cost: a failing gate takes up to twice as long.
+
 ## 2. Open review items
 
 | ID | Item | Default until decided |
