@@ -80,8 +80,8 @@ with their value, visibility and error counters and shows the configured limits 
 the current value, the source event, per-window aggregates with partial, overflow and backfilling badges and a copyable
 `curl` for the read URL, with reset, backfill and delete. The editor covers filters, expressions, windows, TTL,
 visibility, change events and backfill; it warns when a state is public or publishes its value into `EVENTS`, and its
-**Test** panel dry-runs the unsaved definition against a sample event or the newest matching events. It needs
-`states.read`; changing needs `states.write`, and making a state public asks you to confirm it is you. See
+**Test** panel dry-runs the unsaved definition against the newest matching events (at most 20). It needs
+`states.read`; changing needs `states.write`, and creating a public state, editing one that is or stays public, or changing a state's visibility, asks you to confirm it is you. See
 [States](/operators/states).
 
 ### Subjects
@@ -132,7 +132,7 @@ A client's page has its identity, grants and live connections, with **Rotate**, 
 
 Bearer tokens for tools that use the [HTTP API](/clients/http) instead of NATS. Each token has its own grants, an
 expiry and optionally a list of source networks. Tokens are stored only as hashes and shown once. The create form's
-**Never expires** option is enabled only when the grants qualify (publish grants, where every subject must start with the literal tokens `evt.<domain>.<entity>`, have at least 4 tokens and contain no `>`; a `*` is allowed only from the 4th token on, as in `evt.phone.shortcut.*`; and narrow `state` read grants: one state name, or a pattern without `>` whose first token is a literal other than `pulse`, as in `car.driving` or `car.*`); otherwise it is disabled
+**Never expires** option is enabled only when the grants qualify (narrow grants only, in any mix of publish grants (every subject must start with the literal tokens `evt.<domain>.<entity>`, have at least 4 tokens and contain no `>`; a `*` is allowed only from the 4th token on, as in `evt.phone.shortcut.*`) and `state` read grants (one state name, or a pattern without `>` whose first token is a literal other than `pulse`, as in `car.driving` or `car.*`); otherwise it is disabled
 with the reason. Such tokens show **Never** in the Expires column until you revoke them.
 
 <Shot name="tokens" alt="HTTP tokens with grants, networks and last use" caption="HTTP tokens" />

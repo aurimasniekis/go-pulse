@@ -96,7 +96,7 @@ curl -fsS https://events.example.com/api/v1/states/car.driving/value -H "Authori
 
 A **protected** state needs an HTTP token with a `state` grant. A state marked **public** is served without a token,
 but only while the server runs with `PULSE_STATES_PUBLIC=true` (the default is `false`; with it off, a public state is
-served as protected). Making a state public, or changing its visibility, needs recent authentication in the
+served as protected). Creating a public state, editing one that is or stays public, or changing a state's visibility, needs recent authentication in the
 dashboard. See [HTTP API](/clients/http#state-reads) for the exact answers and headers, and the
 [security model](/security/) for what the endpoint does and does not reveal.
 
@@ -107,8 +107,7 @@ A `state` grant on an HTTP token names one state (`car.driving`) or a pattern wi
 on HTTP tokens only; clients refuse it, and it adds no NATS permission.
 
 **Never-expiring tokens** may carry `state` grants as long as each is narrow: one state name, or a pattern without
-`>` whose first token is a literal other than `pulse` (`car.driving`, `car.*`, `home.*.open`). A token with only such
-grants, or with them next to narrow publish grants, qualifies, which suits a widget that only reads. Broad patterns
+`>` whose first token is a literal other than `pulse` (`car.driving`, `car.*`, `home.*.open`). Any mix of narrow publish grants and such `state` grants qualifies, including a token with only `state` grants, which suits a widget that only reads. Broad patterns
 (`>`, `*`, `car.>`, `*.driving`) and every other action are refused with 422 naming the grant. Expiring tokens may
 hold any pattern.
 
@@ -140,7 +139,7 @@ present for `event`. `expires_at` is absent without a TTL or while cleared. `rev
 change. The payload never contains the source event, only what `value` returned.
 
 - **Rate:** at most one change event per state per second. Further changes inside the second are coalesced and the
-  latest value is published when it ends (`revision` shows the gap). A busy state therefore produces at most 86 400
+  latest value is published when it ends (`revision` shows the gap). The limit does not apply while pulsed drains at shutdown, when queued changes are flushed at once. The `_sys.state.<name>` notification is sent for every committed change and is never coalesced. A busy state therefore produces at most 86 400
   change events a day. They count in `pulse_state_change_events_total{result}` and
   `pulse_state_change_events_coalesced_total`.
 - **Delivery:** published after the commit and retried; after a restart or crash the latest value of every state
@@ -189,8 +188,7 @@ snapshot 32 MiB, the expression budget 64 MiB, windows 28 MiB); the live estimat
 `pulse_state_window_memory_bytes`. The [configuration reference](/reference/configuration#states) has the details,
 including how the expression budget is estimated.
 
-The dry run on the States page (`POST /states/test`) evaluates an unsaved definition against a sample event or the
-newest matching events (at most 20) and stores, publishes and counts nothing. At most two dry runs run at once; another
+The dry run on the States page (`POST /states/test`) evaluates an unsaved definition against the newest matching events (the API also takes a sample `event`; at most 20) and stores, publishes and counts nothing. At most two dry runs run at once; another
 gets 429 with `Retry-After`.
 
 ## Metrics

@@ -15,7 +15,7 @@ only as a hash; the prefix is shown in the dashboard so you can recognise it.
   the real client address from `CF-Connecting-IP`, trusted only on connections that passed Authenticated Origin Pulls.
 - **Expiry**: 365 days by default, at most 3650. For phone and IoT publishers that are hard to rotate (an iOS Shortcut, a
   sensor), a token can be created with **Never expires** (`never_expires: true` in the Admin API). It then stays active
-  until you revoke it. The server accepts this only for publish grants (every subject must start with the literal tokens `evt.<domain>.<entity>`, have at least 4 tokens and contain no `>`; a `*` is allowed only from the 4th token on, as in `evt.phone.shortcut.*`) and narrow `state` read grants (one state name, or a pattern without `>` whose first token is a literal other than `pulse`, as in `car.driving` or `car.*`); anything else is refused with 422. Prefer
+  until you revoke it. The server accepts this only when every grant is narrow, in any mix of publish grants (every subject must start with the literal tokens `evt.<domain>.<entity>`, have at least 4 tokens and contain no `>`; a `*` is allowed only from the 4th token on, as in `evt.phone.shortcut.*`) and `state` read grants (one state name, or a pattern without `>` whose first token is a literal other than `pulse`, as in `car.driving` or `car.*`); anything else is refused with 422. Prefer
   source networks on such a token, and revoke it when the device is lost.
 
 Send it as a bearer token:
