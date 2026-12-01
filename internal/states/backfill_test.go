@@ -1324,3 +1324,60 @@ func TestCatchupDrainedAfterConsumerRecreate(t *testing.T) {
 	})
 	mustDrained(t, c2, true, "recreated consumer delivered nothing")
 }
+
+// While a backfill re-derives a state, reads (the read API answers from Lookup) return the committed old value: never
+// a partial one. The new value appears at the hand-over.
+func TestBackfillReadsOldValue(t *testing.T) {
+	f := setupEngine(t)
+	for i := range 200 {
+		f.pub(t, "evt.door.x", fmt.Sprintf(`{"k":%d}`, i%4))
+	}
+	var rec recorder
+	r := f.run(t, f.svc, EngineOptions{backfillMsg: func() { time.Sleep(3 * time.Millisecond) }, backfillEvent: rec.add})
+	st := f.create(t, f.svc, Input{Name: "door.count", Filters: []string{"evt.door.*"}, Windows: []Window{{Name: "w", DurationSeconds: 600}},
+		Value: "window.w.count", Backfill: BackfillReplay})
+	f.backfilled(t, r, f.svc, st.ID)
+	if en, ok := r.e.Lookup("door.count"); !ok || string(en.Value) != "200" {
+		t.Fatalf("after the first backfill: %s %v", en.Value, ok)
+	}
+	starts := func() int {
+		n := 0
+		for _, k := range rec.list() {
+			if k == "start" {
+				n++
+			}
+		}
+		return n
+	}
+	updateState(t, f.svc, st.ID, func(in *Input) { in.Windows[0].Where = "payload?.k == 1" })
+	f.waitFor(t, "second catch-up started", func() bool { return starts() == 2 })
+	reads := 0
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if time.Now().After(deadline) {
+			t.Fatal("the backfill did not hand over")
+		}
+		cur, err := f.svc.Get(context.Background(), st.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		en, ok := r.e.Lookup("door.count")
+		if !ok {
+			t.Fatal("state missing during its backfill")
+		}
+		switch v := string(en.Value); v {
+		case "200":
+			reads++
+		case "50":
+		default:
+			t.Fatalf("read %s during the backfill, want the old 200 or the new 50", v)
+		}
+		if string(en.Value) == "50" && !cur.Backfilling && r.e.Status().Backfills == 0 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if reads == 0 {
+		t.Fatal("no read saw the backfill running")
+	}
+}

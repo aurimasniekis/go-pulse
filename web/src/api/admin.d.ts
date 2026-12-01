@@ -2733,7 +2733,7 @@ export interface components {
         };
         Grant: {
             /** @enum {string} */
-            action: "publish" | "subscribe" | "request" | "reply" | "durable" | "blobs";
+            action: "publish" | "subscribe" | "request" | "reply" | "durable" | "blobs" | "state";
             name?: string;
             stream?: string;
             subject?: string;
@@ -3967,7 +3967,7 @@ export interface components {
             /** @description publish, subscribe or request */
             grants?: components["schemas"]["Grant"][];
             name: string;
-            /** @description No expiry; the token stays active until revoked. Exclusive with expires_in_days. Only publish grants on subjects starting with literal evt.<domain>.<entity>, with at least 4 tokens, no '>' and '*' only from the 4th token, qualify (422 otherwise). */
+            /** @description No expiry; the token stays active until revoked. Exclusive with expires_in_days. Only narrow grants qualify (422 otherwise): publish grants on subjects starting with literal evt.<domain>.<entity>, with at least 4 tokens, no '>' and '*' only from the 4th token; and state grants on one state name or a pattern without '>' whose first token is literal and not pulse. */
             never_expires?: boolean;
         };
         "Update-client-grantsRequest": {

@@ -17,9 +17,12 @@ import (
 
 	"github.com/nats-io/nkeys"
 
+	"github.com/aurimasniekis/go-pulse/internal/audit"
 	"github.com/aurimasniekis/go-pulse/internal/bootstrap"
 	"github.com/aurimasniekis/go-pulse/internal/certs"
 	"github.com/aurimasniekis/go-pulse/internal/natsauth"
+	"github.com/aurimasniekis/go-pulse/internal/states"
+	"github.com/aurimasniekis/go-pulse/pkg/pulse"
 
 	"github.com/aurimasniekis/go-pulse/internal/config"
 	"github.com/aurimasniekis/go-pulse/internal/testutil/natstest"
@@ -238,5 +241,56 @@ func TestStartAddsStateSigningKey(t *testing.T) {
 			t.Fatalf("monitor counted %d", a.StateMon.Unverified())
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// The public read API serves the States engine's snapshot: a public state flips after an event, a protected one is a
+// 404 without a token (docs/design/states.md §6).
+func TestStatesPublicRead(t *testing.T) {
+	env := natstest.Start(t)
+	cfg := testConfig(t, env)
+	cfg.StatesPublic = true
+	ctx := context.Background()
+	a, err := Start(ctx, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Shutdown(ctx)
+	def := func(name, vis string) states.Input {
+		return states.Input{Name: name, Filters: []string{"evt.car.driving.started", "evt.car.driving.stopped"},
+			Set: "subject == 'evt.car.driving.started'", Clear: "subject == 'evt.car.driving.stopped'", Value: "true",
+			Initial: json.RawMessage("false"), Visibility: vis, Enabled: true}
+	}
+	for _, in := range []states.Input{def("car.driving", states.Public), def("car.secret", states.Protected)} {
+		if _, err := a.States.Create(ctx, in, audit.System); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a.StateEng.Reload()
+	base := "http://" + cfg.PublicAddr + "/api/v1/states/"
+	wait := func(want string) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for strings.TrimSpace(getBody(t, base+"car.driving/value")) != want {
+			if time.Now().After(deadline) {
+				t.Fatalf("car.driving never became %s", want)
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	wait("false")
+	pc, err := pulse.New(a.AppConn, "app-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pc.Publish(ctx, "evt.car.driving.started", "car.driving.started.v1", nil); err != nil {
+		t.Fatal(err)
+	}
+	wait("true")
+	if code := get(t, base+"car.secret"); code != http.StatusNotFound {
+		t.Fatalf("protected state without a token: %d", code)
+	}
+	if code := get(t, base+"car.driving"); code != http.StatusOK {
+		t.Fatalf("public document: %d", code)
 	}
 }

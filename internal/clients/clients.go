@@ -106,6 +106,10 @@ func newID() string { return strings.ToLower(ulid.MustNew(ulid.Now(), rand.Reade
 
 func validateGrants(gs []natsauth.Grant) error {
 	for i, g := range gs {
+		if g.Action == natsauth.ActState {
+			// States have no NATS read path: state grants belong on HTTP tokens (docs/design/states.md §6.2).
+			return fmt.Errorf("%w: grant %d: state grants are for HTTP tokens only", ErrInvalid, i)
+		}
 		if err := g.Validate(); err != nil {
 			return fmt.Errorf("%w: grant %d: %w", ErrInvalid, i, err)
 		}

@@ -255,7 +255,7 @@ type TokenInput struct {
 	Grants        []natsauth.Grant `json:"grants,omitempty" maxItems:"64" doc:"publish, subscribe or request"`
 	CIDRs         []string         `json:"cidrs,omitempty" maxItems:"32"`
 	ExpiresInDays int              `json:"expires_in_days,omitempty" minimum:"0" maximum:"3650" doc:"0 = 365 days"`
-	NeverExpires  bool             `json:"never_expires,omitempty" doc:"No expiry; the token stays active until revoked. Exclusive with expires_in_days. Only publish grants on subjects starting with literal evt.<domain>.<entity>, with at least 4 tokens, no '>' and '*' only from the 4th token, qualify (422 otherwise)."`
+	NeverExpires  bool             `json:"never_expires,omitempty" doc:"No expiry; the token stays active until revoked. Exclusive with expires_in_days. Only narrow grants qualify (422 otherwise): publish grants on subjects starting with literal evt.<domain>.<entity>, with at least 4 tokens, no '>' and '*' only from the 4th token; and state grants on one state name or a pattern without '>' whose first token is literal and not pulse."`
 }
 
 func registerTokens(api huma.API, d *Deps) {

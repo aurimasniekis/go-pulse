@@ -2391,7 +2391,8 @@
               "request",
               "reply",
               "durable",
-              "blobs"
+              "blobs",
+              "state"
             ],
             "type": "string"
           },
@@ -5729,7 +5730,7 @@
             "type": "string"
           },
           "never_expires": {
-            "description": "No expiry; the token stays active until revoked. Exclusive with expires_in_days. Only publish grants on subjects starting with literal evt.\u003cdomain\u003e.\u003centity\u003e, with at least 4 tokens, no '\u003e' and '*' only from the 4th token, qualify (422 otherwise).",
+            "description": "No expiry; the token stays active until revoked. Exclusive with expires_in_days. Only narrow grants qualify (422 otherwise): publish grants on subjects starting with literal evt.\u003cdomain\u003e.\u003centity\u003e, with at least 4 tokens, no '\u003e' and '*' only from the 4th token; and state grants on one state name or a pattern without '\u003e' whose first token is literal and not pulse.",
             "type": "boolean"
           }
         },

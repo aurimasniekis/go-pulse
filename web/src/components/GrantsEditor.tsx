@@ -11,6 +11,7 @@ const help: Record<Action, string> = {
   reply: 'Serve requests on a subject',
   durable: 'Named durable consumer <client-id>_<name> on the filter',
   blobs: 'Read and write the blobs object store',
+  state: 'Read the states whose names match (HTTP tokens only)',
 }
 
 const allActions: Action[] = ['publish', 'subscribe', 'request', 'reply', 'durable', 'blobs']

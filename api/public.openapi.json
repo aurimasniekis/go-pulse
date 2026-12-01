@@ -420,6 +420,56 @@
         ],
         "type": "object"
       },
+      "StateDoc": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/StateDoc.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "active": {
+            "description": "Whether the state is set",
+            "type": "boolean"
+          },
+          "changed_at": {
+            "description": "When active or value last changed. Absent on public reads unless the state exposes times",
+            "format": "date-time",
+            "type": "string"
+          },
+          "enabled": {
+            "description": "A disabled state keeps its last value",
+            "type": "boolean"
+          },
+          "expires_at": {
+            "description": "When the state clears without new events. Absent without a TTL, while cleared, and on public reads unless the state exposes times",
+            "format": "date-time",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "since": {
+            "description": "When active last changed. Absent on public reads unless the state exposes times",
+            "format": "date-time",
+            "type": "string"
+          },
+          "value": {
+            "description": "The state's current value (any JSON value)"
+          }
+        },
+        "required": [
+          "name",
+          "active",
+          "value",
+          "enabled"
+        ],
+        "type": "object"
+      },
       "StateKey": {
         "additionalProperties": false,
         "properties": {
@@ -488,7 +538,7 @@
     }
   },
   "info": {
-    "description": "Token-authenticated HTTP ingress for tools that cannot speak NATS. Send `Authorization: Bearer pulse_…`. Exceptions that need no token: `GET /health` and `GET /state-keys` (public state signing keys).",
+    "description": "Token-authenticated HTTP ingress for tools that cannot speak NATS. Send `Authorization: Bearer pulse_…`. Exceptions that need no token: `GET /health`, `GET /state-keys` (public state signing keys) and `GET /states/{name}` for states the operator made public.",
     "title": "Pulse public API",
     "version": "v1"
   },
@@ -898,6 +948,230 @@
           }
         },
         "summary": "State change signing keys (public)",
+        "tags": [
+          "states"
+        ]
+      }
+    },
+    "/states/{name}": {
+      "get": {
+        "description": "Without a token, only a public state is readable, and only when the server allows public states. With a token, a state is readable when one of the token's state grants matches its name; public states need no grant. A missing state, a protected state without a matching grant and a public state on a server that does not serve public states all return the same 404. An invalid token gets 401. Requests without a token are rate limited per address (2 per second, burst 10). Responses are never cached (no-store) and carry an ETag; send If-None-Match to get 304 while the state is unchanged.",
+        "operationId": "read-state",
+        "parameters": [
+          {
+            "description": "Bearer pulse_… with a state grant matching the name; not needed for a public state",
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "description": "Bearer pulse_… with a state grant matching the name; not needed for a public state",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-None-Match",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The state name, e.g. car.driving",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "description": "The state name, e.g. car.driving",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StateDoc"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Read a state",
+        "tags": [
+          "states"
+        ]
+      }
+    },
+    "/states/{name}/value": {
+      "get": {
+        "description": "Returns only the value as JSON (true, 3, {\"driving\":true}). Without a token, only a public state is readable, and only when the server allows public states. With a token, a state is readable when one of the token's state grants matches its name; public states need no grant. A missing state, a protected state without a matching grant and a public state on a server that does not serve public states all return the same 404. An invalid token gets 401. Requests without a token are rate limited per address (2 per second, burst 10). Responses are never cached (no-store) and carry an ETag; send If-None-Match to get 304 while the state is unchanged.",
+        "operationId": "read-state-value",
+        "parameters": [
+          {
+            "description": "Bearer pulse_… with a state grant matching the name; not needed for a public state",
+            "in": "header",
+            "name": "Authorization",
+            "schema": {
+              "description": "Bearer pulse_… with a state grant matching the name; not needed for a public state",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-None-Match",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The state name, e.g. car.driving",
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "description": "The state name, e.g. car.driving",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Unprocessable Entity"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          },
+          "500": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Read a state's value",
         "tags": [
           "states"
         ]

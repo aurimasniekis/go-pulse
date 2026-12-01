@@ -157,7 +157,7 @@ function Tokens() {
               />
               {!neverOk && (
                 <Text size="xs" c="dimmed" mt={4} data-testid="never-expires-reason">
-                  Never expires needs publish-only grants on subjects that start with literal evt.&lt;domain&gt;.&lt;entity&gt;, have at least 4 tokens and no '&gt;'. {neverProblem}
+                  Never expires needs narrow grants only: publish on subjects that start with literal evt.&lt;domain&gt;.&lt;entity&gt;, have at least 4 tokens and no '&gt;', or state reads of one state name or a pattern with a literal first token and no '&gt;'. {neverProblem}
                 </Text>
               )}
             </div>

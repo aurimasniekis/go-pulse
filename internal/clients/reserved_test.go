@@ -131,3 +131,60 @@ func TestReservedAlertGrants(t *testing.T) {
 	_ = nc.Publish("_sys.alert.forged", nil)
 	expectViolation(t, errs, "_sys.alert.forged")
 }
+
+// _sys.state.> (state change notifications) is subscribe-only for clients: publish, request and reply grants are
+// refused on create and update, subscribe stays allowed, and publishing there is a violation.
+func TestReservedStateNotifyGrants(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	for _, a := range []natsauth.Action{natsauth.ActPublish, natsauth.ActRequest, natsauth.ActReply} {
+		for _, s := range []string{"_sys.state.>", "_sys.state.car.driving"} {
+			g := natsauth.Grant{Action: a, Subject: s}
+			if _, _, err := f.svc.Create(ctx, CreateInput{Name: "forger", Grants: []natsauth.Grant{g}}, admin); !errors.Is(err, ErrInvalid) {
+				t.Errorf("%+v: got %v, want ErrInvalid", g, err)
+			}
+		}
+	}
+	c, creds, err := f.svc.Create(ctx, CreateInput{Name: "states", Grants: []natsauth.Grant{
+		{Action: natsauth.ActSubscribe, Subject: "_sys.state.>"},
+	}}, admin)
+	if err != nil {
+		t.Fatalf("subscribe must be allowed: %v", err)
+	}
+	if _, err := f.svc.UpdateGrants(ctx, c.ID, []natsauth.Grant{{Action: natsauth.ActPublish, Subject: "_sys.state.x"}}, c.Version, admin); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("update: got %v, want ErrInvalid", err)
+	}
+	eh, errs := errCollector()
+	nc, err := f.env.ConnectCreds(creds, eh, nats.CustomInboxPrefix(c.InboxPrefix()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	sub, err := nc.SubscribeSync("_sys.state.>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := nc.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	expectNoViolation(t, errs)
+	_ = sub.Unsubscribe()
+	_ = nc.Publish("_sys.state.car.driving", nil)
+	expectViolation(t, errs, "_sys.state.car.driving")
+}
+
+// State grants are for HTTP tokens only: clients refuse them (states have no NATS read path).
+func TestStateGrantRefusedOnClients(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	if _, _, err := f.svc.Create(ctx, CreateInput{Name: "reader", Grants: []natsauth.Grant{{Action: natsauth.ActState, Subject: "car.driving"}}}, admin); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("create: got %v, want ErrInvalid", err)
+	}
+	c, _, err := f.svc.Create(ctx, CreateInput{Name: "plain", Grants: []natsauth.Grant{{Action: natsauth.ActSubscribe, Subject: "evt.>"}}}, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.UpdateGrants(ctx, c.ID, []natsauth.Grant{{Action: natsauth.ActState, Subject: ">"}}, c.Version, admin); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("update: got %v, want ErrInvalid", err)
+	}
+}

@@ -62,7 +62,7 @@ func (d *Deps) authorize(ctx context.Context, authz string, action natsauth.Acti
 	return tok, nil
 }
 
-// reservedSubject refuses publishing and requests under the state change events' and alert subjects whatever the token's grants:
+// reservedSubject refuses publishing and requests under the state change events', alert and state notification subjects whatever the token's grants:
 // pulsed is their only publisher (docs/design/states.md §5.6). The request bridge sends on pulsed's own connection,
 // which the client publish deny does not cover, so it needs this check too.
 func reservedSubject(subject string) error {
@@ -71,6 +71,9 @@ func reservedSubject(subject string) error {
 	}
 	if natsauth.InsideReservedAlerts(subject) {
 		return huma.Error403Forbidden(subject + " is reserved for pulsed's alert notifications (subscribe-only)")
+	}
+	if natsauth.InsideReservedStateNotify(subject) {
+		return huma.Error403Forbidden(subject + " is reserved for pulsed's state change notifications (subscribe-only)")
 	}
 	return nil
 }

@@ -223,7 +223,7 @@ func Start(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 	}
 	deps := &api.Deps{Log: log, Version: Version, Profile: cfg.Profile, DB: a.DB, NC: a.AppConn, Bridge: a.BridgeConn, JS: a.JS, Sys: a.Sys,
 		Query: a.Query, Tail: a.Tail, Rollup: a.Rollup, Tokens: tokens.New(a.DB), Clients: a.Clients,
-		Hooks: hookSvc, Outbound: a.Outbound, StateKeys: stateKeys, Users: userSvc, OIDC: oidcSvc, ReauthWindow: cfg.ReauthWindow,
+		Hooks: hookSvc, Outbound: a.Outbound, StateKeys: stateKeys, States: a.StateEng, StatesPublic: cfg.StatesPublic, Users: userSvc, OIDC: oidcSvc, ReauthWindow: cfg.ReauthWindow,
 		PublicNATSURL: cfg.PublicNATSURL, PublicURL: cfg.PublicURL, CACertPEM: a.Keys.CACert, AdminHosts: cfg.AdminHosts, Ready: a.Ready,
 		PublicAPIHost: strings.ToLower(cfg.PublicHost), PublicTLS: cfg.OriginCertFile != ""}
 	if cfg.AdminPublic {

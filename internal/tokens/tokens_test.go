@@ -168,9 +168,9 @@ func TestNeverExpiresScope(t *testing.T) {
 		expiresIn time.Duration
 		want      string
 	}{
-		"no grants":         {nil, 0, "at least one publish grant"},
-		"subscribe grant":   {[]natsauth.Grant{pub("evt.car.driving.started"), {Action: natsauth.ActSubscribe, Subject: "evt.car.driving.started"}}, 0, "only have publish grants"},
-		"request grant":     {[]natsauth.Grant{{Action: natsauth.ActRequest, Subject: "evt.car.driving.started"}}, 0, "only have publish grants"},
+		"no grants":         {nil, 0, "at least one publish or state grant"},
+		"subscribe grant":   {[]natsauth.Grant{pub("evt.car.driving.started"), {Action: natsauth.ActSubscribe, Subject: "evt.car.driving.started"}}, 0, "only have publish and state grants"},
+		"request grant":     {[]natsauth.Grant{{Action: natsauth.ActRequest, Subject: "evt.car.driving.started"}}, 0, "only have publish and state grants"},
 		"full wildcard":     {[]natsauth.Grant{pub("evt.>")}, 0, "'>'"},
 		"tail wildcard":     {[]natsauth.Grant{pub("evt.car.driving.>")}, 0, "'>'"},
 		"domain wildcard":   {[]natsauth.Grant{pub("evt.*.driving.started")}, 0, "literal evt.<domain>.<entity>"},
@@ -187,5 +187,84 @@ func TestNeverExpiresScope(t *testing.T) {
 	}
 	if ts, _ := s.List(ctx); len(ts) != 0 {
 		t.Fatalf("refused tokens stored: %+v", ts)
+	}
+}
+
+// TestNeverExpiresStateScope: never-expiring tokens may carry narrow state grants (ADR-0043, operator decision A)
+// beside the unchanged publish rule; broad state patterns, pulse-prefixed ones and every other action still give 422
+// naming the grant. Expiring tokens may read any state pattern, pulse.* included.
+func TestNeverExpiresStateScope(t *testing.T) {
+	s := svc(t)
+	ctx := context.Background()
+	st := func(p string) natsauth.Grant { return natsauth.Grant{Action: natsauth.ActState, Subject: p} }
+	pub := natsauth.Grant{Action: natsauth.ActPublish, Subject: "evt.car.driving.*"}
+	for name, grants := range map[string][]natsauth.Grant{
+		"literal name":         {st("car.driving")},
+		"one-token name":       {st("office-occupied")},
+		"four-token name":      {st("home.door.front.lock")},
+		"second-token *":       {st("car.*")},
+		"middle *":             {st("home.*.open")},
+		"several":              {st("car.driving"), st("home.*")},
+		"state and publish":    {pub, st("car.driving")},
+		"state before publish": {st("car.*"), pub},
+	} {
+		if err := CheckNeverExpiresScope(grants); err != nil {
+			t.Errorf("%s refused: %v", name, err)
+		}
+	}
+	for name, c := range map[string]struct {
+		grants []natsauth.Grant
+		want   string
+	}{
+		"every state":          {[]natsauth.Grant{st(">")}, `">"`},
+		"one-token wildcard":   {[]natsauth.Grant{st("*")}, `"*"`},
+		"tail wildcard":        {[]natsauth.Grant{st("car.>")}, `"car.>" may not contain '>'`},
+		"leading wildcard":     {[]natsauth.Grant{st("*.driving")}, `"*.driving" must start with a literal token`},
+		"pulse pattern":        {[]natsauth.Grant{st("pulse.*")}, `"pulse.*" may not start with pulse`},
+		"pulse name":           {[]natsauth.Grant{st("pulse.uptime")}, `"pulse.uptime" may not start with pulse`},
+		"invalid pattern":      {[]natsauth.Grant{st("Car.Driving")}, "invalid state name token"},
+		"broad beside narrow":  {[]natsauth.Grant{st("car.driving"), st("home.>")}, `grant 1: a never-expiring token's state grant "home.>"`},
+		"subscribe with state": {[]natsauth.Grant{st("car.driving"), {Action: natsauth.ActSubscribe, Subject: "evt.pulse.state.>"}}, "only have publish and state grants, not subscribe"},
+		"request with state":   {[]natsauth.Grant{st("car.driving"), {Action: natsauth.ActRequest, Subject: "svc.car.get"}}, "only have publish and state grants, not request"},
+		"broad publish":        {[]natsauth.Grant{st("car.driving"), {Action: natsauth.ActPublish, Subject: "evt.car.>"}}, "may not contain '>'"},
+	} {
+		_, _, err := s.Create(ctx, CreateInput{Name: "n", Grants: c.grants, NeverExpires: true}, audit.System)
+		if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// A state-only token qualifies and authenticates without expiry.
+	tok, secret, err := s.Create(ctx, CreateInput{Name: "widget", Grants: []natsauth.Grant{st("car.driving")}, NeverExpires: true}, audit.System)
+	if err != nil || !tok.NeverExpires {
+		t.Fatalf("state-only never-expiring token: %+v %v", tok, err)
+	}
+	s.now = func() time.Time { return time.Now().AddDate(100, 0, 0) }
+	if got, err := s.Authenticate(ctx, secret, "203.0.113.9"); err != nil || !natsauth.Allows(got.Grants, natsauth.ActState, "car.driving") {
+		t.Fatalf("auth: %+v %v", got, err)
+	}
+	s.now = time.Now
+	// Expiring tokens may read pulse.* and every state.
+	for _, p := range []string{"pulse.*", "pulse.uptime", ">", "*", "*.driving", "car.>"} {
+		if _, _, err := s.Create(ctx, CreateInput{Name: "reader-" + strings.NewReplacer(".", "-", "*", "star", ">", "gt").Replace(p), Grants: []natsauth.Grant{st(p)}}, audit.System); err != nil {
+			t.Errorf("expiring token with state grant %q: %v", p, err)
+		}
+	}
+	// Invalid state patterns are refused on every token.
+	if _, _, err := s.Create(ctx, CreateInput{Name: "bad", Grants: []natsauth.Grant{st("car.>.x")}}, audit.System); !errors.Is(err, ErrInvalid) {
+		t.Errorf("invalid pattern: %v", err)
+	}
+}
+
+// _sys.state.> is subscribe-only on tokens too.
+func TestTokenStateNotifyGrants(t *testing.T) {
+	s := svc(t)
+	ctx := context.Background()
+	for _, a := range []natsauth.Action{natsauth.ActPublish, natsauth.ActRequest, natsauth.ActReply} {
+		if _, _, err := s.Create(ctx, CreateInput{Name: "bad", Grants: []natsauth.Grant{{Action: a, Subject: "_sys.state.>"}}}, audit.System); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s on _sys.state.>: %v", a, err)
+		}
+	}
+	if _, _, err := s.Create(ctx, CreateInput{Name: "reader", Grants: []natsauth.Grant{{Action: natsauth.ActSubscribe, Subject: "_sys.state.>"}}}, audit.System); err != nil {
+		t.Errorf("subscribe on _sys.state.>: %v", err)
 	}
 }

@@ -412,3 +412,92 @@ func TestReservedAlertEvents(t *testing.T) {
 		t.Fatalf("deny %v sub allow %v", p.Pub.Deny, p.Sub.Allow)
 	}
 }
+
+// State grants (docs/design/states.md §6.2): one state name or a pattern with * and a final >, validated against the
+// name grammar; HTTP tokens only, so the permission generator ignores them.
+func TestStateGrant(t *testing.T) {
+	for _, s := range []string{"car.driving", "office-occupied", "car.*", "home.*.open", "home.>", ">", "*", "a.b.c.d", "a.b.c.>", "pulse.x", "*.driving"} {
+		if err := (Grant{Action: ActState, Subject: s}).Validate(); err != nil {
+			t.Errorf("%q refused: %v", s, err)
+		}
+	}
+	for _, g := range []Grant{
+		{Action: ActState},
+		{Action: ActState, Subject: "Car.driving"},
+		{Action: ActState, Subject: "car..driving"},
+		{Action: ActState, Subject: "car.>.x"},
+		{Action: ActState, Subject: "a.b.c.d.e"},
+		{Action: ActState, Subject: "a.b.c.d.>"},
+		{Action: ActState, Subject: "car driving"},
+		{Action: ActState, Subject: "evt.$x"},
+		{Action: ActState, Subject: strings.Repeat("a", 129)},
+		{Action: ActState, Subject: "car.driving", Stream: "EVENTS"},
+		{Action: ActState, Subject: "car.driving", Name: "x"},
+	} {
+		if err := g.Validate(); err == nil {
+			t.Errorf("%+v accepted", g)
+		}
+	}
+	grants := []Grant{{Action: ActState, Subject: "car.*"}, {Action: ActState, Subject: "home.>"}}
+	for name, want := range map[string]bool{"car.driving": true, "car": false, "car.driving.x": false, "home.door.front": true, "home": false, "office": false} {
+		if got := Allows(grants, ActState, name); got != want {
+			t.Errorf("Allows(%s) = %v, want %v", name, got, want)
+		}
+	}
+	if Allows([]Grant{{Action: ActSubscribe, Subject: "car.>"}}, ActState, "car.driving") || Allows(grants, ActSubscribe, "car.driving") {
+		t.Error("state and subscribe grants must not stand in for each other")
+	}
+	// Ignored by the generator: the permissions are those of the other grants alone.
+	base := []Grant{{Action: ActPublish, Subject: "evt.car.>"}}
+	want, err := Permissions(cid, base, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Permissions(cid, append(base, grants...), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.Pub.Allow, want.Pub.Allow) || !slices.Equal(got.Pub.Deny, want.Pub.Deny) || !slices.Equal(got.Sub.Allow, want.Sub.Allow) {
+		t.Fatalf("state grants changed the permissions: %+v vs %+v", got, want)
+	}
+}
+
+// State change notifications (_sys.state.<name>) are published only by pulsed: _sys.state.> is grantable for subscribe
+// and subscribe-only. Publish, request and reply are refused by CheckReserved, and the fixed publish deny covers it.
+func TestReservedStateNotify(t *testing.T) {
+	for _, a := range []Action{ActPublish, ActRequest, ActReply} {
+		for _, s := range []string{"_sys.state.>", "_sys.state.*", "_sys.state.car.driving", "_sys.state"} {
+			g := Grant{Action: a, Subject: s}
+			if err := g.Validate(); err != nil {
+				t.Fatalf("%+v must be valid so CheckReserved can explain the refusal: %v", g, err)
+			}
+			if err := g.CheckReserved(); err == nil || !strings.Contains(err.Error(), "subscribe-only") {
+				t.Errorf("%+v: got %v, want a subscribe-only error", g, err)
+			}
+		}
+	}
+	for _, g := range []Grant{
+		{Action: ActSubscribe, Subject: "_sys.state.>"},
+		{Action: ActSubscribe, Subject: "_sys.state.car.*"},
+		{Action: ActDurable, Subject: "_sys.state.>", Name: "states"},
+	} {
+		if err := g.Validate(); err != nil {
+			t.Errorf("%+v invalid: %v", g, err)
+		}
+		if err := g.CheckReserved(); err != nil {
+			t.Errorf("%+v refused: %v", g, err)
+		}
+	}
+	for _, s := range []string{"_sys.states.x", "_sys.>", "_sys.*.x", "_sys.audit.x"} {
+		if err := (Grant{Action: ActSubscribe, Subject: s}).Validate(); err == nil {
+			t.Errorf("%s accepted", s)
+		}
+	}
+	p, err := Permissions(cid, []Grant{{Action: ActSubscribe, Subject: "_sys.state.>"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(p.Pub.Deny, ReservedStateNotify) || !has(p.Sub.Allow, "_sys.state.>") {
+		t.Fatalf("deny %v sub allow %v", p.Pub.Deny, p.Sub.Allow)
+	}
+}

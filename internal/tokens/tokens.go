@@ -52,7 +52,8 @@ type Token struct {
 	Grants      []natsauth.Grant `json:"grants"`
 	CIDRs       []string         `json:"cidrs" doc:"Allowed source networks; empty means any"`
 	ExpiresAt   time.Time        `json:"expires_at,omitzero" doc:"Absent when never_expires is set"`
-	// NeverExpires marks a narrow publish-only token without expiry (ADR-0042); it stays active until revoked.
+	// NeverExpires marks a token without expiry with only narrow publish and state grants (ADR-0042, ADR-0043); it
+	// stays active until revoked.
 	NeverExpires bool      `json:"never_expires" doc:"The token has no expiry and stays active until revoked"`
 	CreatedAt    time.Time `json:"created_at"`
 	LastUsedAt   time.Time `json:"last_used_at,omitzero"`
@@ -100,25 +101,35 @@ type CreateInput struct {
 	Grants      []natsauth.Grant
 	CIDRs       []string
 	ExpiresIn   time.Duration
-	// NeverExpires creates a token without expiry. Only narrow publish-only grants qualify (CheckNeverExpiresScope);
-	// it is exclusive with ExpiresIn.
+	// NeverExpires creates a token without expiry. Only narrow publish and state grants qualify
+	// (CheckNeverExpiresScope); it is exclusive with ExpiresIn.
 	NeverExpires bool
 }
 
-// CheckNeverExpiresScope reports whether grants qualify for a never-expiring token (ADR-0042): at least one grant, all
-// of them publish, each subject without '>', with at least NeverExpiresMinTokens tokens, starting with the literal
-// tokens evt.<domain>.<entity> ('*' only from the 4th token on). Every grant is also checked with Grant.Validate first,
-// so the scope check never sees a malformed subject.
+// CheckNeverExpiresScope reports whether grants qualify for a never-expiring token: at least one grant, and every grant
+// either
+//   - publish (ADR-0042): the subject without '>', with at least NeverExpiresMinTokens tokens, starting with the literal
+//     tokens evt.<domain>.<entity> ('*' only from the 4th token on), or
+//   - state (ADR-0043, operator decision A; checkNeverExpiresState): a literal state name, or a pattern without '>' of
+//     at least 2 tokens whose first token is literal; never "pulse" as the first token.
+//
+// Every grant is also checked with Grant.Validate first, so the scope check never sees a malformed subject.
 func CheckNeverExpiresScope(grants []natsauth.Grant) error {
 	if len(grants) == 0 {
-		return fmt.Errorf("%w: a never-expiring token needs at least one publish grant", ErrInvalid)
+		return fmt.Errorf("%w: a never-expiring token needs at least one publish or state grant", ErrInvalid)
 	}
 	for i, g := range grants {
 		if err := g.Validate(); err != nil {
 			return fmt.Errorf("%w: grant %d: %w", ErrInvalid, i, err)
 		}
+		if g.Action == natsauth.ActState {
+			if err := checkNeverExpiresState(g.Subject); err != nil {
+				return fmt.Errorf("%w: grant %d: %w", ErrInvalid, i, err)
+			}
+			continue
+		}
 		if g.Action != natsauth.ActPublish {
-			return fmt.Errorf("%w: grant %d: a never-expiring token may only have publish grants, not %s", ErrInvalid, i, g.Action)
+			return fmt.Errorf("%w: grant %d: a never-expiring token may only have publish and state grants, not %s", ErrInvalid, i, g.Action)
 		}
 		toks := strings.Split(g.Subject, ".")
 		switch {
@@ -131,6 +142,22 @@ func CheckNeverExpiresScope(grants []natsauth.Grant) error {
 			return fmt.Errorf("%w: grant %d: a never-expiring token's subject %q must start with literal evt.<domain>.<entity>; '*' is allowed only from the 4th token",
 				ErrInvalid, i, g.Subject)
 		}
+	}
+	return nil
+}
+
+// checkNeverExpiresState applies the narrow state rule of a never-expiring token to a valid state pattern. A pattern
+// without '>' whose first token is literal is either a literal name or has its '*' from the 2nd token on, so it has at
+// least 2 tokens.
+func checkNeverExpiresState(pattern string) error {
+	toks := strings.Split(pattern, ".")
+	switch {
+	case slices.Contains(toks, ">"):
+		return fmt.Errorf("a never-expiring token's state grant %q may not contain '>'", pattern)
+	case toks[0] == "*":
+		return fmt.Errorf("a never-expiring token's state grant %q must start with a literal token", pattern)
+	case toks[0] == "pulse":
+		return fmt.Errorf("a never-expiring token's state grant %q may not start with pulse (reserved for built-in states)", pattern)
 	}
 	return nil
 }
@@ -164,8 +191,8 @@ func (s *Service) Create(ctx context.Context, in CreateInput, actor audit.Actor)
 		return nil, "", fmt.Errorf("%w: name must match %s", ErrInvalid, nameRe)
 	}
 	for i, g := range in.Grants {
-		if g.Action != natsauth.ActPublish && g.Action != natsauth.ActSubscribe && g.Action != natsauth.ActRequest {
-			return nil, "", fmt.Errorf("%w: grant %d: HTTP tokens support publish, subscribe and request", ErrInvalid, i)
+		if g.Action != natsauth.ActPublish && g.Action != natsauth.ActSubscribe && g.Action != natsauth.ActRequest && g.Action != natsauth.ActState {
+			return nil, "", fmt.Errorf("%w: grant %d: HTTP tokens support publish, subscribe, request and state", ErrInvalid, i)
 		}
 		if err := g.Validate(); err != nil {
 			return nil, "", fmt.Errorf("%w: grant %d: %w", ErrInvalid, i, err)

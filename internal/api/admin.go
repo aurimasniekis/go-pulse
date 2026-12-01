@@ -69,6 +69,11 @@ type Deps struct {
 	// StateKeys verify state change events and notifications (current key first); served by list-state-keys and
 	// used to mark state change events in the explorer and tail.
 	StateKeys []statesig.Key
+	// States answers the public state reads (the engine's committed snapshot); nil serves every read as missing.
+	States StateReader
+	// StatesPublic is PULSE_STATES_PUBLIC: states marked public are readable without a token. Off, they are served as
+	// protected. Read once, when the public API is built.
+	StatesPublic bool
 	// Connection details shown in snippets and the system page.
 	PublicNATSURL string
 	PublicURL     string

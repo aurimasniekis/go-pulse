@@ -29,6 +29,9 @@ const (
 	ActDurable Action = "durable"
 	// ActBlobs allows reading and writing the blobs Object Store.
 	ActBlobs Action = "blobs"
+	// ActState allows reading the states whose names match Subject (a state name or a pattern with * and >) over
+	// HTTP (docs/design/states.md §6.2). HTTP tokens only: client grants refuse it and Permissions ignores it.
+	ActState Action = "state"
 )
 
 // DenyAllSentinel is published as the only allow entry when a client has no publish grants. NATS treats an empty
@@ -44,7 +47,7 @@ const BlobsBucket = "blobs"
 
 // Grant is one permission statement on a client or HTTP token.
 type Grant struct {
-	Action  Action `json:"action" enum:"publish,subscribe,request,reply,durable,blobs"`
+	Action  Action `json:"action" enum:"publish,subscribe,request,reply,durable,blobs,state"`
 	Subject string `json:"subject,omitempty"`
 	Stream  string `json:"stream,omitempty"`
 	Name    string `json:"name,omitempty"`
@@ -73,8 +76,8 @@ func ValidateSubjectPattern(s string) error {
 	if strings.HasPrefix(s, "$") || strings.HasPrefix(s, "_INBOX") {
 		return errors.New("system and inbox subjects cannot be granted")
 	}
-	if strings.HasPrefix(s, "_sys.") && !strings.HasPrefix(s, "_sys.alert.") && s != "_sys.alert" {
-		return errors.New("only _sys.alert.> can be granted under _sys")
+	if strings.HasPrefix(s, "_sys.") && !grantableSys(s) {
+		return errors.New("only _sys.alert.> and _sys.state.> can be granted under _sys")
 	}
 	for i, t := range toks {
 		switch {
@@ -90,9 +93,60 @@ func ValidateSubjectPattern(s string) error {
 	return nil
 }
 
+// grantableSys reports whether a _sys subject lies in a grantable namespace: alert and state change notifications.
+func grantableSys(s string) bool {
+	for _, p := range []string{"_sys.alert", "_sys.state"} {
+		if s == p || strings.HasPrefix(s, p+".") {
+			return true
+		}
+	}
+	return false
+}
+
+// MaxStateNameBytes and MaxStateNameTokens bound a state name (docs/design/states.md §2); a state grant pattern
+// longer than that could match no state.
+const (
+	MaxStateNameBytes  = 128
+	MaxStateNameTokens = 4
+)
+
+var stateTokenRe = regexp.MustCompile(`^[a-z0-9_-]+$`)
+
+// ValidateStatePattern checks a state grant's subject: a state name (1–4 dot-separated tokens of [a-z0-9_-]) in which
+// any token may be '*' and the last may be '>'. A bare '>' or '*' is valid (every state, every one-token state).
+func ValidateStatePattern(s string) error {
+	if s == "" {
+		return errors.New("state name or pattern is required")
+	}
+	if len(s) > MaxStateNameBytes {
+		return fmt.Errorf("state name or pattern is longer than %d bytes", MaxStateNameBytes)
+	}
+	toks := strings.Split(s, ".")
+	if len(toks) > MaxStateNameTokens {
+		return fmt.Errorf("state name or pattern has more than %d tokens", MaxStateNameTokens)
+	}
+	for i, t := range toks {
+		switch {
+		case t == ">":
+			if i != len(toks)-1 {
+				return errors.New("'>' must be the last token")
+			}
+		case t == "*":
+		case !stateTokenRe.MatchString(t):
+			return fmt.Errorf("invalid state name token %q: use [a-z0-9_-], '*' or a final '>'", t)
+		}
+	}
+	return nil
+}
+
 // Validate checks a grant's fields for its action.
 func (g Grant) Validate() error {
 	switch g.Action {
+	case ActState:
+		if g.Stream != "" || g.Name != "" {
+			return errors.New("state grants take no stream or name")
+		}
+		return ValidateStatePattern(g.Subject)
 	case ActBlobs:
 		if g.Subject != "" || g.Stream != "" || g.Name != "" {
 			return errors.New("blobs grant takes no subject, stream or name")
@@ -213,7 +267,18 @@ func InsideReservedAlerts(subject string) bool {
 	return subject == "_sys.alert" || Subset(subject, ReservedAlertEvents)
 }
 
-// CheckReserved refuses publish, request and reply grants inside ReservedStateEvents or ReservedAlertEvents. It is
+// ReservedStateNotify is the subject space of the States engine's core change notifications (_sys.state.<name>,
+// docs/design/states.md §5.6). Like alerts, it is subscribe-only for clients and tokens.
+const ReservedStateNotify = "_sys.state.>"
+
+// InsideReservedStateNotify reports whether every subject matched by subject lies under ReservedStateNotify (the bare
+// "_sys.state" counts too).
+func InsideReservedStateNotify(subject string) bool {
+	return subject == "_sys.state" || Subset(subject, ReservedStateNotify)
+}
+
+// CheckReserved refuses publish, request and reply grants inside ReservedStateEvents, ReservedAlertEvents or
+// ReservedStateNotify. It is
 // checked when grants are created or changed, not in Permissions, so a stored grant from before the reservation
 // cannot break the account push (the fixed publish deny makes such a grant inert).
 func (g Grant) CheckReserved() error {
@@ -225,6 +290,9 @@ func (g Grant) CheckReserved() error {
 		if InsideReservedAlerts(g.Subject) {
 			return fmt.Errorf("%s grants under %s are not allowed: alert subjects are subscribe-only", g.Action, ReservedAlertEvents)
 		}
+		if InsideReservedStateNotify(g.Subject) {
+			return fmt.Errorf("%s grants under %s are not allowed: state change notifications are subscribe-only", g.Action, ReservedStateNotify)
+		}
 	}
 	return nil
 }
@@ -235,6 +303,7 @@ func fixedPubDenies(streams []string, blobs bool) []string {
 	d := []string{
 		ReservedStateEvents,
 		ReservedAlertEvents,
+		ReservedStateNotify,
 		"$SYS.>",
 		"$KV.>",
 		"$JS.API.STREAM.CREATE.>",
@@ -316,6 +385,8 @@ func Permissions(clientID string, grants []Grant, replyTargets []string) (jwt.Pe
 				"$JS.ACK."+s+"."+n+".>",
 				"$JS.FC."+s+"."+n+".>",
 			)
+		case ActState:
+			// HTTP-only: states have no NATS read path, so a state grant adds no NATS permission.
 		case ActBlobs:
 			blobs = true
 			obj := "OBJ_" + BlobsBucket
