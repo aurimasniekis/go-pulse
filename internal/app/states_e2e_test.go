@@ -81,16 +81,15 @@ func TestStatesCarDrivingEndToEnd(t *testing.T) {
 		b, _ := io.ReadAll(resp.Body)
 		return resp.StatusCode, strings.TrimSpace(string(b))
 	}
-	// waitValue polls until the state reads as want, and returns how long that took.
-	waitValue := func(name, token, want string, within time.Duration) time.Duration {
+	// waitValue polls until the state reads as want.
+	waitValue := func(name, token, want string, within time.Duration) {
 		t.Helper()
-		begin := time.Now()
-		deadline := begin.Add(within)
+		deadline := time.Now().Add(within)
 		var code int
 		var body string
 		for {
 			if code, body = read(name, token); code == http.StatusOK && body == want {
-				return time.Since(begin)
+				return
 			}
 			if time.Now().After(deadline) {
 				t.Fatalf("%s: want %s within %s, last read %d %q", name, want, within, code, body)
@@ -145,11 +144,13 @@ func TestStatesCarDrivingEndToEnd(t *testing.T) {
 		}
 	}
 
-	// Start: the public and the protected value flip within a second.
+	// Start: the public and the protected value flip within a second of the publish.
+	sent := time.Now()
 	send(started, "car.driving.started.v1")
 	for _, name := range []string{"car.driving", "car.engine"} {
-		if d := waitValue(name, secret, "true", 5*time.Second); d > time.Second {
-			t.Errorf("%s took %s to flip on start, want under 1s", name, d)
+		waitValue(name, secret, "true", 5*time.Second)
+		if since := time.Since(sent); since >= time.Second {
+			t.Errorf("%s flipped %s after the publish on start, want under 1s", name, since)
 		}
 	}
 	anon("car.driving", "true")
@@ -167,12 +168,13 @@ func TestStatesCarDrivingEndToEnd(t *testing.T) {
 	}
 
 	// Stop: both flip back within a second; counters keep their value.
+	sent = time.Now()
 	send(stopped, "car.driving.stopped.v1")
-	if d := waitValue("car.driving", secret, "false", 5*time.Second); d > time.Second {
-		t.Errorf("car.driving took %s to flip off, want under 1s", d)
-	}
-	if d := waitValue("car.engine", secret, "false", 5*time.Second); d > time.Second {
-		t.Errorf("car.engine took %s to flip off, want under 1s", d)
+	for _, name := range []string{"car.driving", "car.engine"} {
+		waitValue(name, secret, "false", 5*time.Second)
+		if since := time.Since(sent); since >= time.Second {
+			t.Errorf("%s flipped %s after the publish on stop, want under 1s", name, since)
+		}
 	}
 	anon("car.driving", "false")
 	select {
