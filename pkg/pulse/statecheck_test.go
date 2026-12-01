@@ -185,3 +185,36 @@ func TestFetchStateKeys(t *testing.T) {
 		t.Fatal("expected error for 401")
 	}
 }
+
+func TestStateVerifyGiveUp(t *testing.T) {
+	cases := []struct {
+		name string
+		sv   *stateVerify
+		n    uint64
+		want bool
+	}{
+		{"default below", &stateVerify{}, defaultStateMaxDeliveries - 1, false},
+		{"default at", &stateVerify{}, defaultStateMaxDeliveries, true},
+		{"zero falls back to default", &stateVerify{maxDeliveries: 0}, defaultStateMaxDeliveries, true},
+		{"negative falls back to default", &stateVerify{maxDeliveries: -3}, defaultStateMaxDeliveries - 1, false},
+		{"explicit", &stateVerify{maxDeliveries: 2}, 2, true},
+		{"explicit below", &stateVerify{maxDeliveries: 2}, 1, false},
+		{"MaxDeliver lower wins", &stateVerify{maxDeliveries: 5, maxDeliver: 3}, 3, true},
+		{"MaxDeliver lower, below", &stateVerify{maxDeliveries: 5, maxDeliver: 3}, 2, false},
+		{"MaxDeliver higher ignored", &stateVerify{maxDeliveries: 5, maxDeliver: 9}, 5, true},
+		{"MaxDeliver higher, below", &stateVerify{maxDeliveries: 5, maxDeliver: 9}, 4, false},
+		{"MaxDeliver without StateMaxDeliveries", &stateVerify{maxDeliver: 3}, 3, true},
+		{"MaxDeliver unlimited", &stateVerify{maxDeliver: -1, maxDeliveries: 4}, 4, true},
+	}
+	for _, c := range cases {
+		if got := c.sv.giveUp(c.n); got != c.want {
+			t.Errorf("%s: giveUp(%d) = %v, want %v", c.name, c.n, got, c.want)
+		}
+	}
+}
+
+func TestErrStateDroppedWrapsUnverified(t *testing.T) {
+	if !errors.Is(ErrStateDropped, ErrStateUnverified) || errors.Is(ErrStateUnverified, ErrStateDropped) {
+		t.Fatal("ErrStateDropped must wrap ErrStateUnverified, not the reverse")
+	}
+}

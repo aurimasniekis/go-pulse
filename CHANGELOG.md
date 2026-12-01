@@ -35,7 +35,12 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   `pulse.StateKeys` (pin them; the keys are listed at `GET /api/admin/v1/states/keys`) or `pulse.StateKeysFunc`
   (with `pulse.FetchStateKeys`); `pulse.UnverifiedStateChanges()` opts out. Without keys these events are dropped
   and `pulse.ErrStateKeysMissing` is reported once, so an existing SDK subscriber on `evt.>` receives state change
-  events only once it has keys.
+  events only once it has keys. A durable with `pulse.StateKeysFunc` terms (and reports as `ErrStateUnverified`) a
+  state change event whose keys could not be obtained after `pulse.StateMaxDeliveries` deliveries (default 10, about
+  8.5 minutes; every durable, or at the bound durable's `MaxDeliver` when lower; raise it with `StateMaxDeliveries` for a long outage) and reports it once as `pulse.ErrStateDropped`
+  (which also matches `ErrStateUnverified`), so a
+  lasting key fetch outage cannot fill the server's `MaxAckPending` and stall the ordinary events of a
+  durable.
 - Groundwork for States (not reachable yet): windowed aggregates. A state can keep up to 4 sliding windows (1 minute
   to 7 days) with count, sum, min, max, average and distinct keys, stored as 60 buckets per window and committed with
   the state values. As time passes and events leave a window, the state's value is re-evaluated (a decay tick, about

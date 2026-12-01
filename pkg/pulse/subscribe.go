@@ -75,8 +75,9 @@ func AckWait(d time.Duration) SubOption { return func(o *subOptions) { o.ackWait
 func MaxDeliver(n int) SubOption { return func(o *subOptions) { o.maxDeliver = n } }
 
 // OnError receives handler errors and decode failures, and the reasons state change events were not delivered:
-// ErrStateUnverified (not signed, bad signature, or the keys could not be fetched; test with errors.Is) and, once per
-// subscription, ErrStateKeysMissing. Default: ignored.
+// ErrStateUnverified (not signed, bad signature, or the keys could not be fetched; test with errors.Is), once per
+// lost event ErrStateDropped (a durable gave up on it, see StateMaxDeliveries; it also matches ErrStateUnverified) and,
+// once per subscription, ErrStateKeysMissing. Default: ignored.
 func OnError(fn func(Event, error)) SubOption { return func(o *subOptions) { o.onError = fn } }
 
 // FromStream subscribes to another stream than the client's default.
@@ -97,10 +98,29 @@ func StateKeys(keys ...StateKey) SubOption {
 // StateKeysFunc is StateKeys with keys fetched by fn (for example with FetchStateKeys). Subscribe calls it once up
 // front (10 second limit, never holding up delivery on failure); the result is cached. When a message names an unknown
 // key, fn is called again, at most once a minute (once every 10 seconds after a failure), so a rotated key is picked
-// up. A durable subscription naks such a message until the key is known; an ordered one drops it and reports it.
+// up. A durable subscription naks such a message until the key is known, but only up to StateMaxDeliveries deliveries
+// (default 10; every durable, whatever its filter), then terms it and reports ErrStateDropped;
+// an ordered one drops it and reports it.
 func StateKeysFunc(fn func(ctx context.Context) ([]StateKey, error)) SubOption {
 	return func(o *subOptions) { o.state.fetch = fn }
 }
+
+// StateMaxDeliveries bounds how often a durable subscription with StateKeysFunc redelivers a state change event whose
+// keys could not be obtained (the fetch keeps failing, or the key is not listed yet). Default 10, about 8.5 minutes
+// with the growing redelivery delay (1 s, 2 s, 4 s ...), which covers the one-minute key refresh and a pulsed restart;
+// n <= 0 keeps the default.
+//
+// The bound applies to every durable, whatever its filter: a nak'd message stays ack-pending, and once the server's
+// MaxAckPending (1000) of them are parked the consumer stops delivering its ordinary events too (the filter asked for
+// may differ from the bound durable's real one, and a state-only durable would be parked for good by events nobody can
+// verify). For a long key outage, raise the bound with StateMaxDeliveries.
+//
+// Each delivery that is nak'd is reported to OnError as ErrStateUnverified. After the n-th, or after the bound
+// durable's own server-side MaxDeliver deliveries when that is lower (not the MaxDeliver option of this call, which an
+// existing durable ignores), the event is termed (never redelivered) and reported once, and only then, as
+// ErrStateDropped (which also matches ErrStateUnverified). The event is lost to this subscription: after fixing the key
+// source, replay it with a new durable (Since/FromSeq).
+func StateMaxDeliveries(n int) SubOption { return func(o *subOptions) { o.state.maxDeliveries = n } }
 
 // UnverifiedStateChanges opts out of state change verification: events under evt.pulse.state.> reach the handler
 // whether or not their signature verifies. Only for tools that inspect or debug these events and don't act on them.
@@ -224,18 +244,28 @@ func (c *Client) Subscribe(ctx context.Context, filter string, h Handler, opts .
 	}
 	durable := o.durable != ""
 	sv := &o.state
+	sv.maxDeliver = cons.CachedInfo().Config.MaxDeliver // the bound durable's real config, not the options
 	sv.prefetch(subCtx)
 	cc, err := cons.Consume(func(m jetstream.Msg) {
 		e := toEvent(m)
 		// Verified on the message itself (its subject and headers), not on the decoded envelope.
 		act, verr := sv.check(subCtx, m.Subject(), m.Headers(), m.Data())
 		if act != stateDeliver {
-			if verr != nil {
+			if verr != nil && (!durable || act != stateRetry) { // a durable retry reports below, with its outcome
 				report(e, verr)
 			}
 			if durable {
 				if act == stateRetry {
-					_ = m.NakWithDelay(backoffFor(m)) // keys may arrive: not a verdict on the message
+					// Keys may arrive: not a verdict on the message. But a nak'd message stays ack-pending, and a
+					// lasting key outage would park up to the server's MaxAckPending of them and stall every other
+					// event of a mixed consumer, so give up after a bounded number of deliveries.
+					if md, merr := m.Metadata(); merr == nil && sv.giveUp(md.NumDelivered) {
+						report(e, fmt.Errorf("%w: giving up after %d deliveries (see StateMaxDeliveries): %w", ErrStateDropped, md.NumDelivered, verr))
+						_ = m.Term()
+					} else {
+						report(e, verr)
+						_ = m.NakWithDelay(backoffFor(m))
+					}
 				} else {
 					_ = m.Term() // a verdict: never redelivered
 				}
@@ -270,12 +300,15 @@ func (c *Client) Subscribe(ctx context.Context, filter string, h Handler, opts .
 	return &Subscription{cc: cc, consumer: cons.CachedInfo().Name, cancel: cancel}, nil
 }
 
+// redeliveryUnit is the first redelivery delay; a variable only so tests can shorten the whole schedule.
+var redeliveryUnit = time.Second
+
 // backoffFor grows the redelivery delay with the delivery count: 1s, 2s, 4s … capped at 5 minutes.
 func backoffFor(m jetstream.Msg) time.Duration {
 	n := uint64(1)
 	if md, err := m.Metadata(); err == nil && md.NumDelivered > 0 {
 		n = md.NumDelivered
 	}
-	d := time.Second << min(n-1, 9)
-	return min(d, 5*time.Minute)
+	d := redeliveryUnit << min(n-1, 9)
+	return min(d, 300*redeliveryUnit)
 }
