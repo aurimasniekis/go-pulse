@@ -713,7 +713,7 @@ func (s *Service) Update(ctx context.Context, id string, in Input, actor audit.A
 		keep := map[string]bool{}
 		var add []Window
 		for _, w := range in.Windows {
-			if o, ok := old[w.Name]; ok && o == w && !filtersChanged {
+			if o, ok := old[w.Name]; ok && o == w && !filtersChanged && cur.Enabled {
 				keep[w.Name] = true
 			} else {
 				add = append(add, w)

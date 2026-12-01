@@ -568,10 +568,21 @@ func TestBackfillTimeCapFallback(t *testing.T) {
 	before := counterValue(t, "pulse_state_backfill_failures_total")
 	r := f.run(t, f.svc, EngineOptions{backfillMaxTime: 150 * time.Millisecond, backfillMsg: func() { time.Sleep(5 * time.Millisecond) },
 		backfillEvent: rec.add})
+	// The engine has processed an event, so the request's skip point has a stream time (without one the fallback starts at
+	// the catch-up's own start).
+	f.create(t, f.svc, Input{Name: "seq.sentinel", Filters: []string{"evt.seq.*"}, Value: "1", Backfill: BackfillNone})
+	f.caughtUp(t, r, f.pub(t, "evt.seq.a", ""))
 	st := f.create(t, f.svc, Input{Name: "seq.count", Filters: []string{"evt.seq.*"}, Windows: []Window{{Name: "w", DurationSeconds: 600}},
 		Value:   "{'n': (state.value?.n ?? 0) + (trigger == 'tick' ? 0 : 1), 'w': window.w.count, 'p': window.w.partial}",
 		Initial: json.RawMessage(`{"n":0,"p":true,"w":0}`), Backfill: BackfillReplay, BackfillSeconds: 600})
 	f.waitFor(t, "catch-up started", func() bool { return rec.has("start") })
+	var skipMs int64 // the request's skip point in stream time: the fallback's windows are complete from just after it
+	f.waitFor(t, "skip point", func() bool {
+		var ms sql.NullInt64
+		err := f.db.R().QueryRow("SELECT skip_from_ms FROM state_backfills WHERE state_id = ?", st.ID).Scan(&ms)
+		skipMs = ms.Int64
+		return err == nil && ms.Valid && ms.Int64 > 0
+	})
 	var live []uint64
 	for range 3 {
 		live = append(live, f.pub(t, "evt.seq.a", ""))
@@ -586,6 +597,9 @@ func TestBackfillTimeCapFallback(t *testing.T) {
 	}
 	if !strings.Contains(st.Current.BackfillNote, "did not finish") {
 		t.Fatalf("note %q", st.Current.BackfillNote)
+	}
+	if w := windowStatus(t, f.svc, st.ID, "w"); w.CompleteFrom != skipMs+1 {
+		t.Fatalf("complete_from %d, want %d (just after the request's skip point)", w.CompleteFrom, skipMs+1)
 	}
 	if counterValue(t, "pulse_state_backfill_failures_total") != before+1 {
 		t.Fatal("the failure was not counted")
@@ -914,5 +928,161 @@ func TestBackfillHandOverReadsToH(t *testing.T) {
 	}
 	if !rec.has("handover") {
 		t.Fatalf("no catch-up hand-over: %v", rec.list())
+	}
+}
+
+// Enabling a state rebuilds its windows from the range (§5.7.4), even unchanged ones: the events published while it
+// was disabled must be in the window, and it is complete only from the rebuild.
+func TestBackfillEnableRebuildsWindows(t *testing.T) {
+	f := setupEngine(t)
+	for i := range 10 {
+		f.pub(t, "evt.door.x", fmt.Sprintf(`{"k":%d}`, i%2))
+	}
+	r := f.run(t, f.svc, EngineOptions{})
+	st := f.create(t, f.svc, Input{Name: "door.off", Filters: []string{"evt.door.*"}, Windows: []Window{{Name: "w", DurationSeconds: 600}},
+		Value: "[window.w.count, window.w.partial]", Backfill: BackfillReplay})
+	st = f.backfilled(t, r, f.svc, st.ID)
+	if v := string(st.Current.Value); v != "[10,false]" {
+		t.Fatalf("after create: %s", v)
+	}
+	updateState(t, f.svc, st.ID, func(in *Input) { in.Enabled = false })
+	var s uint64
+	for range 4 {
+		s = f.pub(t, "evt.door.x", `{"k":1}`)
+	}
+	f.create(t, f.svc, Input{Name: "door.other", Filters: []string{"evt.door.*"}, Value: "1", Backfill: BackfillNone}) // a sentinel to wait on
+	f.caughtUp(t, r, s)
+	w0 := windowStatus(t, f.svc, st.ID, "w")
+	updateState(t, f.svc, st.ID, func(in *Input) { in.Enabled = true })
+	st = f.backfilled(t, r, f.svc, st.ID)
+	if v := string(st.Current.Value); v != "[14,false]" {
+		t.Fatalf("after enabling: %s, want every event of the range", v)
+	}
+	if w := windowStatus(t, f.svc, st.ID, "w"); w.CompleteFrom == w0.CompleteFrom {
+		t.Fatalf("the window was kept: complete_from %d", w.CompleteFrom)
+	}
+}
+
+// A catch-up over its time cap restarts with half the span (§5.7.4): 80 older events, a pause, 20 newer ones. The
+// test clock puts the halved start between the two groups, so the first attempt (100 events, over the cap) is
+// restarted and the second reads only the 20 newer ones and finishes. Without the halving it would read all of them
+// again, overrun again and end in the fallback.
+func TestBackfillTimeCapHalvesSpan(t *testing.T) {
+	f := setupEngine(t)
+	ctx := context.Background()
+	var lastOld uint64
+	for range 80 {
+		lastOld = f.pub(t, "evt.seq.a", "")
+	}
+	time.Sleep(2500 * time.Millisecond)
+	var newest []uint64
+	for range 20 {
+		newest = append(newest, f.pub(t, "evt.seq.a", ""))
+	}
+	stream, err := f.js.Stream(ctx, streams.Events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := stream.GetMsg(ctx, lastOld)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := stream.GetMsg(ctx, newest[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The span is 600 s: the first start is now − 600 s, the halved one now − 300 s; put that between the groups.
+	mid := old.Time.Add(first.Time.Sub(old.Time) / 2)
+	f.clock.Add(time.Until(mid.Add(300 * time.Second)))
+	var rec recorder
+	r := f.run(t, f.svc, EngineOptions{backfillMaxTime: 500 * time.Millisecond, backfillMsg: func() { time.Sleep(10 * time.Millisecond) },
+		backfillEvent: rec.add})
+	st := f.create(t, f.svc, Input{Name: "seq.count", Filters: []string{"evt.seq.*"}, Windows: []Window{{Name: "w", DurationSeconds: 600}},
+		Value: "window.w.count", Backfill: BackfillReplay, BackfillSeconds: 600})
+	st = f.backfilled(t, r, f.svc, st.ID)
+	if got, want := rec.list(), []string{"start", "restart", "handover"}; !slices.Equal(got, want) {
+		t.Fatalf("events %v, want %v", got, want)
+	}
+	if v := string(st.Current.Value); v != "20" {
+		t.Fatalf("value %s, want the 20 events after the halved start", v)
+	}
+}
+
+// A reset while the state's backfill runs is refused: the backfill would replace it (§5.4).
+func TestBackfillResetRefused(t *testing.T) {
+	f := setupEngine(t)
+	ctx := context.Background()
+	for range 100 {
+		f.pub(t, "evt.seq.a", "")
+	}
+	var rec recorder
+	r := f.run(t, f.svc, EngineOptions{backfillMsg: func() { time.Sleep(10 * time.Millisecond) }, backfillEvent: rec.add})
+	st := f.create(t, f.svc, Input{Name: "seq.count", Filters: []string{"evt.seq.*"}, Windows: []Window{{Name: "w", DurationSeconds: 600}},
+		Value: "window.w.count", Backfill: BackfillReplay})
+	f.waitFor(t, "catch-up started", func() bool { return rec.has("start") })
+	if _, err := f.svc.Reset(ctx, st.ID, admin); !errors.Is(err, ErrBackfilling) {
+		t.Fatalf("reset during the backfill: %v, want ErrBackfilling", err)
+	}
+	f.backfilled(t, r, f.svc, st.ID)
+	if _, err := f.svc.Reset(ctx, st.ID, admin); err != nil {
+		t.Fatalf("reset after the backfill: %v", err)
+	}
+}
+
+// The message cap never drops skipped events, whichever of the two needs asks for them: the rules that run only after
+// the skip point (a window-only change that rebuilds every window, so none is kept), or a kept window (a rules change
+// that re-derives the value). Both cases: 20 events counted, then 60 while the engine is down, with a cap of 50.
+func TestBackfillMessageCapKeepsSkippedNeeds(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(*Input)
+		want   string // the value after the change
+	}{
+		{"rules after the skip point", func(in *Input) { in.Windows[0].Where = "true" }, `{"a":60,"n":80}`},
+		{"kept window", func(in *Input) { in.Value = strings.Replace(in.Value, "'a':", "'z': 1, 'a':", 1) }, ``},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setupEngine(t)
+			r := f.run(t, f.svc, EngineOptions{backfillMaxMsgs: 50})
+			st := f.create(t, f.svc, Input{Name: "seq.count", Filters: []string{"evt.seq.*"},
+				Windows: []Window{{Name: "a", DurationSeconds: 600}},
+				Value:   "{'n': (state.value?.n ?? 0) + (trigger == 'tick' ? 0 : 1), 'a': window.a.count}",
+				Initial: json.RawMessage(`{"a":0,"n":0}`), Backfill: BackfillReplay})
+			f.backfilled(t, r, f.svc, st.ID)
+			var s uint64
+			for range 20 {
+				s = f.pub(t, "evt.seq.a", "")
+			}
+			f.caughtUp(t, r, s)
+			if err := r.stop(); err != nil {
+				t.Fatal(err)
+			}
+			updateState(t, f.svc, st.ID, tc.mutate)
+			for range 30 {
+				f.pub(t, "evt.seq.a", "")
+			}
+			time.Sleep(2500 * time.Millisecond)
+			for range 30 {
+				s = f.pub(t, "evt.seq.a", "")
+			}
+			r = f.run(t, f.svc, EngineOptions{backfillMaxMsgs: 50})
+			f.backfilled(t, r, f.svc, st.ID)
+			f.caughtUp(t, r, s)
+			v := string(get(t, f.svc, st.ID).Value)
+			if tc.want != "" && v != tc.want {
+				t.Fatalf("value %s, want %s", v, tc.want)
+			}
+			bs, err := f.svc.Buckets(context.Background(), st.ID, "a")
+			if err != nil {
+				t.Fatal(err)
+			}
+			var n int64
+			for _, b := range bs {
+				n += b.Count
+			}
+			if want := map[bool]int64{true: 60, false: 80}[tc.want != ""]; n != want {
+				t.Fatalf("window a: %d events, want %d", n, want)
+			}
+		})
 	}
 }
