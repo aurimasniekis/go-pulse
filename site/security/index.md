@@ -111,7 +111,7 @@ cryptography. TLS verification is never disabled.
 
 ## Release status
 
-The current release is **0.1.8**. These items are still open:
+The current release is **0.1.9**. These items are still open:
 
 - **No external review.** Nobody other than the author has reviewed the code, the key handling or the backup
   format.
@@ -123,6 +123,7 @@ The current release is **0.1.8**. These items are still open:
 - **Single sign-on** is tested against an in-process identity provider (discovery, PKCE, JWKS rotation, token
   validation, step-up, linking), not yet against a live provider such as Keycloak or Entra ID.
 - **No visual regression tests** for the dashboard; browser tests run in Chromium only.
+- **States follow-ups.** No SSE watch, NATS read path, SDK helpers, `pulse state get` or state history chart yet.
 - **Consumer scoping.** A `subscribe` grant can pull from another client's consumer on the same stream if it
   knows the consumer's name (see the limits above).
 - **`EVENTS` cannot be shrunk.** A lower `PULSE_EVENTS_MAX_BYTES` is ignored with a warning. To shrink the stream,
