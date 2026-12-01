@@ -64,6 +64,12 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   a subject answers 403 and publishes nothing. Subscribing to them stays an
   ordinary `subscribe` grant.
 
+### Fixed
+- States: bound the compile cost of regular expressions anchored with `^`. A pattern whose one-pass
+  analysis would merge more than 1 048 576 runes (for instance `^` followed by 78 or more distinct optional runes) is
+  refused with 422 before it is compiled; before, such a pattern could allocate hundreds of megabytes transiently.
+  Ordinary patterns are not affected.
+
 ## [0.1.8] - 2026-11-30
 
 ### Added

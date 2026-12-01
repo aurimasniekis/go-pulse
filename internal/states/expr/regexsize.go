@@ -29,6 +29,7 @@ type regexProfile struct {
 	tables  int64 // runes of the backing arrays of the instructions' rune slices
 	small   int64 // distinct backing arrays of at most two runes: each keeps a whole syntax.Regexp alive
 	onePass int64 // bound of the runes of the one-pass copy, 0 when the pattern is not anchored at the start
+	work    int64 // bound of the runes merged by regexp's one-pass analysis, 0 when not anchored
 	anchor  bool  // anchored at the start: a one-pass copy may exist
 }
 
@@ -93,6 +94,7 @@ func analyzeRegex(pattern string, stop int64) (regexProfile, error) {
 	if len(prog.Inst) <= MaxRegexInsts && prog.Start != 0 && start.Op == syntax.InstEmptyWidth && start.Arg&uint32(syntax.EmptyBeginText) != 0 {
 		p.anchor = true
 		p.onePass = onePassBound(prog, max(0, stop-p.tables))
+		p.work = onePassWork(prog, MaxOnePassWork)
 	}
 	return p, nil
 }
@@ -138,6 +140,80 @@ func onePassBound(prog *syntax.Prog, stop int64) int64 {
 			case syntax.InstNop, syntax.InstCapture, syntax.InstEmptyWidth:
 				push(in.Out)
 			}
+		}
+	}
+	return total
+}
+
+// onePassWork bounds the rune-set merging regexp's makeOnePass does for prog, in runes. makeOnePass walks the program
+// from the start and from the successor of every consuming instruction, each walk with a fresh visited set and
+// stopping at consuming instructions, and every alternation, capture, no-op and empty-width assertion it meets builds
+// its rune set again (consuming instructions are memoised, these are not). A set holds at most the runes of the
+// consuming instructions reachable from it without consuming input (the same bound as onePassBound), so the work of a
+// walk is at most the sum of those bounds over the non-consuming instructions it meets. Optional runes in a row make
+// that quadratic in the pattern. It returns early once the sum exceeds stop.
+func onePassWork(prog *syntax.Prog, stop int64) int64 {
+	n := len(prog.Inst)
+	mark := make([]int, n)
+	stack := make([]int, 0, n)
+	reach := make([]int64, n) // runes of the consuming instructions reachable from pc without consuming input
+	gen := 0
+	walk := func(pc int, visit func(q int, in *syntax.Inst)) {
+		gen++
+		stack = append(stack[:0], pc)
+		mark[pc] = gen
+		for len(stack) > 0 {
+			q := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			in := &prog.Inst[q]
+			visit(q, in)
+			if _, ok := consumingRunes(in); ok {
+				continue
+			}
+			push := func(t uint32) {
+				if int(t) < n && mark[t] != gen {
+					mark[t] = gen
+					stack = append(stack, int(t))
+				}
+			}
+			switch in.Op {
+			case syntax.InstAlt, syntax.InstAltMatch:
+				push(in.Out)
+				push(in.Arg)
+			case syntax.InstNop, syntax.InstCapture, syntax.InstEmptyWidth:
+				push(in.Out)
+			}
+		}
+	}
+	for pc := range prog.Inst {
+		walk(pc, func(_ int, in *syntax.Inst) {
+			if l, ok := consumingRunes(in); ok {
+				reach[pc] += l
+			}
+		})
+	}
+	var total int64
+	for pc := range prog.Inst {
+		in := &prog.Inst[pc]
+		if pc != prog.Start {
+			if _, ok := consumingRunes(in); !ok {
+				continue
+			}
+		}
+		start := prog.Start
+		if pc != prog.Start {
+			start = int(in.Out)
+		}
+		if start >= n {
+			continue
+		}
+		walk(start, func(q int, in *syntax.Inst) {
+			if _, ok := consumingRunes(in); !ok {
+				total += reach[q]
+			}
+		})
+		if total > stop {
+			return total
 		}
 	}
 	return total

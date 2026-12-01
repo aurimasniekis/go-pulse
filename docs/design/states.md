@@ -544,7 +544,12 @@ An operator can also trigger a backfill from the admin API (§7).
   limits**, checked when an expression is created or updated before expr-lang compiles any pattern (422 naming the
   reason): at most 1 000 instructions per pattern (`[a-z]{998}` is 1 000) and at most 2^19 (524 288) runes of tables,
   one-pass copies included, over all patterns of one expression (`\pL` is 2 048 runes, `^\pL{2,100}$` about 275 000,
-  `^(?i)[\pL\pN\pS]{990}$` about 1.65 million and refused). From these limits alone one expression is estimated at
+  `^(?i)[\pL\pN\pS]{990}$` about 1.65 million and refused). A third hard limit bounds the compile cost of an
+  anchored pattern: Go's one-pass analysis rebuilds rune sets along every run of optional or alternative parts, which is
+  quadratic (`^` + 400 distinct optional runes + `\pN$` allocated about 726 MB transiently). `onePassWork` bounds the runes it
+  merges from the syntax program (the sum, over the walks Go makes, of the rune sets of the non-consuming instructions
+  met) at `expr.MaxOnePassWork` (2^20, about 32 MB of transient allocation at 25 bytes per rune; ordinary patterns use
+  under 250 000), and refuses with 422 otherwise (`TestRegexCompileCost`). From these limits alone one expression is estimated at
   most `expr.MaxEstimateBytes`, about 18.6 MiB (256 nodes, 2 KiB of literals, 85 patterns of 1 000 one-pass
   instructions, 2^19 runes at the one-pass rate, 112 B per source byte for single-rune arrays), and the measured heap stays below the estimate (`TestRegexBound`,
   `TestEstimateCalibration`). Create and update check
