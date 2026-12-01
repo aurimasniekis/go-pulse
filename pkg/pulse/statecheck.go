@@ -17,6 +17,12 @@ import (
 // obtained (a durable subscription redelivers the latter later). Test with errors.Is.
 var ErrStateUnverified = errors.New("pulse: state change event not verified")
 
+// ErrStateDropped is reported to OnError, once per event, when a durable subscription gives up on a state change event
+// whose keys could not be obtained and terms it (see StateMaxDeliveries): the event is lost to the subscription. It
+// wraps ErrStateUnverified, so errors.Is(err, ErrStateDropped) tells that loss from the reports of an event that is
+// still being retried.
+var ErrStateDropped = fmt.Errorf("pulse: state change event dropped, keys unavailable: %w", ErrStateUnverified)
+
 // ErrStateKeysMissing is reported to OnError once per subscription when state change events arrive but no keys are
 // configured (StateKeys, StateKeysFunc). Those events are dropped without a report each; supply keys, or opt out with
 // UnverifiedStateChanges.
@@ -28,9 +34,10 @@ var (
 	stateKeyBackoff = 10 * time.Second // earliest new attempt after a failed fetch
 )
 
-// defaultStateMaxDeliveries is how many deliveries a durable subscription gives a state change event whose keys could
-// not be obtained before it terms it (see StateMaxDeliveries).
-const defaultStateMaxDeliveries = 5
+// defaultStateMaxDeliveries is how many deliveries a mixed durable subscription gives a state change event whose keys
+// could not be obtained before it terms it (see StateMaxDeliveries). With the redelivery backoff (1 s, 2 s, 4 s ...) the
+// ten deliveries span about 8.5 minutes, which covers the key refresh (a minute) and a pulsed restart.
+const defaultStateMaxDeliveries = 10
 
 const stateKeyTimeout = 10 * time.Second // bound on one fetch
 
@@ -49,7 +56,9 @@ type stateVerify struct {
 	fetch func(ctx context.Context) ([]StateKey, error)
 	off   bool
 
-	maxDeliveries int // durable: deliveries before a retryable event is termed; 0 means defaultStateMaxDeliveries
+	maxDeliveries int  // mixed durable: deliveries before a retryable event is termed; <= 0 means defaultStateMaxDeliveries
+	maxDeliver    int  // the durable's MaxDeliver (0 or less: unlimited); the server stops redelivering after it
+	mixed         bool // the durable's filter reaches beyond evt.pulse.state.>: only then is the nak bounded by maxDeliveries
 
 	now         func() time.Time // time.Now unless a test sets it
 	missingOnce sync.Once
@@ -60,13 +69,21 @@ type stateVerify struct {
 	retryAt time.Time // no fetch before this (failure backoff, or another fetch in flight)
 }
 
-// giveUp reports whether an event delivered numDelivered times must be termed rather than nak'd again.
+// giveUp reports whether an event delivered numDelivered times must be termed rather than nak'd again. The limit is
+// maxDeliveries for a mixed filter (none for one entirely under evt.pulse.state.>, which has nothing else to stall),
+// lowered to the durable's MaxDeliver when that is set: the server would stop redelivering there without a word.
 func (s *stateVerify) giveUp(numDelivered uint64) bool {
-	n := s.maxDeliveries
-	if n <= 0 {
-		n = defaultStateMaxDeliveries
+	limit := 0
+	if s.mixed {
+		limit = s.maxDeliveries
+		if limit <= 0 {
+			limit = defaultStateMaxDeliveries
+		}
 	}
-	return numDelivered >= uint64(n)
+	if s.maxDeliver > 0 && (limit == 0 || s.maxDeliver < limit) {
+		limit = s.maxDeliver
+	}
+	return limit > 0 && numDelivered >= uint64(limit)
 }
 
 func (s *stateVerify) clock() time.Time {
