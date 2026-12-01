@@ -186,7 +186,7 @@ ce-source: pulsed
 data:     {"rule_id","rule_name","kind","key","state","severity","summary","value","since","at"}
 ```
 
-Tools subscribe with a `subscribe` grant on `_sys.alert.>` (the only grantable `_sys` subject).
+Tools subscribe with a `subscribe` grant on `_sys.alert.>` (the only grantable `_sys` subject; it is subscribe-only: `publish`, `request` and `reply` grants on it are refused with 422).
 
 ## Metrics (`GET /metrics` on the metrics listener)
 

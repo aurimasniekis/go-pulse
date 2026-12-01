@@ -13,6 +13,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/aurimasniekis/go-pulse/internal/metrics"
+	"github.com/aurimasniekis/go-pulse/internal/query"
 	"github.com/aurimasniekis/go-pulse/internal/streams"
 	"github.com/aurimasniekis/go-pulse/pkg/pulse/envelope"
 	"github.com/aurimasniekis/go-pulse/pkg/pulse/statesig"
@@ -298,7 +299,7 @@ func (p *publisher) publish(ctx context.Context, id string, it *pubItem) error {
 		}
 		m, err := s.GetLastMsgForSubject(ctx, subject)
 		switch {
-		case err == nil && m.Header.Get(envelope.HeaderID) == msgID && statesig.Verify(m.Subject, m.Header, m.Data, p.e.o.Keys) == nil:
+		case err == nil && m.Header.Get(envelope.HeaderID) == msgID && statesig.Verify(query.StoredSubject(m.Subject, m.Header), m.Header, m.Data, p.e.o.Keys) == nil:
 			metrics.StateChangeEvents.WithLabelValues("duplicate").Inc()
 			return nil
 		case err != nil && !errors.Is(err, jetstream.ErrMsgNotFound):

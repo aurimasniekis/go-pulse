@@ -82,15 +82,54 @@ func (e *Engine) entry(d *stateDef, v *val) *Entry {
 		Visibility: d.st.Visibility, PublicTimes: d.st.PublicTimes, Initial: json.RawMessage(d.initial), Revision: v.revision}
 }
 
+// Memory estimate of a state (§5.5, pulse_state_memory_bytes): its definition and compiled programs, its value (held
+// once: the snapshot entry shares it) and the fixed parts of the value, the entry and the definition.
+//
+// A compiled program keeps its AST, the cost-budget patches and the bytecode. Measured with expr-lang v1.18.1: about
+// 1.6 KiB for "window.opens.count", 8.7 KiB for the 62-byte reducer of §4.3 (b) and 97 KiB for a 621-byte expression
+// at the 256-node cap, so the estimate grows with the source length.
+const (
+	programBase    = 256
+	programPerByte = 160
+	stateOverhead  = 2 << 10
+)
+
+func programBytes(src string) int64 {
+	if src == "" {
+		return 0
+	}
+	return programBase + programPerByte*int64(len(src))
+}
+
+func definitionBytes(st *State) int64 {
+	n := int64(len(st.ID) + len(st.Name) + len(st.Description) + 2*len(st.Initial))
+	for _, f := range st.Filters {
+		n += int64(len(f))
+	}
+	for _, s := range []string{st.Set, st.Clear, st.Value} {
+		n += int64(len(s)) + programBytes(s)
+	}
+	for _, w := range st.Windows {
+		n += int64(len(w.Name))
+		for _, s := range []string{w.Where, w.Value, w.Key} {
+			n += int64(len(s)) + programBytes(s)
+		}
+	}
+	return n + stateOverhead
+}
+
 // rebuildSnapshot builds the snapshot from every committed value (start, definition changes).
 func (e *Engine) rebuildSnapshot() {
 	s := &snapshot{byName: make(map[string]*Entry, len(e.defs)), byID: make(map[string]*Entry, len(e.defs))}
+	var mem int64
 	for id, d := range e.defs {
 		if v := e.vals[id]; v != nil {
 			en := e.entry(d, v)
 			s.byName[en.Name], s.byID[id] = en, en
+			mem += d.size + int64(len(v.value))
 		}
 	}
+	e.stateMem = mem
 	e.snap.Store(s)
 }
 
@@ -109,9 +148,15 @@ func (e *Engine) updateSnapshot(ids []string) {
 		if d == nil || v == nil {
 			continue
 		}
-		if prev := s.byID[id]; prev != nil && prev.Name != d.st.Name {
-			delete(s.byName, prev.Name)
+		if prev := s.byID[id]; prev != nil {
+			if prev.Name != d.st.Name {
+				delete(s.byName, prev.Name)
+			}
+			e.stateMem -= int64(len(prev.Value))
+		} else {
+			e.stateMem += d.size
 		}
+		e.stateMem += int64(len(v.value))
 		en := e.entry(d, v)
 		s.byName[en.Name], s.byID[id] = en, en
 	}

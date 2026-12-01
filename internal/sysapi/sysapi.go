@@ -20,6 +20,8 @@ type Client struct {
 
 	mu       sync.Mutex
 	serverID string
+	// connectedID is the connection's server ID when serverID was cached; a change means a reconnect to a new server.
+	connectedID string
 }
 
 // New returns a system API client.
@@ -79,12 +81,15 @@ func (c *Client) request(ctx context.Context, subject string, body any, out any)
 	return &r.Server, nil
 }
 
-// ServerID returns (and caches) the ID of the single server.
+// ServerID returns the ID of the single server. It is cached per connected server and re-resolved after a reconnect,
+// because a restarted nats-server gets a new ID.
 func (c *Client) ServerID(ctx context.Context) (string, error) {
+	connected := c.nc.ConnectedServerId()
 	c.mu.Lock()
 	id := c.serverID
+	stale := c.connectedID != connected
 	c.mu.Unlock()
-	if id != "" {
+	if id != "" && !stale {
 		return id, nil
 	}
 	srv, err := c.request(ctx, "$SYS.REQ.SERVER.PING", nil, nil)
@@ -93,6 +98,7 @@ func (c *Client) ServerID(ctx context.Context) (string, error) {
 	}
 	c.mu.Lock()
 	c.serverID = srv.ID
+	c.connectedID = connected
 	c.mu.Unlock()
 	return srv.ID, nil
 }

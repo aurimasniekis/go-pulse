@@ -157,9 +157,9 @@ func registerEvents(api huma.API, d *Deps) {
 			if err != nil {
 				return nil, mapQueryErr(d, "get-event", err)
 			}
-			subject := query.StoredSubject(m.Subject, m.Header)
+			subject, seq, ts := query.StoredMeta(m)
 			query.StripReadHeaders(m.Header)
-			return &struct{ Body EventDTO }{d.eventDTO(query.Message{Stream: in.Stream, Seq: m.Sequence, Subject: subject, Time: m.Time.UTC(),
+			return &struct{ Body EventDTO }{d.eventDTO(query.Message{Stream: in.Stream, Seq: seq, Subject: subject, Time: ts.UTC(),
 				Headers: m.Header, Data: m.Data, Size: query.MessageSize(subject, m.Header, m.Data)})}, nil
 		})
 

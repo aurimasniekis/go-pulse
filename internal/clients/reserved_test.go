@@ -91,3 +91,43 @@ func TestReservedLegacyGrantStillPushes(t *testing.T) {
 	_ = nc.Publish("evt.pulse.state.changed.x", nil)
 	expectViolation(t, errs, "evt.pulse.state.changed.x")
 }
+
+// _sys.alert.> is subscribe-only: publish, request and reply grants are refused on create and update, subscribe stays
+// allowed, and a grant stored before the restriction still pushes but cannot publish.
+func TestReservedAlertGrants(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	for _, a := range []natsauth.Action{natsauth.ActPublish, natsauth.ActRequest, natsauth.ActReply} {
+		g := natsauth.Grant{Action: a, Subject: "_sys.alert.>"}
+		if _, _, err := f.svc.Create(ctx, CreateInput{Name: "forger", Grants: []natsauth.Grant{g}}, admin); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%+v: got %v, want ErrInvalid", g, err)
+		}
+	}
+	c, creds, err := f.svc.Create(ctx, CreateInput{Name: "alerts", Grants: []natsauth.Grant{
+		{Action: natsauth.ActSubscribe, Subject: "_sys.alert.>"},
+	}}, admin)
+	if err != nil {
+		t.Fatalf("subscribe must stay allowed: %v", err)
+	}
+	if _, err := f.svc.UpdateGrants(ctx, c.ID, []natsauth.Grant{{Action: natsauth.ActPublish, Subject: "_sys.alert.x"}}, c.Version, admin); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("update: got %v, want ErrInvalid", err)
+	}
+	if err := f.db.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "UPDATE clients SET grants = ? WHERE id = ?",
+			`[{"action":"subscribe","subject":"_sys.alert.>"},{"action":"publish","subject":"_sys.alert.>"}]`, c.ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Sync(ctx, true); err != nil {
+		t.Fatalf("push with a stored publish grant on _sys.alert.>: %v", err)
+	}
+	eh, errs := errCollector()
+	nc, err := f.env.ConnectCreds(creds, eh, nats.CustomInboxPrefix(c.InboxPrefix()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	_ = nc.Publish("_sys.alert.forged", nil)
+	expectViolation(t, errs, "_sys.alert.forged")
+}
