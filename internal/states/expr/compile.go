@@ -86,13 +86,28 @@ const (
 	MaxRegexInsts      = 1000
 	MaxRegexRunes      = 1 << 19
 	MaxOnePassWork     = 1 << 20
+
+	// MaxDefinitionWork and MaxDefinitionRunes bound the same two costs summed over every expression of one
+	// definition (a state has up to 15), so the compile cost of a whole definition stays near 50 MB of transient
+	// allocation and well under a second of CPU, however the patterns are spread over its expressions. Ordinary definitions
+	// use a few thousand runes and under 250 000 units of work in total.
+	MaxDefinitionWork  = 1 << 21
+	MaxDefinitionRunes = 1 << 20
 )
+
+// Budget accumulates the regular expression cost of the expressions compiled with it, so that one definition's
+// expressions share the limits above. The zero value is an empty budget; it is not safe for concurrent use.
+type Budget struct{ work, runes int64 }
 
 // regexInsts returns the size of the compiled program of a literal pattern, refusing patterns over MaxRegexInsts and,
 // counting from used (the runes of the expression's earlier patterns), expressions over MaxRegexRunes. It returns the
 // instructions and the runes used so far including this pattern.
-func regexInsts(pattern string, used int64) (int, int64, error) {
-	p, err := analyzeRegex(pattern, MaxRegexRunes-used)
+func regexInsts(pattern string, used int64, b *Budget) (int, int64, error) {
+	stop := MaxRegexRunes - used
+	if b != nil {
+		stop = min(stop, MaxDefinitionRunes-b.runes)
+	}
+	p, err := analyzeRegex(pattern, stop)
 	if err != nil {
 		return 0, used, fmt.Errorf("invalid regular expression: %w", err)
 	}
@@ -107,14 +122,22 @@ func regexInsts(pattern string, used int64) (int, int64, error) {
 		return 0, used, fmt.Errorf("regular expressions are too large: their character tables hold more than %d runes "+
 			"(use smaller character classes or fewer repetitions)", MaxRegexRunes)
 	}
+	if b != nil {
+		b.work += p.work
+		b.runes += p.runes()
+		if b.work > MaxDefinitionWork || b.runes > MaxDefinitionRunes {
+			return 0, used, fmt.Errorf("the regular expressions of this definition are too costly to compile together "+
+				"(at most %d units of one-pass work and %d table runes in total; use fewer or simpler patterns)", MaxDefinitionWork, MaxDefinitionRunes)
+		}
+	}
 	return int(p.insts), used, nil
 }
 
 // checkPatterns applies the regular expression limits to the literal patterns of src before expr-lang compiles it:
 // its type checker compiles every pattern (and runs before the patcher), so a refused pattern must never reach it.
 // Parse errors and non-literal patterns are left to the compiler and the patcher.
-func checkPatterns(src string) error {
-	c := patternChecker{}
+func checkPatterns(src string, b *Budget) error {
+	c := patternChecker{b: b}
 	if tree, err := parser.Parse(src); err == nil {
 		ast.Walk(&tree.Node, &c)
 	}
@@ -122,6 +145,7 @@ func checkPatterns(src string) error {
 }
 
 type patternChecker struct {
+	b     *Budget
 	runes int64
 	err   error
 }
@@ -132,7 +156,7 @@ func (c *patternChecker) Visit(node *ast.Node) {
 		return
 	}
 	if lit, ok := n.Right.(*ast.StringNode); ok {
-		_, c.runes, c.err = regexInsts(lit.Value, c.runes)
+		_, c.runes, c.err = regexInsts(lit.Value, c.runes, c.b)
 	}
 }
 
@@ -206,6 +230,9 @@ var ErrDeadline = errors.New("evaluation took too long")
 type Options struct {
 	// Windows are the names of the state's windows; `window.<name>` must name one of them. Ignored for window kinds.
 	Windows []string
+	// Budget, when set, is charged with the regular expressions of every expression compiled with it: pass one value
+	// for all the expressions of a definition to bound its total compile cost (MaxDefinitionWork, MaxDefinitionRunes).
+	Budget *Budget
 }
 
 // Program is a compiled expression. It runs only on the Evaluator that compiled it.
@@ -264,7 +291,7 @@ func (e *Evaluator) Compile(kind Kind, src string, opts Options) (*Program, erro
 	if !utf8.ValidString(src) {
 		return nil, fmt.Errorf("%s: expression is not valid UTF-8", kind)
 	}
-	if err := checkPatterns(src); err != nil {
+	if err := checkPatterns(src, opts.Budget); err != nil {
 		return nil, fmt.Errorf("%s: %w", kind, err)
 	}
 	pt := &patcher{}
@@ -498,7 +525,7 @@ func (p *patcher) Visit(node *ast.Node) {
 				p.fail(errors.New("the pattern of matches must be a string literal"))
 				return
 			}
-			insts, runes, err := regexInsts(lit.Value, p.runes)
+			insts, runes, err := regexInsts(lit.Value, p.runes, nil) // the budget was charged by checkPatterns
 			if err != nil {
 				p.fail(err)
 				return

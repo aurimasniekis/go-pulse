@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aurimasniekis/go-pulse/internal/query"
 	"github.com/aurimasniekis/go-pulse/internal/rbac"
 	"github.com/aurimasniekis/go-pulse/internal/states"
 	"github.com/aurimasniekis/go-pulse/internal/users"
@@ -18,11 +19,16 @@ import (
 // stateAdmin starts the States service and engine under the harness and returns the admin API's /states URL.
 func (h *harness) stateAdmin(t *testing.T) string {
 	t.Helper()
-	svc, err := states.New(h.db, states.Limits{MaxStates: 20, MaxWindows: 8, Public: true})
+	return h.stateAdminWith(t, states.Limits{MaxStates: 20, MaxWindows: 8, Public: true}, states.EngineOptions{})
+}
+
+func (h *harness) stateAdminWith(t *testing.T, l states.Limits, o states.EngineOptions) string {
+	t.Helper()
+	svc, err := states.New(h.db, l)
 	if err != nil {
 		t.Fatal(err)
 	}
-	eng := states.NewEngine(svc, h.deps.JS, h.deps.NC, states.EngineOptions{})
+	eng := states.NewEngine(svc, h.deps.JS, h.deps.NC, o)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { _ = eng.Run(ctx); close(done) }()
@@ -401,5 +407,127 @@ func TestStatesAdminWindowStatus(t *testing.T) {
 	_, body := do(t, "GET", base+"/"+st.ID, "", nil)
 	if w := decode[AdminState](t, body).WindowStatus[0]; w.Name != "starts" || w.DurationSeconds != 600 {
 		t.Fatalf("window: %+v", w)
+	}
+}
+
+// optionalRunes is n distinct optional runes in a row: a pattern that compiles cheaply for its size, but whose one-pass
+// analysis is quadratic.
+func optionalRunes(n int) string {
+	var sb strings.Builder
+	for i := range n {
+		sb.WriteString(string(rune(0x4e00+2*i)) + "?")
+	}
+	return sb.String()
+}
+
+func matchesBody(name string, patterns ...string) string {
+	var parts []string
+	for _, p := range patterns {
+		parts = append(parts, "type matches '"+p+"'")
+	}
+	return strings.Replace(stateBody(name, ""), "type == 'car.started'", strings.Join(parts, " || "), 1)
+}
+
+// A reset while the state's backfill runs is a 409.
+func TestStatesAdminResetWhileBackfilling(t *testing.T) {
+	h := newHarness(t)
+	var o states.EngineOptions
+	o.PaceBackfill(10 * time.Millisecond)
+	base := h.stateAdminWith(t, states.Limits{MaxStates: 20, MaxWindows: 8, Public: true}, o)
+	h.publish(t, 100)
+	st := do2(t, "POST", base, strings.Replace(stateBody("test.thing", ""), "evt.cars.>", "evt.test.>", 1)[:len(stateBody("test.thing", ""))-1]+`,"backfill":"replay"}`)
+	var code int
+	var body string
+	waitUntil(t, "the backfill is running", func() bool {
+		var resp *http.Response
+		resp, body = do(t, "POST", base+"/"+st.ID+"/reset", "", nil)
+		code = resp.StatusCode
+		return code == http.StatusConflict
+	})
+	if !strings.Contains(body, "backfilled") {
+		t.Fatalf("409 body: %s", body)
+	}
+}
+
+// The program budget and the regular expression limits are 422s with the reason.
+func TestStatesAdminCompileLimits(t *testing.T) {
+	h := newHarness(t)
+	base := h.stateAdminWith(t, states.Limits{MaxStates: 20, MaxWindows: 8, Public: true, MaxProgramBytes: 1024}, states.EngineOptions{})
+	resp, body := do(t, "POST", base, stateBody("car.big", ""), jsonH)
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "PULSE_STATES_MAX_PROGRAM_BYTES") {
+		t.Fatalf("program budget: %d %s", resp.StatusCode, body)
+	}
+
+	h = newHarness(t)
+	base = h.stateAdmin(t)
+	// One pattern refused for its compile cost, and a few that are fine alone but not together.
+	edge := optionalRunes(77) + `\\\\pN`
+	over := optionalRunes(200) + `\\\\pN`
+	if resp, body = do(t, "POST", base, matchesBody("car.cost", "^"+over+"$"), jsonH); resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "too costly") {
+		t.Fatalf("costly pattern: %d %s", resp.StatusCode, body)
+	}
+	if resp, body = do(t, "POST", base, matchesBody("car.edge", "^"+edge+"$"), jsonH); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("one pattern at the edge: %d %s", resp.StatusCode, body)
+	}
+	three := matchesBody("car.total", "^"+edge+"$", "^"+edge+"$", "^"+edge+"$")
+	three = strings.Replace(three, "type == 'car.stopped'", "source matches '^"+edge+"$'", 1)
+	for name, b := range map[string]string{"create": three} {
+		if resp, body = do(t, "POST", base, b, jsonH); resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "together") {
+			t.Fatalf("%s over the definition budget: %d %s", name, resp.StatusCode, body)
+		}
+	}
+	// The same limit on an update.
+	st := do2(t, "POST", base, stateBody("car.upd", ""))
+	upd := strings.Replace(strings.Replace(three, "car.total", "car.upd", 1), "{", `{"version":1,`, 1)
+	if resp, body = do(t, "PUT", base+"/"+st.ID, upd, jsonH); resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "together") {
+		t.Fatalf("update over the definition budget: %d %s", resp.StatusCode, body)
+	}
+	// And on the dry run.
+	if resp, body = do(t, "POST", base+"/test", `{"definition":`+three+`,"event":{"subject":"evt.cars.a","type":"x"}}`, jsonH); resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("dry run over the definition budget: %d %s", resp.StatusCode, body)
+	}
+}
+
+// Dry runs are bounded in number: with the gate full the answer is 429 with Retry-After, and it frees up again.
+func TestStatesDryRunConcurrency(t *testing.T) {
+	h := newHarness(t)
+	base := h.stateAdmin(t)
+	body := `{"definition":` + stateBody("car.t", "") + `,"event":{"subject":"evt.cars.door.opened","type":"car.started"}}`
+	for range cap(dryGate) {
+		dryGate <- struct{}{}
+	}
+	resp, out := do(t, "POST", base+"/test", body, jsonH)
+	if resp.StatusCode != http.StatusTooManyRequests || resp.Header.Get("Retry-After") == "" {
+		t.Fatalf("gate full: %d %v %s", resp.StatusCode, resp.Header, out)
+	}
+	for range cap(dryGate) {
+		<-dryGate
+	}
+	if resp, out = do(t, "POST", base+"/test", body, jsonH); resp.StatusCode != http.StatusOK {
+		t.Fatalf("gate free: %d %s", resp.StatusCode, out)
+	}
+	if len(dryGate) != 0 {
+		t.Fatalf("%d dry runs still hold the gate", len(dryGate))
+	}
+}
+
+// The dry run says when the explorer's budget ended the read of the stored events early.
+func TestStatesDryRunReadPartial(t *testing.T) {
+	h := newHarness(t)
+	base := h.stateAdmin(t)
+	h.deps.Query = query.New(h.deps.JS, 4, query.Budget{MaxMsgs: 100, MaxBytes: 64 << 20, MaxTime: 3 * time.Second})
+	// One matching event, then more than a scan window of others: with two filters the explorer scans them all, and its
+	// message budget ends the read before it reaches the matching one.
+	if _, err := h.app.Publish(context.Background(), "evt.cars.door.opened", "car.started", map[string]int{"n": 1}); err != nil {
+		t.Fatal(err)
+	}
+	h.publish(t, 300)
+	def := strings.Replace(stateBody("car.t", ""), `["evt.cars.>"]`, `["evt.cars.>","evt.garage.>"]`, 1)
+	resp, out := do(t, "POST", base+"/test", `{"definition":`+def+`}`, jsonH)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("%d %s", resp.StatusCode, out)
+	}
+	if res := decode[StateTestResult](t, out); !res.ReadPartial || len(res.Steps) != 0 {
+		t.Fatalf("read_partial: %+v", res)
 	}
 }

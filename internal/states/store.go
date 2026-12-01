@@ -602,9 +602,16 @@ func limitErr(format string, a ...any) error {
 // Create stores a new state, cleared at its initial value. It refuses names in use, a public state while the server
 // switch is off, and anything beyond the state and window limits.
 func (s *Service) Create(ctx context.Context, in Input, actor audit.Actor) (*State, error) {
-	if err := in.normalize(); err != nil {
+	c, err := in.Compile(ctx)
+	if err != nil {
 		return nil, err
 	}
+	return s.CreateCompiled(ctx, c, actor)
+}
+
+// CreateCompiled is Create for a definition the caller has compiled (Input.Compile), so a request compiles once.
+func (s *Service) CreateCompiled(ctx context.Context, c *Compiled, actor audit.Actor) (*State, error) {
+	in := c.in
 	if in.Visibility == Public && !s.limits.Public {
 		return nil, invalid("public states are disabled on this server (PULSE_STATES_PUBLIC is off)")
 	}
@@ -668,9 +675,16 @@ func (s *Service) Create(ctx context.Context, in Input, actor audit.Actor) (*Sta
 // unchanged windows keep theirs. Making a state public is refused while the server switch is off; a state that is
 // already public may still be edited then. Lowered limits never block an update that adds no window.
 func (s *Service) Update(ctx context.Context, id string, in Input, actor audit.Actor) (*State, error) {
-	if err := in.normalize(); err != nil {
+	c, err := in.Compile(ctx)
+	if err != nil {
 		return nil, err
 	}
+	return s.UpdateCompiled(ctx, id, c, actor)
+}
+
+// UpdateCompiled is Update for a definition the caller has compiled (Input.Compile), so a request compiles once.
+func (s *Service) UpdateCompiled(ctx context.Context, id string, c *Compiled, actor audit.Actor) (*State, error) {
+	in := c.in
 	filters, _ := json.Marshal(in.Filters)
 	windows, _ := json.Marshal(in.Windows)
 	now := store.Ms(s.now())

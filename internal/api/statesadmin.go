@@ -111,6 +111,16 @@ const (
 
 var errNoStates = huma.Error503ServiceUnavailable("the states service is not running")
 
+// dryGate bounds the dry runs in progress (their compile cost is the largest an unprivileged role can ask for).
+var dryGate = make(chan struct{}, 2)
+
+// compileState compiles a definition inside the request deadline.
+func compileState(ctx context.Context, def states.Input) (*states.Compiled, error) {
+	ctx, cancel := context.WithTimeout(ctx, statesDeadline)
+	defer cancel()
+	return def.Compile(ctx)
+}
+
 func stateErr(d *Deps, op string, err error) error {
 	switch {
 	case errors.Is(err, states.ErrNotFound):
@@ -121,6 +131,8 @@ func stateErr(d *Deps, op string, err error) error {
 		return preconditionErr(err.Error())
 	case errors.Is(err, states.ErrInvalid):
 		return huma.Error422UnprocessableEntity(err.Error())
+	case errors.Is(err, context.DeadlineExceeded):
+		return huma.Error503ServiceUnavailable("the request took too long; simplify the definition")
 	case errors.Is(err, states.ErrNoEngine):
 		return huma.Error503ServiceUnavailable(err.Error())
 	default:
@@ -201,14 +213,14 @@ func registerStateAdmin(api huma.API, d *Deps) {
 		Description: "Creates a state, cleared at its initial value, and backfills it from history (unless backfill is none). " +
 			"Making it public needs recent authentication. 422 carries the compiler's message for an invalid expression or limit; 409 means the name is taken."},
 		func(ctx context.Context, in *struct{ Body StateBody }) (*struct{ Body AdminState }, error) {
-			def := in.Body.input()
-			if err := def.Validate(); err != nil {
+			c, err := compileState(ctx, in.Body.input())
+			if err != nil {
 				return nil, stateErr(d, "create-state", err)
 			}
-			if err := d.stateReauth(ctx, "create-state", def.Visibility == states.Public); err != nil {
+			if err := d.stateReauth(ctx, "create-state", c.Input().Visibility == states.Public); err != nil {
 				return nil, err
 			}
-			st, err := d.StateSvc.Create(ctx, def, d.actor(ctx))
+			st, err := d.StateSvc.CreateCompiled(ctx, c, d.actor(ctx))
 			if err != nil {
 				return nil, stateErr(d, "create-state", err)
 			}
@@ -235,7 +247,8 @@ func registerStateAdmin(api huma.API, d *Deps) {
 		}) (*struct{ Body AdminState }, error) {
 			def := in.Body.input()
 			def.Version = in.Body.Version
-			if err := def.Validate(); err != nil {
+			c, err := compileState(ctx, def)
+			if err != nil {
 				return nil, stateErr(d, "update-state", err)
 			}
 			cur, err := d.StateSvc.Get(ctx, in.ID)
@@ -249,7 +262,7 @@ func registerStateAdmin(api huma.API, d *Deps) {
 			if err := d.stateReauth(ctx, "update-state", vis == states.Public || vis != cur.Visibility); err != nil {
 				return nil, err
 			}
-			st, err := d.StateSvc.Update(ctx, in.ID, def, d.actor(ctx))
+			st, err := d.StateSvc.UpdateCompiled(ctx, in.ID, c, d.actor(ctx))
 			if err != nil {
 				return nil, stateErr(d, "update-state", err)
 			}
@@ -300,19 +313,28 @@ func registerStateAdmin(api huma.API, d *Deps) {
 	huma.Register(api, huma.Operation{OperationID: "test-state", Method: http.MethodPost, Path: "/states/test", Summary: "Dry-run an unsaved definition", Tags: tags,
 		Description: "Evaluates the definition in memory against a sample event, or against the newest events matching its filters (up to 20, read from EVENTS under " +
 			"the explorer's budgets and shown only to callers who may read events), from a cleared state. Returns what clear, set and value evaluated to per event, " +
-			"the windows after each event and a simulated tick when the newest event leaves each window. Nothing is stored, published or audited."},
+			"the windows after each event and a simulated tick when the newest event leaves each window. Nothing is stored, published or audited. 429 (with Retry-After) while two dry runs are already in progress."},
 		func(ctx context.Context, in *struct{ Body StateTestInput }) (*struct{ Body StateTestResult }, error) {
-			def := in.Body.Definition.input()
-			if err := def.Validate(); err != nil {
-				return nil, stateErr(d, "test-state", err)
-			}
-			evs, source, partial, err := d.dryEvents(ctx, in.Body, def)
-			if err != nil {
-				return nil, err
+			// The compile of an unsaved definition is the costly part and any role may ask for it: only a couple run at
+			// once, and the deadline covers the compile, the read of the events and the run.
+			select {
+			case dryGate <- struct{}{}:
+				defer func() { <-dryGate }()
+			default:
+				return nil, huma.ErrorWithHeaders(huma.Error429TooManyRequests("too many dry runs in progress; try again shortly"),
+					http.Header{"Retry-After": []string{"1"}})
 			}
 			rctx, cancel := context.WithTimeout(ctx, statesDeadline)
 			defer cancel()
-			res, err := states.DryRun(rctx, def, evs)
+			c, err := in.Body.Definition.input().Compile(rctx)
+			if err != nil {
+				return nil, stateErr(d, "test-state", err)
+			}
+			evs, source, partial, err := d.dryEvents(rctx, in.Body, c.Input())
+			if err != nil {
+				return nil, err
+			}
+			res, err := c.DryRun(rctx, evs)
 			if err != nil {
 				return nil, stateErr(d, "test-state", err)
 			}

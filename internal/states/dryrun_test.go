@@ -70,7 +70,11 @@ func TestDryRun(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if res, err = DryRun(ctx, in, []DryEvent{ev}); err != nil || !res.Truncated || len(res.Steps) != 0 {
+	c, err := in.Compile(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err = c.DryRun(ctx, []DryEvent{ev}); err != nil || !res.Truncated || len(res.Steps) != 0 {
 		t.Fatalf("truncated: %+v %v", res, err)
 	}
 	// Window expressions are checked too.

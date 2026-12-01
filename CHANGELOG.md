@@ -26,7 +26,11 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   unsaved definition against a sample event or the newest matching events (at most 20), with the windows after each event
   and a simulated tick at the end of each window. New permission `states.write` (administrators and operators);
   `states.read` stays with every role. Making a state public needs recent authentication. Invalid expressions are
-  refused with 422 and the compiler's message. Every definition change, reset and backfill is audited.
+  refused with 422 and the compiler's message. Every definition change, reset and backfill is audited. The regular
+  expressions of one definition share a compile budget (at most 2 097 152 units of one-pass work and 1 048 576 table
+  runes over all its expressions, enforced on create, update and the dry run), the dry run answers 429 with
+  `Retry-After` while two dry runs are in progress, and it does not count `pulse_state_eval_errors_total`. A `PUT`
+  replaces the whole definition: omitting `change_events` or `enabled` sets them back to true.
 - State reads over HTTP (groundwork: states can be created once the admin API lands): `GET /api/v1/states/{name}`
   returns `{name, active, value, since, changed_at, expires_at, enabled}` and `GET /api/v1/states/{name}/value` only
   the value. HTTP tokens get a new grant action `state` whose subject is one state name or a pattern (`car.driving`,

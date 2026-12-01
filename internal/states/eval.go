@@ -69,7 +69,10 @@ func canonical(b []byte) []byte {
 	return out
 }
 
-func (e *Engine) compile(st *State) *stateDef {
+// compileCtx compiles a definition's expressions with one regular expression budget for all of them (so the cost of a
+// definition is bounded as a whole), and stops between expressions when ctx ends: compileErr is then ctx's error.
+func (e *Engine) compileCtx(ctx context.Context, st *State) *stateDef {
+	budget := &expr.Budget{}
 	d := &stateDef{st: st, initial: canonical(st.Initial)}
 	d.size = definitionBytes(st)
 	names := make([]string, 0, len(st.Windows))
@@ -85,7 +88,10 @@ func (e *Engine) compile(st *State) *stateDef {
 			if p.src == "" {
 				continue
 			}
-			prog, err := e.ev.Compile(p.kind, p.src, expr.Options{})
+			if d.compileErr = ctx.Err(); d.compileErr != nil {
+				return d
+			}
+			prog, err := e.ev.Compile(p.kind, p.src, expr.Options{Budget: budget})
 			if err != nil {
 				d.compileErr = fmt.Errorf("window %s: %w", w.Name, err)
 				return d
@@ -93,19 +99,28 @@ func (e *Engine) compile(st *State) *stateDef {
 			*p.dst = prog
 		}
 	}
-	opts := expr.Options{Windows: names}
+	opts := expr.Options{Windows: names, Budget: budget}
 	var err error
+	if d.compileErr = ctx.Err(); d.compileErr != nil {
+		return d
+	}
 	if d.set, err = e.ev.Compile(expr.KindSet, st.Set, opts); err != nil {
 		d.compileErr = err
 		return d
 	}
 	if st.Clear != "" {
+		if d.compileErr = ctx.Err(); d.compileErr != nil {
+			return d
+		}
 		if d.clear, err = e.ev.Compile(expr.KindClear, st.Clear, opts); err != nil {
 			d.compileErr = err
 			return d
 		}
 	}
 	if st.Value != "" {
+		if d.compileErr = ctx.Err(); d.compileErr != nil {
+			return d
+		}
 		if d.value, err = e.ev.Compile(expr.KindValue, st.Value, opts); err != nil {
 			d.compileErr = err
 		}
@@ -134,7 +149,7 @@ func (e *Engine) loadDefinitions(ctx context.Context) error {
 		if old := e.defs[st.ID]; old != nil && old.st.Version == st.Version {
 			defs[st.ID] = old
 		} else {
-			defs[st.ID] = e.compile(st)
+			defs[st.ID] = e.compileCtx(ctx, st)
 		}
 		if e.vals[st.ID] == nil {
 			e.vals[st.ID] = scanVal(st)
@@ -445,7 +460,9 @@ func (e *Engine) applyEventWith(id string, env *expr.Env, feed func(*window) boo
 func (e *Engine) evalError(v *val, err error, ts int64, env *expr.Env) {
 	v.errors++
 	v.lastError, v.lastErrorAt = scrubData(sanitizeError(err), env), ts
-	metrics.StateEvalErrors.Inc()
+	if !e.dry { // a dry run's errors are the caller's samples, not the system's
+		metrics.StateEvalErrors.Inc()
+	}
 }
 
 // scrubData removes the event's own data from an error message: expr-lang formats runtime values into some messages

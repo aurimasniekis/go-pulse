@@ -1415,7 +1415,7 @@ export interface paths {
         put?: never;
         /**
          * Dry-run an unsaved definition
-         * @description Evaluates the definition in memory against a sample event, or against the newest events matching its filters (up to 20, read from EVENTS under the explorer's budgets and shown only to callers who may read events), from a cleared state. Returns what clear, set and value evaluated to per event, the windows after each event and a simulated tick when the newest event leaves each window. Nothing is stored, published or audited.
+         * @description Evaluates the definition in memory against a sample event, or against the newest events matching its filters (up to 20, read from EVENTS under the explorer's budgets and shown only to callers who may read events), from a cleared state. Returns what clear, set and value evaluated to per event, the windows after each event and a simulated tick when the newest event leaves each window. Nothing is stored, published or audited. 429 (with Retry-After) while two dry runs are already in progress.
          */
         post: operations["test-state"];
         delete?: never;

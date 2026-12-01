@@ -535,7 +535,7 @@ func (e *Engine) startCatchup(ctx context.Context, j *bfJob, p bfPlan) {
 	// per state).
 	ev := expr.NewEvaluator()
 	ev.Log = e.log
-	sd := (&Engine{ev: ev, log: e.log}).compile(d.st)
+	sd := (&Engine{ev: ev, log: e.log}).compileCtx(ctx, d.st)
 	wins := make([]*window, 0, len(e.wins[j.id]))
 	for _, w := range e.wins[j.id] {
 		if p.rebuild[w.def.name] {

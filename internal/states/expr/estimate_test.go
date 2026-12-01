@@ -175,21 +175,21 @@ func TestEstimateCalibration(t *testing.T) {
 func TestRegexCompileCost(t *testing.T) {
 	const edge = 77 // onePassWork of ^ + edge optional runes + \pN$ is just under MaxOnePassWork; edge+1 is over it
 	atEdge := "^" + optionalRunes(edge) + "\\pN$"
-	if _, _, err := regexInsts(atEdge, 0); err != nil {
+	if _, _, err := regexInsts(atEdge, 0, nil); err != nil {
 		t.Fatalf("%d optional runes refused: %v", edge, err)
 	}
 	if got := compileAlloc(atEdge); got > 32<<20 {
 		t.Errorf("%d optional runes: compile allocated %d bytes", edge, got)
 	}
 	overEdge := "^" + optionalRunes(edge+1) + "\\pN$"
-	if _, _, err := regexInsts(overEdge, 0); err == nil || !strings.Contains(err.Error(), "too costly") {
+	if _, _, err := regexInsts(overEdge, 0, nil); err == nil || !strings.Contains(err.Error(), "too costly") {
 		t.Fatalf("%d optional runes: expected a compile cost refusal, got %v", edge+1, err)
 	}
 	bad := "^" + optionalRunes(400) + "\\pN$"
-	if _, _, err := regexInsts(bad, 0); err == nil || !strings.Contains(err.Error(), "too costly") {
+	if _, _, err := regexInsts(bad, 0, nil); err == nil || !strings.Contains(err.Error(), "too costly") {
 		t.Fatalf("expected a compile cost refusal, got %v", err)
 	}
-	if err := checkPatterns("x matches " + strconv.Quote(bad)); err == nil {
+	if err := checkPatterns("x matches "+strconv.Quote(bad), nil); err == nil {
 		t.Fatal("checkPatterns accepted it")
 	}
 	good := []string{
@@ -198,7 +198,7 @@ func TestRegexCompileCost(t *testing.T) {
 		"^" + optionalRunes(50) + "\\pN$", "^" + strings.Repeat("a?", 100) + "$",
 	}
 	for _, pat := range good {
-		if _, _, err := regexInsts(pat, 0); err != nil {
+		if _, _, err := regexInsts(pat, 0, nil); err != nil {
 			t.Errorf("%.40q refused: %v", pat, err)
 			continue
 		}

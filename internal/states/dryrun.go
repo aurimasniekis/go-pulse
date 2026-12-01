@@ -3,6 +3,7 @@ package states
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"slices"
@@ -92,27 +93,50 @@ type DryResult struct {
 	Truncated bool `json:"truncated"`
 }
 
-// Validate checks a definition like a create does and compiles its expressions (sandbox, node, regex and program limits
-// included), without storing anything: the admin API answers 422 with the compiler's message. A stored state with an
-// expression that does not compile counts an evaluation error per event, so the API refuses it up front.
-func (in Input) Validate() error {
+// Compiled is a validated definition: normalized, with every expression compiled once (sandbox, node, regex and
+// program limits included). Create, Update (CreateCompiled, UpdateCompiled) and DryRun accept it, so a request compiles
+// its definition a single time. It holds the engine of one dry run: DryRun runs once.
+type Compiled struct {
+	in   Input
+	e    *Engine
+	used bool
+}
+
+// Input returns the normalized definition.
+func (c *Compiled) Input() Input { return c.in }
+
+// Compile checks a definition like a create does and compiles its expressions, without storing anything: the admin API
+// answers 422 with the compiler's message. A stored state with an expression that does not compile counts an
+// evaluation error per event, so it is refused up front. The regular expressions of all the expressions share one
+// budget (expr.MaxDefinitionWork), and compiling stops between expressions when ctx ends (ctx's error is returned).
+func (in Input) Compile(ctx context.Context) (*Compiled, error) {
 	if err := in.normalize(); err != nil {
-		return err
+		return nil, err
 	}
-	if err := dryEngine(in).defs[dryID].compileErr; err != nil {
-		return invalid("%v", err)
+	e := dryEngine(ctx, in)
+	if err := e.defs[dryID].compileErr; err != nil {
+		if cerr := ctx.Err(); cerr != nil {
+			return nil, cerr
+		}
+		return nil, invalid("%v", err)
 	}
-	return nil
+	return &Compiled{in: in, e: e}, nil
+}
+
+// Validate is Compile without the result.
+func (in Input) Validate() error {
+	_, err := in.Compile(context.Background())
+	return err
 }
 
 // dryEngine returns a staging engine holding the definition as one state, cleared at its initial value.
-func dryEngine(in Input) *Engine {
+func dryEngine(ctx context.Context, in Input) *Engine {
 	st := &State{ID: dryID, Name: in.Name, Filters: in.Filters, Set: in.Set, Clear: in.Clear, Value: in.Value, Initial: in.Initial,
 		TTLSeconds: in.TTLSeconds, Windows: in.Windows, Enabled: true}
-	e := &Engine{o: EngineOptions{Now: time.Now}, log: slog.New(slog.NewTextHandler(io.Discard, nil)), ev: expr.NewEvaluator(), staging: true,
+	e := &Engine{o: EngineOptions{Now: time.Now}, log: slog.New(slog.NewTextHandler(io.Discard, nil)), ev: expr.NewEvaluator(), staging: true, dry: true,
 		caughtUp: true, defs: map[string]*stateDef{}, vals: map[string]*val{}, wins: map[string][]*window{}, dirty: map[string]bool{},
 		changed: map[string]bool{}, trie: &subjectTrie{}}
-	d := e.compile(st)
+	d := e.compileCtx(ctx, st)
 	e.defs[st.ID] = d
 	e.vals[st.ID] = &val{value: slices.Clone(d.initial)}
 	for _, f := range in.Filters {
@@ -140,19 +164,31 @@ func viewOf(w *window, t int64) WindowView {
 	return out
 }
 
-// DryRun evaluates the (unsaved) definition against events, oldest first, from a cleared state at its initial value,
-// and then simulates a decay tick at the end of each window. It validates the definition like a create (ErrInvalid) and
-// stores nothing. Events on the engine's own change-event subjects are never evaluated (§5.6). The run stops at ctx's
-// deadline and says so.
+// DryRun compiles the definition (see Compile) and runs it against events (Compiled.DryRun).
 func DryRun(ctx context.Context, in Input, events []DryEvent) (*DryResult, error) {
-	if err := in.Validate(); err != nil {
-		return nil, err
-	}
-	in.normalize() //nolint:errcheck,gosec // Validate checked it; this fills the defaults
 	if len(events) > DryRunMaxEvents {
 		return nil, invalid("at most %d events can be tested", DryRunMaxEvents)
 	}
-	e := dryEngine(in)
+	c, err := in.Compile(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return c.DryRun(ctx, events)
+}
+
+// DryRun evaluates the (unsaved) definition against events, oldest first, from a cleared state at its initial value,
+// and then simulates a decay tick at the end of each window. It stores nothing and counts no evaluation error metric.
+// Events on the engine's own change-event subjects are never evaluated (§5.6). The run stops at ctx's deadline and
+// says so. A Compiled runs once.
+func (c *Compiled) DryRun(ctx context.Context, events []DryEvent) (*DryResult, error) {
+	if len(events) > DryRunMaxEvents {
+		return nil, invalid("at most %d events can be tested", DryRunMaxEvents)
+	}
+	if c.used {
+		return nil, errors.New("states: a compiled definition runs once")
+	}
+	c.used = true
+	e := c.e
 	d, v := e.defs[dryID], e.vals[dryID]
 	res := &DryResult{Steps: []DryStep{}, Ticks: []DryTick{}}
 	var first, last int64
@@ -240,17 +276,20 @@ func (s *Service) WindowInfos(ctx context.Context, st *State) []WindowInfo {
 	if s.engine != nil {
 		cctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()
-		_ = s.engine.do(cctx, false, func(context.Context) error {
+		// The closure may still run after do gave up on ctx: it builds its own slice and we read it only when do
+		// reports that the closure has finished.
+		var live []WindowInfo
+		if err := s.engine.do(cctx, false, func(context.Context) error {
 			t := s.engine.nowMs()
+			var l []WindowInfo
 			for _, w := range s.engine.wins[st.ID] {
-				out = append(out, WindowInfo{WindowView: viewOf(w, t), CompleteFrom: msTime(w.completeFrom), Overflow: w.overflow, Live: true})
+				l = append(l, WindowInfo{WindowView: viewOf(w, t), CompleteFrom: msTime(w.completeFrom), Overflow: w.overflow, Live: true})
 			}
+			live = l
 			return nil
-		})
-		if len(out) == len(st.Windows) {
-			return out
+		}); err == nil && len(live) == len(st.Windows) {
+			return live
 		}
-		out = nil
 	}
 	rows, _ := s.Windows(ctx, st.ID)
 	byName := map[string]WindowStatus{}
