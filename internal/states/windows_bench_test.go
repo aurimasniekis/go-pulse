@@ -83,17 +83,36 @@ func TestTickLatency(t *testing.T) {
 	if testing.Short() || raceEnabled {
 		t.Skip("timing gate: run without -race and -short (make test-cost)")
 	}
-	f := newWfx(t, busyWindows()...)
-	// The first ticks are warm-up (page cache, allocator, SQLite statements) and are not measured. With 30 samples
-	// the p99 is the maximum, so one GC pause or a noisy CI neighbour failed the gate although the median was a
-	// quarter of the budget; 300 samples make it the third-largest, which still moves with any real slowdown.
+	// A shared CI runner can be slow for tens of seconds at a time (a neighbour's I/O or CPU, a stalled fsync): a
+	// failing run showed p99 186-218 ms with the test taking 2.5x its usual time. A real slowdown of the tick is
+	// there in every run; contention is not. So the gate measures up to attempts times, each on a fresh engine, and
+	// fails only when every attempt breaks a bound. The bounds themselves (p99 < 100 ms, median < 50 ms) are unchanged
+	// (ADR-0046); the median bound is what catches a 2x slowdown, since the median here is about 28 ms.
+	const attempts = 2
+	// The first ticks are warm-up (page cache, allocator, SQLite statements) and are not measured. 300 samples make
+	// the p99 the third-largest, which still moves with any real slowdown.
 	const warmup, samples = 10, 300
-	lat := tickLatencies(t, f, warmup+samples)[warmup:]
-	if q := p99(lat); q >= 100*time.Millisecond {
-		t.Fatalf("tick latency p99 %s over %d ticks, want < 100 ms", q, len(lat))
+	var f *wfx
+	var failure string
+	for attempt := 1; attempt <= attempts; attempt++ {
+		f = newWfx(t, busyWindows()...)
+		lat := tickLatencies(t, f, warmup+samples)[warmup:]
+		med, q := median(lat), p99(lat)
+		t.Logf("attempt %d: tick latency over %d ticks: median %s, p99 %s, max %s", attempt, len(lat), med, q, slices.Max(lat))
+		failure = ""
+		switch {
+		case q >= 100*time.Millisecond:
+			failure = fmt.Sprintf("tick latency p99 %s over %d ticks, want < 100 ms", q, len(lat))
+		case med >= 50*time.Millisecond:
+			failure = fmt.Sprintf("tick latency median %s over %d ticks, want < 50 ms", med, len(lat))
+		}
+		if failure == "" {
+			break
+		}
+		t.Logf("attempt %d: %s", attempt, failure)
 	}
-	if m := median(lat); m >= 50*time.Millisecond {
-		t.Fatalf("tick latency median %s over %d ticks, want < 50 ms", m, len(lat))
+	if failure != "" {
+		t.Fatalf("%s (in all %d attempts)", failure, attempts)
 	}
 	if v := f.value("busy.s000"); !strings.Contains(v, `"count":60`) || !strings.Contains(v, `"distinct":3`) {
 		t.Fatalf("value %s", v)
