@@ -61,12 +61,23 @@ in use deletes nothing: it blocks creating (and, for the program budget, updates
 a warning when pulsed starts.
 
 **Program budget figures.** The estimate is deterministic, computed from the expression source, not measured on the
-heap: **512 bytes + 640 bytes per syntax-tree node + 3 bytes per byte of string literal**, plus, for every `matches` pattern, **1.5 KiB + 48 bytes per compiled regular-expression instruction + 6 bytes per rune of its character-class tables** (a repeat such as `[a-z]{998}` expands to as many instructions: about 50 KiB for that one pattern; `\\pL` carries about 8 KiB of runes, so a pattern of 677 `\\pL`, the most a 2 KiB source holds, costs about 8 MiB, and about 7 such expressions fill the default budget), summed over `set`, `clear`,
-`value` and every window's `where`, `value` and `key`. Examples: `window.opens.count > 3` about 4.9 KiB; a typical
-state (a few expressions of a dozen nodes) 10–20 KiB; one expression at the 256-node cap about 165 KiB, and a state with
+heap: **512 bytes + 640 bytes per syntax-tree node + 3 bytes per byte of string literal**, summed over `set`, `clear`,
+`value` and every window's `where`, `value` and `key`. Every `matches` pattern adds an upper bound of its compiled
+regular expression, computed from its compiled program: **1.5 KiB + 16 bytes per pattern byte + 40 bytes per
+instruction + 4 bytes per rune of its character-class tables**, and, when the pattern is anchored at the start (`^…`),
+**96 bytes per instruction + 14 bytes per rune** of the one-pass copy Go may keep, in which every instruction holds
+its own copy of the table. Two hard limits apply when an expression is saved (422 with the reason): a pattern has at
+most **1 000 instructions** (a repeat such as `[a-z]{998}` expands to as many), and the patterns of one expression hold
+at most **524 288 runes** of tables together, one-pass copies included. Per pattern: `\pL+` about 10 KiB (the `\pL`
+table is 2 048 runes), `[a-z]{998}` about 42 KiB, `^[a-z]{990}$` about 162 KiB, `^\pL{2,100}$` about 3.7 MiB
+(275 000 runes); `^(?i)[\pL\pN\pS]{990}$` (1.65 million runes) is refused. From the limits alone, **one expression is
+at most about 18.4 MiB** (256 nodes, 2 KiB of literals, 85 patterns of 1 000 instructions and 524 288 runes, all
+priced as one-pass), so the default budget always holds at least three such expressions; the real heap is below the
+estimate (up to about 3× below for anchored class repeats). Examples: `window.opens.count > 3` about 4.9 KiB; a typical
+state (a few expressions of a dozen nodes) 10–20 KiB; one expression at the 256-node cap without patterns about 165 KiB, and a state with
 all 15 expressions at the cap about 2.5 MiB. A long string literal costs only its bytes (2 000 bytes of literal about
 8 KiB, not a node-heavy source's 165 KiB). The default 64 MiB therefore holds thousands of typical states, or about 26
-worst-case ones; raise it together with the memory budget of pulsed (the live estimate is `pulse_state_memory_bytes`). Each state's figure is stored with it and refilled when pulsed starts, so a version that changes the estimate is applied at the next start.
+states with every expression at the node cap; raise it together with the memory budget of pulsed (the live estimate is `pulse_state_memory_bytes`). Each state's figure is stored with it and refilled when pulsed starts, so a version that changes the estimate is applied at the next start.
 
 ## Listeners
 

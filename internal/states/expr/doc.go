@@ -12,7 +12,9 @@
 //     (`uniq`, `keys`, `values`, `toPairs`, `toJSON`, `fromJSON`, `replace`) are replaced by bounded versions;
 //   - `merge(map, map)` and `omit(map, key)` replace expr-lang's merge for map reducers; both copy and are bounded;
 //   - regular expressions must be string literals of at most MaxRegexInsts compiled instructions, so they compile at
-//     definition time (Go's RE2 is linear in input × program size);
+//     definition time (Go's RE2 is linear in input × program size), and the patterns of one expression hold at most
+//     MaxRegexRunes runes of character-class tables, one-pass copies included (checkPatterns, before expr-lang
+//     compiles them; their memory is bounded in regexsize.go);
 //   - a window reference (`window.<name>`) must name one of the state's windows;
 //   - a deterministic cost budget (CostBudget) and a wall-clock backstop (Deadline) per evaluation;
 //   - evaluations slower than SlowThreshold log a warning and count pulse_state_eval_slow_total.
