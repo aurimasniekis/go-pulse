@@ -26,7 +26,8 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   expression sandbox, windows, backfill, the admin API, the dashboard page, HTTP reads and signed change messages.
   Settings: `PULSE_STATES_MAX` (default 4096, 1 to 16384), `PULSE_STATES_MAX_WINDOWS` (default
   `min(1024, 4 × PULSE_STATES_MAX)`), `PULSE_STATES_MAX_PROGRAM_BYTES` and `PULSE_STATES_PUBLIC` (default `false`: public
-  states are served as protected until it is on).
+  states are served as protected until it is on). A worked example (a car that publishes start and stop events, with a
+  public and a protected value, a trip counter and a windowed count) is checked end to end by the test suite.
 - **Change events in `EVENTS`.** Every committed change of a state is also stored as an ordinary event
   `evt.pulse.state.changed.<name>` (type `pulse.state.changed.v1`, source `pulsed`, signed; at most one per state per second in normal operation, not limited while draining at shutdown) for states with `change_events` on, the default. Ordinary `subscribe` grants, outbound webhooks, replay and
   the explorer see them, and **whoever may subscribe to a state's change subject reads its value, whatever the state's
