@@ -1159,3 +1159,111 @@ func TestBackfillEmptyRangeHandsOver(t *testing.T) {
 		check(t, f, r, &rec, f.create(t, f.svc, none).ID, before)
 	})
 }
+
+// drainedFixture opens an ordered consumer over evt.d.* as the catch-up does, with n messages published first.
+func drainedFixture(t *testing.T, f *efx, n int) (*catchup, jetstream.MessagesContext) {
+	t.Helper()
+	for range n {
+		f.pub(t, "evt.d.a", "")
+	}
+	return drainedConsumer(t, f, 1)
+}
+
+func drainedConsumer(t *testing.T, f *efx, from uint64) (*catchup, jetstream.MessagesContext) {
+	t.Helper()
+	ctx := context.Background()
+	cons, err := f.js.OrderedConsumer(ctx, streams.Events, jetstream.OrderedConsumerConfig{FilterSubjects: []string{"evt.d.*"},
+		DeliverPolicy: jetstream.DeliverByStartSequencePolicy, OptStartSeq: from})
+	if err != nil {
+		t.Fatal(err)
+	}
+	it, err := cons.Messages()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(it.Stop)
+	return &catchup{cons: cons}, it
+}
+
+func mustDrained(t *testing.T, c *catchup, want bool, why string) {
+	t.Helper()
+	got, err := c.drained(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("drained = %v, want %v: %s", got, want, why)
+	}
+}
+
+// drained is false while messages are still to be delivered (NumPending) and while delivered ones are buffered unseen
+// (Delivered.Consumer), and true once every delivery has been received.
+func TestCatchupDrainedWaitsForPendingAndBuffered(t *testing.T) {
+	f := setupEngine(t)
+	c, it := drainedFixture(t, f, 5)
+	ctx := context.Background()
+	info, err := c.cons.Info(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.NumPending == 0 && info.Delivered.Consumer == 0 {
+		// Messages() delivers on the first Next; before it nothing is delivered and everything is pending.
+		t.Fatal("consumer has no pending messages")
+	}
+	mustDrained(t, c, false, "messages pending")
+
+	// Take one without recording it: the rest is delivered into the iterator's buffer, nothing is pending, but none
+	// is seen yet.
+	msg, err := it.Next()
+	if err != nil {
+		t.Fatal(err)
+	}
+	md, _ := msg.Metadata()
+	f.waitFor(t, "all delivered", func() bool {
+		i, err := c.cons.Info(ctx)
+		return err == nil && i.NumPending == 0 && i.Delivered.Consumer == 5
+	})
+	mustDrained(t, c, false, "delivered messages still buffered, none seen")
+
+	c.received(md)
+	f.waitFor(t, "all delivered", func() bool {
+		i, err := c.cons.Info(ctx)
+		return err == nil && i.NumPending == 0 && i.Delivered.Consumer == 5
+	})
+	mustDrained(t, c, false, "delivered messages still buffered")
+
+	for range 4 {
+		msg, err := it.Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		md, _ := msg.Metadata()
+		c.received(md)
+	}
+	mustDrained(t, c, true, "everything received")
+}
+
+// A recreated ordered consumer (a 409, missed heartbeats, a restart) has another name and its own count: when it has
+// delivered nothing, the catch-up is drained at once, not at the time cap.
+func TestCatchupDrainedAfterConsumerRecreate(t *testing.T) {
+	f := setupEngine(t)
+	c, it := drainedFixture(t, f, 3)
+	for range 3 {
+		msg, err := it.Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		md, _ := msg.Metadata()
+		c.received(md)
+	}
+	mustDrained(t, c, true, "all received")
+	old := c.lastConsName
+	// The new consumer starts past the last message, as a recreated one does when no later message matches.
+	c2, _ := drainedConsumer(t, f, lastSeq(t, f)+1)
+	c2.lastCons, c2.lastConsName = c.lastCons, old
+	f.waitFor(t, "recreated consumer", func() bool {
+		i, err := c2.cons.Info(context.Background())
+		return err == nil && i.Name != old
+	})
+	mustDrained(t, c2, true, "recreated consumer delivered nothing")
+}

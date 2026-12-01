@@ -871,8 +871,8 @@ func (c *catchup) received(md *jetstream.MsgMetadata) {
 
 // drained reports whether every message on the filters stored so far has been delivered and seen. It compares consumer
 // sequences: the stream sequence of the last delivery is no help when no message matches the filters (nothing is
-// delivered, so nothing is ever seen). A recreated ordered consumer (another name) has its own count: until a message
-// from it arrives, what the old one had seen says nothing about it.
+// delivered, so nothing is ever seen). A recreated ordered consumer (another name) has its own count, which the old
+// one's says nothing about: it is drained when it has delivered nothing, and else once it is read on.
 func (c *catchup) drained(ctx context.Context) (bool, error) {
 	info, err := c.cons.Info(ctx)
 	if err != nil {
@@ -884,7 +884,10 @@ func (c *catchup) drained(ctx context.Context) (bool, error) {
 	if c.lastCons == 0 {
 		return info.Delivered.Consumer == 0, nil
 	}
-	return info.Name == c.lastConsName && info.Delivered.Consumer <= c.lastCons, nil
+	if info.Name != c.lastConsName {
+		return info.Delivered.Consumer == 0, nil // recreated: nothing it delivered is in flight, and it has no count of ours
+	}
+	return info.Delivered.Consumer <= c.lastCons, nil
 }
 
 func (c *catchup) applyMsg(msg jetstream.Msg, md *jetstream.MsgMetadata) {
