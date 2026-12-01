@@ -28,6 +28,10 @@ func TestEstimateShape(t *testing.T) {
 	if re := EstimateBytes("text matches '[a-z]{998}'"); re < 40<<10 {
 		t.Fatalf("regex-heavy source estimated at %d bytes", re)
 	}
+	// Character class tables are charged: \pL x300 holds 2.4 MiB of rune tables, 21 KiB of instructions.
+	if cls := EstimateBytes("text matches `" + strings.Repeat("\\pL", 300) + "`"); cls < 2<<20 {
+		t.Fatalf("class-heavy source estimated at %d bytes", cls)
+	}
 	// An unparseable source is still charged (by length).
 	if EstimateBytes("1 +") <= EstimateBase {
 		t.Fatal("unparseable source free")
@@ -51,6 +55,10 @@ func TestEstimateCalibration(t *testing.T) {
 		"text matches '(a|b|c)[0-9]{200}x+'",
 		strings.TrimSuffix(strings.Repeat("text matches '[a-f]{40}' || ", 12), " || "),
 		strings.TrimSuffix(strings.Repeat("text matches '[0-9]{99}' && ", 8), " && "),
+		// character class tables: one []rune per class, not per instruction.
+		"text matches '" + strings.Repeat("\\\\pL", 300) + "'",
+		"text matches '" + strings.Repeat("[\\\\pL\\\\pN\\\\pS]", 100) + "'",
+		"text matches '(?i)[\\\\pL\\\\pN]{400}'",
 	}
 	for _, src := range cases {
 		e := NewEvaluator()

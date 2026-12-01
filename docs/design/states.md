@@ -531,12 +531,12 @@ An operator can also trigger a backfill from the admin API (§7).
   and logs a warning at start. A third limit bounds the compiled expressions in total (R-07):
   **`PULSE_STATES_MAX_PROGRAM_BYTES`, 64 MiB by default** (1 MiB … 4 GiB), the sum of the estimated size of every
   compiled expression (`set`, `clear`, `value` and each window's `where`, `value` and `key`). The estimate is
-  deterministic (`expr.EstimateBytes`): 512 bytes + 640 bytes per AST node + 3 bytes per byte of string literal, plus for each `matches` pattern 1.5 KiB + 48 bytes per compiled RE2 instruction (`[a-z]{998}` is 1 000 instructions, ≈ 50 KiB, not the 2.4 KiB its bytes suggest), so a
+  deterministic (`expr.EstimateBytes`): 512 bytes + 640 bytes per AST node + 3 bytes per byte of string literal, plus for each `matches` pattern 1.5 KiB + 48 bytes per compiled RE2 instruction + 6 bytes per rune of its character-class tables (`\\pL` ×677, the most a 2 KiB source holds, ≈ 8 MiB: about 7 such expressions fill the default budget) (`[a-z]{998}` is 1 000 instructions, ≈ 50 KiB, not the 2.4 KiB its bytes suggest), so a
   literal-heavy source costs far less than a node-heavy one of the same length; it was fitted to the heap of compiled
   programs (3.5 KiB for 7 nodes, 37 KiB for 71, 99 KiB for 179, 118 KiB for 241) and rounds up. Create and update check
   it in the transaction that checks the state count (a `SUM` over `states.program_bytes`, the estimate kept with each state, written by create and update and refilled for all states at start; no parse in the write path) and refuse with 422 naming the setting; an update is refused only
   if it makes the state's expressions larger, so a lowered budget never blocks an edit that does not grow them. At the
-  node cap one expression costs up to about 165 KiB, a state with all 15 about 2.5 MiB; the default budget holds
+  node cap one expression costs up to about 165 KiB (a class-heavy regex up to about 8 MiB, see above), a state with all 15 about 2.5 MiB; the default budget holds
   about 26 such states or thousands of typical ones (a few KiB each).
 - **Memory** (worst case at the caps, every value 4 KiB): per state ≤ ~16 KiB (value, rendered read document and ETag in
   the snapshot, compiled programs of ≤ 256 nodes each, definition), so **≈ 64 MiB at 4096 states**; per window ≤ 61

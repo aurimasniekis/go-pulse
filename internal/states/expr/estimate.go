@@ -21,6 +21,7 @@ const (
 	EstimatePerNode     = 640
 	EstimatePerLitByte  = 3
 	EstimatePerRegex    = 1536 // per matches pattern: the regexp object and its matchers (12 patterns of [a-f]{40} measured at 76 KiB)
+	EstimatePerRuneCap  = 6    // per rune of a character class table (4 bytes each, x1.5 safety); \pL x300 holds 2.36 MiB
 	EstimatePerRegexIns = 48   // per compiled RE2 instruction of a matches pattern (measured: 42.5 KiB for [a-z]{998}, 1002 instructions)
 	estimateUnparseable = 160  // per source byte when the source does not parse (the engine then refuses it anyway)
 )
@@ -44,10 +45,10 @@ func estimate(src string) int64 {
 	}
 	var c nodeCounter
 	ast.Walk(&tree.Node, &c)
-	return EstimateBase + EstimatePerNode*c.nodes + EstimatePerLitByte*c.lit + EstimatePerRegexIns*c.insts + EstimatePerRegex*c.regexes
+	return EstimateBase + EstimatePerNode*c.nodes + EstimatePerLitByte*c.lit + EstimatePerRegexIns*c.insts + EstimatePerRuneCap*c.runes + EstimatePerRegex*c.regexes
 }
 
-type nodeCounter struct{ nodes, lit, insts, regexes int64 }
+type nodeCounter struct{ nodes, lit, insts, runes, regexes int64 }
 
 func (c *nodeCounter) Visit(n *ast.Node) {
 	c.nodes++
@@ -59,23 +60,41 @@ func (c *nodeCounter) Visit(n *ast.Node) {
 		// (a repeat such as [a-z]{998} expands to as many instructions), far above what the literal's bytes suggest.
 		if n.Operator == "matches" {
 			if lit, ok := n.Right.(*ast.StringNode); ok {
-				c.insts += regexInstCount(lit.Value)
+				i, r := regexCost(lit.Value)
+				c.insts += i
+				c.runes += r
 				c.regexes++
 			}
 		}
 	}
 }
 
-// regexInstCount is the instruction count of the compiled pattern, 0 when it does not compile (the engine refuses it).
-// Unlike regexInsts it does not enforce MaxRegexInsts: the estimate must also price what is refused later.
-func regexInstCount(pattern string) int64 {
+// regexCost is the instruction count of the compiled pattern and the capacity, in runes, of its character class
+// tables, (0, 0) when it does not compile (the engine refuses it). Each InstRune holds a []rune (\pL is thousands of
+// ranges), so the tables, not the 48 B instruction, dominate class-heavy patterns. Instructions that share a backing
+// array (a repeated class) are counted once. Unlike regexInsts it does not enforce MaxRegexInsts: the estimate must
+// also price what is refused later.
+func regexCost(pattern string) (insts, runes int64) {
 	re, err := syntax.Parse(pattern, syntax.Perl)
 	if err != nil {
-		return 0
+		return 0, 0
 	}
 	prog, err := syntax.Compile(re.Simplify())
 	if err != nil {
-		return 0
+		return 0, 0
 	}
-	return int64(len(prog.Inst))
+	seen := map[*rune]struct{}{}
+	for i := range prog.Inst {
+		r := prog.Inst[i].Rune
+		if cap(r) == 0 {
+			continue
+		}
+		p := &r[:1][0]
+		if _, ok := seen[p]; ok {
+			continue
+		}
+		seen[p] = struct{}{}
+		runes += int64(cap(r))
+	}
+	return int64(len(prog.Inst)), runes
 }
