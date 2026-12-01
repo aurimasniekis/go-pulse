@@ -1,7 +1,7 @@
 package expr
 
 import (
-	"sync"
+	"regexp/syntax"
 
 	"github.com/expr-lang/expr/ast"
 	"github.com/expr-lang/expr/parser"
@@ -20,35 +20,18 @@ const (
 	EstimateBase        = 512
 	EstimatePerNode     = 640
 	EstimatePerLitByte  = 3
-	estimateCacheLimit  = 1 << 16
-	estimateUnparseable = 160 // per source byte when the source does not parse (the engine then refuses it anyway)
+	EstimatePerRegex    = 1536 // per matches pattern: the regexp object and its matchers (12 patterns of [a-f]{40} measured at 76 KiB)
+	EstimatePerRegexIns = 48   // per compiled RE2 instruction of a matches pattern (measured: 42.5 KiB for [a-z]{998}, 1002 instructions)
+	estimateUnparseable = 160  // per source byte when the source does not parse (the engine then refuses it anyway)
 )
 
-var estimates = struct {
-	sync.Mutex
-	m map[string]int64
-}{m: map[string]int64{}}
-
 // EstimateBytes returns the estimated size in bytes of the compiled program of src, 0 for an empty source. It parses
-// without type checking, so it needs no environment.
+// without type checking, so it needs no environment. It is not cached: callers keep the result with the state.
 func EstimateBytes(src string) int64 {
 	if src == "" {
 		return 0
 	}
-	estimates.Lock()
-	n, ok := estimates.m[src]
-	estimates.Unlock()
-	if ok {
-		return n
-	}
-	n = estimate(src)
-	estimates.Lock()
-	if len(estimates.m) >= estimateCacheLimit {
-		clear(estimates.m)
-	}
-	estimates.m[src] = n
-	estimates.Unlock()
-	return n
+	return estimate(src)
 }
 
 func estimate(src string) int64 {
@@ -61,14 +44,38 @@ func estimate(src string) int64 {
 	}
 	var c nodeCounter
 	ast.Walk(&tree.Node, &c)
-	return EstimateBase + EstimatePerNode*c.nodes + EstimatePerLitByte*c.lit
+	return EstimateBase + EstimatePerNode*c.nodes + EstimatePerLitByte*c.lit + EstimatePerRegexIns*c.insts + EstimatePerRegex*c.regexes
 }
 
-type nodeCounter struct{ nodes, lit int64 }
+type nodeCounter struct{ nodes, lit, insts, regexes int64 }
 
 func (c *nodeCounter) Visit(n *ast.Node) {
 	c.nodes++
-	if s, ok := (*n).(*ast.StringNode); ok {
-		c.lit += int64(len(s.Value))
+	switch n := (*n).(type) {
+	case *ast.StringNode:
+		c.lit += int64(len(n.Value))
+	case *ast.BinaryNode:
+		// A matches pattern is compiled to an RE2 program when the expression is: its size is the instruction count
+		// (a repeat such as [a-z]{998} expands to as many instructions), far above what the literal's bytes suggest.
+		if n.Operator == "matches" {
+			if lit, ok := n.Right.(*ast.StringNode); ok {
+				c.insts += regexInstCount(lit.Value)
+				c.regexes++
+			}
+		}
 	}
+}
+
+// regexInstCount is the instruction count of the compiled pattern, 0 when it does not compile (the engine refuses it).
+// Unlike regexInsts it does not enforce MaxRegexInsts: the estimate must also price what is refused later.
+func regexInstCount(pattern string) int64 {
+	re, err := syntax.Parse(pattern, syntax.Perl)
+	if err != nil {
+		return 0
+	}
+	prog, err := syntax.Compile(re.Simplify())
+	if err != nil {
+		return 0
+	}
+	return int64(len(prog.Inst))
 }

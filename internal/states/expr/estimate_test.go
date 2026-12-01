@@ -24,6 +24,10 @@ func TestEstimateShape(t *testing.T) {
 	if many < 100<<10 || many > 200<<10 {
 		t.Fatalf("node-heavy source estimated at %d bytes", many)
 	}
+	// A matches pattern is charged by its compiled size, not by its bytes: [a-z]{998} is 11 bytes of source.
+	if re := EstimateBytes("text matches '[a-z]{998}'"); re < 40<<10 {
+		t.Fatalf("regex-heavy source estimated at %d bytes", re)
+	}
 	// An unparseable source is still charged (by length).
 	if EstimateBytes("1 +") <= EstimateBase {
 		t.Fatal("unparseable source free")
@@ -42,6 +46,11 @@ func TestEstimateCalibration(t *testing.T) {
 		strings.TrimSuffix(strings.Repeat("(payload.a > 1) && ", 12), " && "),
 		strings.TrimSuffix(strings.Repeat("(payload.a > 1) && ", 30), " && "),
 		strings.TrimSuffix(strings.Repeat("len(payload.a) > 1 && ", 25), " && "),
+		// matches: the compiled RE2 program dominates, not the literal's bytes.
+		"text matches '[a-z]{998}'",
+		"text matches '(a|b|c)[0-9]{200}x+'",
+		strings.TrimSuffix(strings.Repeat("text matches '[a-f]{40}' || ", 12), " || "),
+		strings.TrimSuffix(strings.Repeat("text matches '[0-9]{99}' && ", 8), " && "),
 	}
 	for _, src := range cases {
 		e := NewEvaluator()

@@ -3,7 +3,9 @@ package states
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
+	"io"
 	"log/slog"
 	"strings"
 	"testing"
@@ -110,5 +112,63 @@ func TestProgramBudgetLowered(t *testing.T) {
 func TestLimitsValidateProgramBytes(t *testing.T) {
 	if (Limits{MaxStates: 1, MaxProgramBytes: -1}).Validate() == nil {
 		t.Fatal("negative budget accepted")
+	}
+}
+
+// The per-state figure is kept with the state (no source-keyed cache) and refilled at start; a matches pattern is
+// charged by its compiled size.
+func TestProgramBytesStored(t *testing.T) {
+	ctx := context.Background()
+	s, db := newSvc(t, defaults)
+	re := "text matches '[a-z]{998}'"
+	if programsBytes(re, "", "", nil) < 40<<10 {
+		t.Fatalf("regex estimate %d", programsBytes(re, "", "", nil))
+	}
+	st, err := s.Create(ctx, budgetDef("r", re), admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := func() int64 {
+		var n int64
+		if err := db.R().QueryRowContext(ctx, "SELECT program_bytes FROM states WHERE id = ?", st.ID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if got, want := stored(), programsBytes(re, "", "", nil); got != want {
+		t.Fatalf("stored %d, want %d", got, want)
+	}
+	in := budgetDef("r", "true")
+	in.Version = st.Version
+	if _, err := s.Update(ctx, st.ID, in, admin); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := stored(), programsBytes("true", "", "", nil); got != want {
+		t.Fatalf("after update stored %d, want %d", got, want)
+	}
+	// A stale figure (a state from before the column, or an older estimate) is refilled when the service starts.
+	if err := db.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "UPDATE states SET program_bytes = 0")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CheckLimits(ctx, slog.New(slog.NewTextHandler(io.Discard, nil))); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := stored(), programsBytes("true", "", "", nil); got != want {
+		t.Fatalf("after start stored %d, want %d", got, want)
+	}
+}
+
+func TestProgramBudgetRegex(t *testing.T) {
+	ctx := context.Background()
+	re := "text matches '[a-z]{998}'"
+	s, _ := newSvc(t, Limits{MaxStates: 10, MaxWindows: 10, MaxProgramBytes: 80 << 10, Public: true})
+	if _, err := s.Create(ctx, budgetDef("a", re), admin); err != nil {
+		t.Fatalf("one regex under budget: %v", err)
+	}
+	if _, err := s.Create(ctx, budgetDef("b", re), admin); !errors.Is(err, ErrLimit) {
+		t.Fatalf("two big regexes over budget: %v", err)
 	}
 }

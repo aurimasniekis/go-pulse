@@ -228,26 +228,51 @@ func New(db *store.DB, l Limits) (*Service, error) {
 }
 
 // programTotal returns the estimated size of the compiled expressions of every state, leaving out the state skip
-// (empty for none).
-func programTotal(ctx context.Context, tx interface {
-	QueryContext(ctx context.Context, q string, args ...any) (*sql.Rows, error)
-}, skip string) (int64, error) {
-	rows, err := tx.QueryContext(ctx, "SELECT set_expr, clear_expr, value_expr, windows FROM states WHERE id != ?", skip)
+// (empty for none). It sums the figure kept with each state (states.program_bytes), so it parses nothing.
+func programTotal(ctx context.Context, tx queryer, skip string) (int64, error) {
+	var total int64
+	err := tx.QueryRowContext(ctx, "SELECT COALESCE(SUM(program_bytes), 0) FROM states WHERE id != ?", skip).Scan(&total)
+	return total, err
+}
+
+// refreshProgramBytes recomputes states.program_bytes of every state: the estimate may change between versions and
+// states written before the column existed have 0.
+func refreshProgramBytes(ctx context.Context, db *store.DB) error {
+	return db.Write(ctx, func(tx *sql.Tx) error {
+		fixes, err := staleProgramBytes(ctx, tx)
+		if err != nil {
+			return err
+		}
+		for id, n := range fixes {
+			if _, err := tx.ExecContext(ctx, "UPDATE states SET program_bytes = ? WHERE id = ?", n, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// staleProgramBytes returns the current estimate of each state whose stored figure differs.
+func staleProgramBytes(ctx context.Context, tx *sql.Tx) (map[string]int64, error) {
+	rows, err := tx.QueryContext(ctx, "SELECT id, set_expr, clear_expr, value_expr, windows, program_bytes FROM states")
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	defer rows.Close()
-	var total int64
+	fixes := map[string]int64{}
 	for rows.Next() {
-		var set, clear, value, windows string
-		if err := rows.Scan(&set, &clear, &value, &windows); err != nil {
-			return 0, err
+		var id, set, clear, value, windows string
+		var have int64
+		if err := rows.Scan(&id, &set, &clear, &value, &windows, &have); err != nil {
+			return nil, err
 		}
 		var ws []Window
 		_ = json.Unmarshal([]byte(windows), &ws) // a row this package wrote
-		total += programsBytes(set, clear, value, ws)
+		if n := programsBytes(set, clear, value, ws); n != have {
+			fixes[id] = n
+		}
 	}
-	return total, rows.Err()
+	return fixes, rows.Err()
 }
 
 // programsBytes is the estimated size of the compiled expressions of one state definition.
@@ -274,9 +299,12 @@ func byteSize(n int64) string {
 	return fmt.Sprintf("%d bytes", n)
 }
 
-// CheckLimits logs a warning for each limit the stored definitions exceed (a limit lowered below the current use).
+// CheckLimits first refills the stored program estimates (they may differ after an upgrade), then logs a warning for each limit the stored definitions exceed (a limit lowered below the current use).
 // Nothing is deleted or disabled: the limits only block creating and growing states.
 func (s *Service) CheckLimits(ctx context.Context, log *slog.Logger) error {
+	if err := refreshProgramBytes(ctx, s.db); err != nil {
+		return fmt.Errorf("states: refresh program sizes: %w", err)
+	}
 	ns, nw, err := usage(ctx, s.db.R())
 	if err != nil {
 		return err
@@ -581,16 +609,17 @@ func (s *Service) Create(ctx context.Context, in Input, actor audit.Actor) (*Sta
 		if nw+len(in.Windows) > s.limits.MaxWindows {
 			return limitErr("at most %d windows in total (PULSE_STATES_MAX_WINDOWS)", s.limits.MaxWindows)
 		}
+		own := programsBytes(in.Set, in.Clear, in.Value, in.Windows)
 		if total, err := programTotal(ctx, tx, ""); err != nil {
 			return err
-		} else if own := programsBytes(in.Set, in.Clear, in.Value, in.Windows); total+own > s.limits.MaxProgramBytes {
+		} else if total+own > s.limits.MaxProgramBytes {
 			return programLimitErr(total+own, s.limits.MaxProgramBytes)
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO states(id, name, description, filters, set_expr, clear_expr, value_expr, initial, ttl_seconds, visibility,
-			public_times, windows, backfill, backfill_seconds, change_events, enabled, version, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+			public_times, windows, backfill, backfill_seconds, change_events, enabled, version, created_at, updated_at, program_bytes)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
 			id, in.Name, in.Description, string(filters), in.Set, in.Clear, in.Value, string(in.Initial), in.TTLSeconds, in.Visibility,
-			boolInt(in.PublicTimes), string(windows), in.Backfill, in.BackfillSeconds, boolInt(in.ChangeEvents), boolInt(in.Enabled), now, now); err != nil {
+			boolInt(in.PublicTimes), string(windows), in.Backfill, in.BackfillSeconds, boolInt(in.ChangeEvents), boolInt(in.Enabled), now, now, own); err != nil {
 			if uniqueViolation(err) {
 				return fmt.Errorf("%w: %q", ErrConflict, in.Name)
 			}
@@ -646,10 +675,11 @@ func (s *Service) Update(ctx context.Context, id string, in Input, actor audit.A
 			}
 		}
 		// The program budget: only an update that grows the state's expressions can be refused by it.
-		if grow := programsBytes(in.Set, in.Clear, in.Value, in.Windows) - programsBytes(cur.Set, cur.Clear, cur.Value, cur.Windows); grow > 0 {
+		own := programsBytes(in.Set, in.Clear, in.Value, in.Windows)
+		if grow := own - programsBytes(cur.Set, cur.Clear, cur.Value, cur.Windows); grow > 0 {
 			if total, err := programTotal(ctx, tx, id); err != nil {
 				return err
-			} else if now := total + programsBytes(in.Set, in.Clear, in.Value, in.Windows); now > s.limits.MaxProgramBytes {
+			} else if now := total + own; now > s.limits.MaxProgramBytes {
 				return programLimitErr(now, s.limits.MaxProgramBytes)
 			}
 		}
@@ -682,9 +712,9 @@ func (s *Service) Update(ctx context.Context, id string, in Input, actor audit.A
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE states SET name = ?, description = ?, filters = ?, set_expr = ?, clear_expr = ?, value_expr = ?, initial = ?,
 			ttl_seconds = ?, visibility = ?, public_times = ?, windows = ?, backfill = ?, backfill_seconds = ?, change_events = ?, enabled = ?,
-			version = version + 1, updated_at = ? WHERE id = ?`,
+			version = version + 1, updated_at = ?, program_bytes = ? WHERE id = ?`,
 			in.Name, in.Description, string(filters), in.Set, in.Clear, in.Value, string(in.Initial), in.TTLSeconds, in.Visibility,
-			boolInt(in.PublicTimes), string(windows), in.Backfill, in.BackfillSeconds, boolInt(in.ChangeEvents), boolInt(in.Enabled), now, id); err != nil {
+			boolInt(in.PublicTimes), string(windows), in.Backfill, in.BackfillSeconds, boolInt(in.ChangeEvents), boolInt(in.Enabled), now, own, id); err != nil {
 			if uniqueViolation(err) {
 				return fmt.Errorf("%w: %q", ErrConflict, in.Name)
 			}

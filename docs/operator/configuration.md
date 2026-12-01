@@ -61,12 +61,12 @@ in use deletes nothing: it blocks creating (and, for the program budget, updates
 a warning when pulsed starts.
 
 **Program budget figures.** The estimate is deterministic, computed from the expression source, not measured on the
-heap: **512 bytes + 640 bytes per syntax-tree node + 3 bytes per byte of string literal**, summed over `set`, `clear`,
-`value` and every window's `where`, `value` and `key`. Examples: `window.opens.count > 3` about 3 KiB; a typical
+heap: **512 bytes + 640 bytes per syntax-tree node + 3 bytes per byte of string literal**, plus, for every `matches` pattern, **1.5 KiB + 48 bytes per compiled regular-expression instruction** (a repeat such as `[a-z]{998}` expands to as many instructions: about 50 KiB for that one pattern), summed over `set`, `clear`,
+`value` and every window's `where`, `value` and `key`. Examples: `window.opens.count > 3` about 4.9 KiB; a typical
 state (a few expressions of a dozen nodes) 10–20 KiB; one expression at the 256-node cap about 165 KiB, and a state with
 all 15 expressions at the cap about 2.5 MiB. A long string literal costs only its bytes (2 000 bytes of literal about
 8 KiB, not a node-heavy source's 165 KiB). The default 64 MiB therefore holds thousands of typical states, or about 26
-worst-case ones; raise it together with the memory budget of pulsed (the live estimate is `pulse_state_memory_bytes`).
+worst-case ones; raise it together with the memory budget of pulsed (the live estimate is `pulse_state_memory_bytes`). Each state's figure is stored with it and refilled when pulsed starts, so a version that changes the estimate is applied at the next start.
 
 ## Listeners
 

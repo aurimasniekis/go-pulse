@@ -18,8 +18,8 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 - New setting `PULSE_STATES_MAX_PROGRAM_BYTES` (default `64MiB`, 1MiB to 4GiB): a global budget for the estimated size
   of all compiled state expressions. Creating a state, or updating one so its expressions grow, beyond the budget is
   refused with 422. The estimate is deterministic (512 bytes + 640 bytes per expression node + 3 bytes per string
-  literal byte; the metric `pulse_state_memory_bytes` uses it too). Lowering the budget deletes
-  nothing; it logs a warning at start.
+  literal byte, plus 48 bytes per compiled instruction and 1.5 KiB per `matches` pattern; the metric `pulse_state_memory_bytes` uses it too). Lowering the budget deletes
+  nothing; it logs a warning at start. The estimate of each state is kept with it (database migration 0013, refilled at start).
 - Groundwork for States (not reachable yet): the evaluation engine now runs inside pulsed. With no states defined it
   reads nothing. It evaluates states from one ordered consumer on `EVENTS`, commits values with its checkpoint, and
   applies TTLs. Each change is announced on `_sys.state.<name>` and, for states with change events on, stored as an

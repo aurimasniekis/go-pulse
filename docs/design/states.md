@@ -531,21 +531,23 @@ An operator can also trigger a backfill from the admin API (§7).
   and logs a warning at start. A third limit bounds the compiled expressions in total (R-07):
   **`PULSE_STATES_MAX_PROGRAM_BYTES`, 64 MiB by default** (1 MiB … 4 GiB), the sum of the estimated size of every
   compiled expression (`set`, `clear`, `value` and each window's `where`, `value` and `key`). The estimate is
-  deterministic (`expr.EstimateBytes`): 512 bytes + 640 bytes per AST node + 3 bytes per byte of string literal, so a
+  deterministic (`expr.EstimateBytes`): 512 bytes + 640 bytes per AST node + 3 bytes per byte of string literal, plus for each `matches` pattern 1.5 KiB + 48 bytes per compiled RE2 instruction (`[a-z]{998}` is 1 000 instructions, ≈ 50 KiB, not the 2.4 KiB its bytes suggest), so a
   literal-heavy source costs far less than a node-heavy one of the same length; it was fitted to the heap of compiled
   programs (3.5 KiB for 7 nodes, 37 KiB for 71, 99 KiB for 179, 118 KiB for 241) and rounds up. Create and update check
-  it in the transaction that checks the state count and refuse with 422 naming the setting; an update is refused only
+  it in the transaction that checks the state count (a `SUM` over `states.program_bytes`, the estimate kept with each state, written by create and update and refilled for all states at start; no parse in the write path) and refuse with 422 naming the setting; an update is refused only
   if it makes the state's expressions larger, so a lowered budget never blocks an edit that does not grow them. At the
   node cap one expression costs up to about 165 KiB, a state with all 15 about 2.5 MiB; the default budget holds
   about 26 such states or thousands of typical ones (a few KiB each).
 - **Memory** (worst case at the caps, every value 4 KiB): per state ≤ ~16 KiB (value, rendered read document and ETag in
   the snapshot, compiled programs of ≤ 256 nodes each, definition), so **≈ 64 MiB at 4096 states**; per window ≤ 61
-  buckets × 40 B + 256 keys × ~100 B ≈ 28 KiB, so **≈ 28 MiB at 1 024 windows**. About 92 MiB at the defaults,
+  buckets × 40 B + 256 keys × ~100 B ≈ 28 KiB, so **≈ 28 MiB at 1 024 windows**. The "≤ ~16 KiB per state" figure counted programs near 8 KiB; programs are now bounded
+  separately by `PULSE_STATES_MAX_PROGRAM_BYTES` (64 MiB by default), so the worst case at the defaults is about 124 MiB:
+  4 096 × ~8 KiB of values, snapshot and definitions (≈ 32 MiB) + 64 MiB of programs + 28 MiB of windows. That fits
   inside the PL-OPS-009 pulsed budget (448 MB, `GOMEMLIMIT=300MiB`) with room for the rest of pulsed; typical states
   (a boolean, a small document) use a few KiB, so real use is far lower. Raising either limit needs a matching memory
   budget: the operator guide gives the per-state and per-window figures, and the engine reports its live estimate in
   `pulse_state_memory_bytes` (values, snapshot, programs) and `pulse_state_window_memory_bytes`. (Measured in S4W:
-  compiled programs near the node cap are larger than this assumes; `PULSE_STATES_MAX_PROGRAM_BYTES` bounds them, R-07.)
+  compiled programs near the node cap are larger than a flat per-state share assumes; `PULSE_STATES_MAX_PROGRAM_BYTES` bounds them, R-07.)
 - **Lag:** `pulse_state_lag_messages` (the filtered consumer's `num_pending`, sampled at scrape, the same measure
   as "caught up" in §5.2; the stream's last sequence minus the checkpoint would count unrelated subjects) shows whether the engine
   keeps up; the expected rate is personal (tens of events per second).
@@ -1160,7 +1162,7 @@ already reflect every answer. No question is open.
 | Q6 | CORS on public reads (browser widgets on other origins)? | Default accepted: Off; a per-state `cors` flag later if needed (`*`, GET only, no credentials). |
 | Q7 | Disable a state automatically after many consecutive evaluation errors? | Default accepted: No: keep the last good value, show a badge, expose a metric that alert rules can use. |
 | Q8 | Timestamps (`since`, `changed_at`, `expires_at`) in public responses? | Default accepted: Off by default (`public_times`), on per state. |
-| Q9 | Limits: 100 states, 8 filters, 4 KiB values, 2 req/s per IP for public reads? | **Changed (C):** the state count is configurable, `PULSE_STATES_MAX`, **default 4096** (1 … 16 384); windows in total `PULSE_STATES_MAX_WINDOWS`, default 1 024; the memory estimate is rescaled (≈ 92 MiB worst case at the defaults, §5.5). 8 filters, 4 KiB values and 2 req/s per IP stay. |
+| Q9 | Limits: 100 states, 8 filters, 4 KiB values, 2 req/s per IP for public reads? | **Changed (C):** the state count is configurable, `PULSE_STATES_MAX`, **default 4096** (1 … 16 384); windows in total `PULSE_STATES_MAX_WINDOWS`, default 1 024; the memory estimate is rescaled (≈ 92 MiB worst case at the defaults when this was decided; with the separate program budget about 124 MiB, §5.5). 8 filters, 4 KiB values and 2 req/s per IP stay. |
 | Q10 | `set` and `clear` both true for one event? | Default accepted: Clear wins. |
 | Q11 | A manual "set this value now" override besides reset? | Default accepted: Reset only for now; a manual value is a second, audited write path to add later. |
 | Q12 | SSE watch, NATS read path or CLI in v0.1.8? | Default accepted: No: GET plus `_sys.state` notifications in v0.1.8; the rest as follow-ups (§6.5). |
