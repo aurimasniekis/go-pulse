@@ -203,14 +203,27 @@ const ReservedStateEvents = "evt.pulse.state.>"
 // the HTTP checks cover those.
 func InsideReserved(subject string) bool { return Subset(subject, ReservedStateEvents) }
 
-// CheckReserved refuses publish, request and reply grants inside ReservedStateEvents. It is checked when grants are
-// created or changed, not in Permissions, so a stored grant from before the reservation cannot break the account
-// push (the fixed publish deny makes such a grant inert).
+// ReservedAlertEvents is the subject space of alert notifications. pulsed's internal APP user is its only publisher;
+// clients and tokens may only subscribe to it (the permission generator denies publishing there).
+const ReservedAlertEvents = "_sys.alert.>"
+
+// InsideReservedAlerts reports whether every subject matched by subject lies under ReservedAlertEvents (the bare
+// "_sys.alert" counts too, so it cannot be granted for a publish either).
+func InsideReservedAlerts(subject string) bool {
+	return subject == "_sys.alert" || Subset(subject, ReservedAlertEvents)
+}
+
+// CheckReserved refuses publish, request and reply grants inside ReservedStateEvents or ReservedAlertEvents. It is
+// checked when grants are created or changed, not in Permissions, so a stored grant from before the reservation
+// cannot break the account push (the fixed publish deny makes such a grant inert).
 func (g Grant) CheckReserved() error {
 	switch g.Action {
 	case ActPublish, ActRequest, ActReply:
 		if InsideReserved(g.Subject) {
 			return fmt.Errorf("%s grants under %s are not allowed: the subjects are reserved for pulsed's state change events", g.Action, ReservedStateEvents)
+		}
+		if InsideReservedAlerts(g.Subject) {
+			return fmt.Errorf("%s grants under %s are not allowed: alert subjects are subscribe-only", g.Action, ReservedAlertEvents)
 		}
 	}
 	return nil
@@ -221,6 +234,7 @@ func (g Grant) CheckReserved() error {
 func fixedPubDenies(streams []string, blobs bool) []string {
 	d := []string{
 		ReservedStateEvents,
+		ReservedAlertEvents,
 		"$SYS.>",
 		"$KV.>",
 		"$JS.API.STREAM.CREATE.>",

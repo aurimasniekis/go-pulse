@@ -5,6 +5,15 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## [Unreleased]
 
+### Security
+- Grants under `_sys.alert.` are now subscribe-only. Before, a client or HTTP token could be given `publish`,
+  `request` or `reply` on `_sys.alert.>` and forge alert notifications. Creating or changing a client or token
+  with such a grant now fails with 422 ("alert subjects are subscribe-only"). Nothing breaks on upgrade: grants
+  already stored are kept and load as before, but they no longer do anything, because the NATS permissions of every
+  client now deny publishing to `_sys.alert.>` (applied at the next account push), and the HTTP publish and request
+  bridge refuse those subjects for every token. Review existing grants and remove any `publish`, `request` or
+  `reply` grant on `_sys.alert.` subjects; `subscribe` is unchanged.
+
 ### Added
 - Groundwork for States (not reachable yet): the evaluation engine now runs inside pulsed. With no states defined it
   reads nothing. It evaluates states from one ordered consumer on `EVENTS`, commits values with its checkpoint, and
@@ -32,6 +41,12 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   (which also matches `ErrStateUnverified`), so a
   lasting key fetch outage cannot fill the server's `MaxAckPending` and stall the ordinary events of a
   durable.
+- Groundwork for States (not reachable yet): windowed aggregates. A state can keep up to 4 sliding windows (1 minute
+  to 7 days) with count, sum, min, max, average and distinct keys, stored as 60 buckets per window and committed with
+  the state values. As time passes and events leave a window, the state's value is re-evaluated (a decay tick, about
+  1 s after the bucket boundary) so counts fall back without new events; no tick runs while the engine is catching up
+  after a restart. New metrics: `pulse_state_ticks_total`, `pulse_state_memory_bytes` and
+  `pulse_state_window_memory_bytes` (estimated memory of definitions and values, and of windows).
 
 ### Changed
 - A client can now hold up to 256 grants (was 64), in the API and the OpenAPI document, so a client with one durable

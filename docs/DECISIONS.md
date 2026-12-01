@@ -622,7 +622,7 @@
   once they configure the signing keys (see the amendment below), other readers at once. The change events are accepted at the
   default because a state value derives only from `evt.>` events plus time (T-37). Ticks, TTL sweeps and resets
   flush the pending window with its checkpoint and wait until the engine is caught up, so exactly-once holds. The
-  `_sys.alert.` grant gap (every action allowed) is pre-existing and tracked separately.
+  `_sys.alert.` grant gap (every action allowed) is pre-existing; it is closed by making `_sys.alert.>` subscribe-only (see CHANGELOG, Unreleased).
 - **Amendment (2026-11-30) — change events are signed — security-relevant change (strengthening):**
   - Change events and `_sys.state` notifications are signed by pulsed with an Ed25519 key kept in the key set
     (`keys.enc`: created by `init`, added to an existing install at its next start, encrypted at rest and in backups
@@ -698,3 +698,4 @@
 | R-04 | Off-site copy of age identities. | Operator keeps identities offline. |
 | R-05 | Scope `subscribe` grants' `CONSUMER.INFO`/`MSG.NEXT`/`$JS.ACK` to consumers the client created (today `.<stream>.*`), e.g. client-prefixed ephemeral names in their own token. Found while writing the security page (THREAT_MODEL T-12). | Guessing another client's durable needs its 80-bit random client ID. |
 | R-06 | A confirmation path for shrinking `EVENTS` (PL-BUS-001). `pulsed serve` always refuses a lower `PULSE_EVENTS_MAX_BYTES` and the dashboard cannot edit managed streams. | Keep the current size; shrink only with the nats CLI as the APP account, after a backup. |
+| R-07 | States memory worst case (PL-STATE-018, docs/design/states.md §5.5): compiled expressions measured about 97 KiB each at the 256-node cap (1.6–9 KiB for typical ones), so a state whose up to 15 expressions are all near the cap holds far more than the assumed ≤ ~16 KiB, and 4 096 such states would not fit the pulsed budget (PL-OPS-009). Options: a per-state or total program-size budget checked at definition time, a lower node cap for window expressions, or a lower default `PULSE_STATES_MAX`. Found in S4W. | Limits unchanged; `pulse_state_memory_bytes` reports the calibrated estimate, so the operator sees real use (typical states use a few KiB). |

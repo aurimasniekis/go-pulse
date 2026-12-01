@@ -378,3 +378,37 @@ func TestGeneratedJWTsCarryNoResponsePermissions(t *testing.T) {
 		}
 	}
 }
+
+// Alert notifications are published only by pulsed: _sys.alert.> is subscribe-only. Every other action is refused by
+// CheckReserved, and the fixed publish deny covers grants stored before the restriction.
+func TestReservedAlertEvents(t *testing.T) {
+	for _, a := range []Action{ActPublish, ActRequest, ActReply} {
+		for _, s := range []string{"_sys.alert.>", "_sys.alert.*", "_sys.alert.cert_expiry", "_sys.alert"} {
+			g := Grant{Action: a, Subject: s}
+			if err := g.Validate(); err != nil {
+				t.Fatalf("%+v must stay valid so stored grants load: %v", g, err)
+			}
+			if err := g.CheckReserved(); err == nil || !strings.Contains(err.Error(), "subscribe-only") {
+				t.Errorf("%+v: got %v, want a subscribe-only error", g, err)
+			}
+		}
+	}
+	for _, g := range []Grant{
+		{Action: ActSubscribe, Subject: "_sys.alert.>"},
+		{Action: ActSubscribe, Subject: "_sys.alert.cert_expiry"},
+		{Action: ActDurable, Subject: "_sys.alert.>", Name: "alerts"},
+		{Action: ActPublish, Subject: "evt.alert.x"},
+	} {
+		if err := g.CheckReserved(); err != nil {
+			t.Errorf("%+v refused: %v", g, err)
+		}
+	}
+	// A grant stored before the restriction still generates permissions, with the publish denied.
+	p, err := Permissions(cid, []Grant{{Action: ActPublish, Subject: "_sys.alert.>"}, {Action: ActSubscribe, Subject: "_sys.alert.>"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !has(p.Pub.Deny, ReservedAlertEvents) || !has(p.Sub.Allow, "_sys.alert.>") {
+		t.Fatalf("deny %v sub allow %v", p.Pub.Deny, p.Sub.Allow)
+	}
+}

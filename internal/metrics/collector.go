@@ -34,6 +34,8 @@ type Sources struct {
 type StatesGauges struct {
 	ByVisibility map[string]int // states by visibility (protected, public)
 	Lag          uint64         // messages matching the engine's filters not processed yet
+	Memory       int64          // estimated bytes of definitions, programs and values
+	WindowMemory int64          // estimated bytes of window buckets and distinct keys
 }
 
 // Collector exports gauges from Sources. NATS data is cached for a few seconds so concurrent scrapes share requests.
@@ -106,13 +108,16 @@ var (
 	dStreamFirst  = d("pulse_stream_first_timestamp_seconds", "Timestamp of the oldest message (retention horizon).", "stream")
 	dStates       = d("pulse_states", "States, by visibility.", "visibility")
 	dStateLag     = d("pulse_state_lag_messages", "Messages matching the States engine's filters that it has not processed yet (its consumer's num_pending).")
+	dStateMem     = d("pulse_state_memory_bytes", "Estimated memory the States engine holds for definitions, compiled expressions and values.")
+	dStateWinMem  = d("pulse_state_window_memory_bytes", "Estimated memory the States engine holds for window buckets and distinct keys.")
 )
 
 // Describe implements prometheus.Collector (unchecked: label sets depend on runtime data).
 func (c *Collector) Describe(ch chan<- *prometheus.Desc) {
 	for _, x := range []*prometheus.Desc{dBuild, dNATSConn, dTail, dBans, dAlerts, dCert, dNATSUp, dNATSConns, dNATSTotConns,
 		dNATSSubs, dNATSInMsgs, dNATSOutMsgs, dNATSInBytes, dNATSOutBytes, dNATSSlow, dNATSMem, dNATSCPU, dJSStore, dJSStoreMax,
-		dJSMem, dJSStreams, dJSConsumers, dJSMsgs, dJSAPI, dJSAPIErr, dStreamBytes, dStreamMax, dStreamMsgs, dStreamCons, dStreamFirst, dStates, dStateLag} {
+		dJSMem, dJSStreams, dJSConsumers, dJSMsgs, dJSAPI, dJSAPIErr, dStreamBytes, dStreamMax, dStreamMsgs, dStreamCons, dStreamFirst, dStates, dStateLag,
+		dStateMem, dStateWinMem} {
 		ch <- x
 	}
 }
@@ -194,6 +199,8 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 			gauge(ch, dStates, float64(g.ByVisibility[v]), v)
 		}
 		gauge(ch, dStateLag, float64(g.Lag))
+		gauge(ch, dStateMem, float64(g.Memory))
+		gauge(ch, dStateWinMem, float64(g.WindowMemory))
 	}
 	if s.Sys == nil && s.JS == nil {
 		return

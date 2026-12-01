@@ -46,8 +46,9 @@ test: vet race ## go vet + race tests (embedded nats-server)
 race: ## Go tests with the race detector
 	$(GO) test -race -count=1 ./...
 
-test-cost: ## Cost-model gate without -race: the budget attacks, calibration and fuzz seeds against the real 50 ms bound (x3)
+test-cost: ## Timing gates without -race: the cost model's budget attacks, calibration and fuzz seeds against the real 50 ms bound (x3), the States tick latency (p99 < 100 ms)
 	$(GO) test -count=3 -run 'TestBuiltinsEndByBudget|TestCostCalibration|FuzzEval' ./internal/states/expr/
+	$(GO) test -count=1 -run 'TestTickLatency' ./internal/states/
 
 fuzz: ## Fuzz the state expression sandbox for 30 s (each evaluation must stay under 50 ms)
 	$(GO) test -run='^$$' -fuzz=FuzzEval -fuzztime=30s ./internal/states/expr

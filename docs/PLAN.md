@@ -155,7 +155,7 @@ Status values: `planned`, `in-progress`, `implemented`, `tested`, `externally-ve
 | M14 | Ansible (events-wan-lt) | tested locally in a Debian 13 container; VM pending | n/a (no commits in that repo) |
 | M15 | Terraform + deploy (events-wan-lt) | module tested with mocks; deploy prepared, waits for a release and the VPS | n/a |
 | M16 | Dashboard users and SSO | tested (live IdP and Cloudflare-fronted dashboard pending) | see git log |
-| M17 | States (v0.1.8; `docs/design/states.md`, ADR-0043, tasks S1–S12) | in progress: design, ADR and contract accepted (S1); expression sandbox (S2), store (S3) and engine (S4) implemented; windows, backfill, read and admin APIs, dashboard pending, so nothing is reachable yet | — |
+| M17 | States (v0.1.8; `docs/design/states.md`, ADR-0043, tasks S1–S12) | in progress: design, ADR and contract accepted (S1); expression sandbox (S2), store (S3), engine (S4) and windows with decay ticks (S4W) implemented; backfill, read and admin APIs, dashboard pending, so nothing is reachable yet | — |
 
 ## 6. Acceptance checklist (mapped to requirement IDs)
 
@@ -325,7 +325,7 @@ E browser E2E · C CI/static check · S spike/perf · R restore drill · X exter
 
 - [ ] `PL-STATE-001` Definitions and naming — M17 — planned (S3)
 - [ ] `PL-STATE-002` Storage — M17 — planned (S3)
-- [ ] `PL-STATE-003` Engine — M17 — ◐ implemented and tested (S4), not reachable until the APIs (S6, S7): internal/states TestCoverFilters/TestCoverFiltersCap*, TestEngineSemantics, TestEngineCrashReplaysIdentically, TestEngineRestartResumes, TestEngineCheckpointAheadAndBehind, TestEngineReconfiguresOnFilterChange, TestEngineCrashAroundTTLAndReset, TestEngineWaitsWhileLagging, TestEngineStops, TestEngineStopsWithNATSDownAndQueuedChangeEvents, TestEngineFailedResetIsRolledBack, TestEngineInitialChangeAppliedAtStart, TestEngineSweepWaitsForUndeliveredEvent, TestEngineReadsUseEngineTimeWhileLagging, TestEngineNoLeaks ; ticks pending (S4W)
+- [ ] `PL-STATE-003` Engine — M17 — ◐ implemented and tested (S4), not reachable until the APIs (S6, S7): internal/states TestCoverFilters/TestCoverFiltersCap*, TestEngineSemantics, TestEngineCrashReplaysIdentically, TestEngineRestartResumes, TestEngineCheckpointAheadAndBehind, TestEngineReconfiguresOnFilterChange, TestEngineCrashAroundTTLAndReset, TestEngineWaitsWhileLagging, TestEngineStops, TestEngineStopsWithNATSDownAndQueuedChangeEvents, TestEngineFailedResetIsRolledBack, TestEngineInitialChangeAppliedAtStart, TestEngineSweepWaitsForUndeliveredEvent, TestEngineReadsUseEngineTimeWhileLagging, TestEngineNoLeaks ; ticks (S4W): TestEngineCrashBeforeTickCommit, TestEngineWindowRestartCatchUp, TestEngineDecayWithBusyUnrelatedSubjects
 - [ ] `PL-STATE-004` Expression sandbox — M17 — planned (S2)
 - [ ] `PL-STATE-005` Backfill — M17 — planned (S5)
 - [ ] `PL-STATE-006` TTL — M17 — ◐ implemented and tested (S4): internal/states TestEngineTTL (read on the fly, sweeper), TestEngineTTLWithBusyUnrelatedSubjects ; reads served by S6
@@ -334,13 +334,13 @@ E browser E2E · C CI/static check · S spike/perf · R restore drill · X exter
 - [ ] `PL-STATE-009` Change notifications — M17 — ◐ published after commit (S4): internal/states TestEngineNotificationsAfterCommit ; the subscribe-only `_sys.state.>` grant is S6
 - [ ] `PL-STATE-010` Admin API, permissions, audit — M17 — planned (S7)
 - [ ] `PL-STATE-011` Dashboard — M17 — planned (S8)
-- [ ] `PL-STATE-012` Metrics — M17 — ◐ engine metrics (S4): `pulse_states`, `pulse_state_events_total`, `pulse_state_changes_total`, `pulse_state_eval_errors_total`, `pulse_state_lag_messages`, `pulse_state_change_events_total`, `pulse_state_change_events_coalesced_total` ; reads, windows, ticks, memory and backfill pending (S4W–S7)
-- [ ] `PL-STATE-013` Reducers — M17 — ◐ `state` and `trigger == 'event'` (S4): internal/states TestEngineSemantics (clamped counter) ; ticks (S4W)
-- [ ] `PL-STATE-014` Windows — M17 — planned (S4W)
-- [ ] `PL-STATE-015` Decay ticks — M17 — planned (S4W)
+- [ ] `PL-STATE-012` Metrics — M17 — ◐ engine metrics (S4): `pulse_states`, `pulse_state_events_total`, `pulse_state_changes_total`, `pulse_state_eval_errors_total`, `pulse_state_lag_messages`, `pulse_state_change_events_total`, `pulse_state_change_events_coalesced_total` ; windows, ticks and memory (S4W): `pulse_state_ticks_total`, `pulse_state_memory_bytes`, `pulse_state_window_memory_bytes` ; reads and backfill pending (S5–S7)
+- [ ] `PL-STATE-013` Reducers — M17 — ◐ `state` and `trigger == 'event'` (S4): internal/states TestEngineSemantics (clamped counter) ; `trigger == 'tick'` with the reducer guard (S4W): TestWindowExamples (d)
+- [ ] `PL-STATE-014` Windows — M17 — ◐ implemented and tested (S4W), not reachable until the APIs (S6, S7): internal/states TestWindowExamples (§4.3 a–d), TestWindowAggregates, TestWindowDistinctOverflow, TestWindowNonFiniteIsAnEvaluationError, TestWindowPartial, TestWindowRestart, TestWindowDefinitionChangeWhilePending, TestEngineWindowCrashReplaysIdentically ; rebuild from the stream is S5
+- [ ] `PL-STATE-015` Decay ticks — M17 — ◐ implemented and tested (S4W): internal/states TestWindowDecayFakeClock (exact boundary, no tick when nothing leaves, clock step back), TestWindowCatchUpTick, TestWindowDisabledStateIsFrozen, TestEngineCrashBeforeTickCommit, TestEngineWindowRestartCatchUp (no tick while lagging, one catch-up tick, equal to a live run), TestEngineDecayWithBusyUnrelatedSubjects ; latency: BenchmarkTickLatency, TestTickLatency in `make test-cost` (1 024 busy windows, p99 < 100 ms, without -race)
 - [ ] `PL-STATE-016` Window rebuild — M17 — planned (S5)
 - [ ] `PL-STATE-017` Change events in EVENTS — M17 — ◐ implemented and tested (S4): internal/states TestEngineNotificationsAfterCommit, TestEngineChangeEventsCoalesced, TestEngineSkipsOwnChangeEvents, TestEngineChangeEventsAfterCrash ; signatures (ADR-0043 amendment): pkg/pulse/statesig TestChangeEventSignature/TestChangeEventSignatureRotation, internal/states TestEngineChangeEventsSignedAcrossKeyRotation, internal/api TestUnverifiedChangeEventsIgnored, internal/bootstrap TestStateSigningKeyUpgrade, internal/app TestStartAddsStateSigningKey, internal/alerts TestStateUnverifiedRule ; reserved subject: internal/natsauth TestReservedStateEvents, internal/clients TestReservedStateEventsDenied/TestReservedStateGrantsRefused/TestReservedLegacyGrantStillPushes, internal/api TestReservedStateSubjects, state filters internal/states TestValidation
-- [ ] `PL-STATE-018` Limits — M17 — planned (S3, S4W)
+- [ ] `PL-STATE-018` Limits — M17 — ◐ window memory at the default limit measured (S4W): internal/states TestWindowMemoryAtDefaultLimits (26.7 MiB at 1 024 windows), estimates in `pulse_state_memory_bytes` and `pulse_state_window_memory_bytes` ; the per-state worst case with expressions at the node cap is open (DECISIONS R-07)
 
 #### PL-BAK — Backups
 
