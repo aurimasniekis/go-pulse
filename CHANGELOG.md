@@ -27,6 +27,12 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   (with `pulse.FetchStateKeys`); `pulse.UnverifiedStateChanges()` opts out. Without keys these events are dropped
   and `pulse.ErrStateKeysMissing` is reported once, so an existing SDK subscriber on `evt.>` receives state change
   events only once it has keys.
+- Groundwork for States (not reachable yet): windowed aggregates. A state can keep up to 4 sliding windows (1 minute
+  to 7 days) with count, sum, min, max, average and distinct keys, stored as 60 buckets per window and committed with
+  the state values. As time passes and events leave a window, the state's value is re-evaluated (a decay tick, about
+  1 s after the bucket boundary) so counts fall back without new events; no tick runs while the engine is catching up
+  after a restart. New metrics: `pulse_state_ticks_total`, `pulse_state_memory_bytes` and
+  `pulse_state_window_memory_bytes` (estimated memory of definitions and values, and of windows).
 
 ### Changed
 - A client can now hold up to 256 grants (was 64), in the API and the OpenAPI document, so a client with one durable
