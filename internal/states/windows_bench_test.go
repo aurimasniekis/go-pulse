@@ -56,6 +56,12 @@ func p99(ds []time.Duration) time.Duration {
 	return s[(len(s)*99+99)/100-1]
 }
 
+func median(ds []time.Duration) time.Duration {
+	s := slices.Clone(ds)
+	slices.Sort(s)
+	return s[len(s)/2]
+}
+
 // BenchmarkTickLatency: 1 024 busy 1-minute windows keep the tick latency p99 under 100 ms (§5.7.5).
 //
 //	go test ./internal/states -run '^$' -bench TickLatency
@@ -78,9 +84,16 @@ func TestTickLatency(t *testing.T) {
 		t.Skip("timing gate: run without -race and -short (make test-cost)")
 	}
 	f := newWfx(t, busyWindows()...)
-	lat := tickLatencies(t, f, 30)
+	// The first ticks are warm-up (page cache, allocator, SQLite statements) and are not measured. With 30 samples
+	// the p99 is the maximum, so one GC pause or a noisy CI neighbour failed the gate although the median was a
+	// quarter of the budget; 300 samples make it the third-largest, which still moves with any real slowdown.
+	const warmup, samples = 10, 300
+	lat := tickLatencies(t, f, warmup+samples)[warmup:]
 	if q := p99(lat); q >= 100*time.Millisecond {
 		t.Fatalf("tick latency p99 %s over %d ticks, want < 100 ms", q, len(lat))
+	}
+	if m := median(lat); m >= 50*time.Millisecond {
+		t.Fatalf("tick latency median %s over %d ticks, want < 50 ms", m, len(lat))
 	}
 	if v := f.value("busy.s000"); !strings.Contains(v, `"count":60`) || !strings.Contains(v, `"distinct":3`) {
 		t.Fatalf("value %s", v)
