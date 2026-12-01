@@ -71,7 +71,7 @@ most **1 000 instructions** (a repeat such as `[a-z]{998}` expands to as many), 
 at most **524 288 runes** of tables together, one-pass copies included. Per pattern: `\pL+` about 10 KiB (the `\pL`
 table is 2 048 runes), `[a-z]{998}` about 42 KiB, `^[a-z]{990}$` about 162 KiB, `^\pL{2,100}$` about 3.7 MiB
 (275 000 runes); `^(?i)[\pL\pN\pS]{990}$` (1.65 million runes) is refused. From the limits alone, **one expression is
-at most about 18.4 MiB** (256 nodes, 2 KiB of literals, 85 patterns of 1 000 instructions and 524 288 runes, all
+at most about 18.6 MiB** (256 nodes, 2 KiB of literals, 85 patterns of 1 000 instructions and 524 288 runes, all
 priced as one-pass), so the default budget always holds at least three such expressions; the real heap is below the
 estimate (up to about 3× below for anchored class repeats). Examples: `window.opens.count > 3` about 4.9 KiB; a typical
 state (a few expressions of a dozen nodes) 10–20 KiB; one expression at the 256-node cap without patterns about 165 KiB, and a state with

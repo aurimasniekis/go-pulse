@@ -545,8 +545,8 @@ An operator can also trigger a backfill from the admin API (§7).
   reason): at most 1 000 instructions per pattern (`[a-z]{998}` is 1 000) and at most 2^19 (524 288) runes of tables,
   one-pass copies included, over all patterns of one expression (`\pL` is 2 048 runes, `^\pL{2,100}$` about 275 000,
   `^(?i)[\pL\pN\pS]{990}$` about 1.65 million and refused). From these limits alone one expression is estimated at
-  most `expr.MaxEstimateBytes`, about 18.4 MiB (256 nodes, 2 KiB of literals, 85 patterns of 1 000 one-pass
-  instructions, 2^19 runes at the one-pass rate), and the measured heap stays below the estimate (`TestRegexBound`,
+  most `expr.MaxEstimateBytes`, about 18.6 MiB (256 nodes, 2 KiB of literals, 85 patterns of 1 000 one-pass
+  instructions, 2^19 runes at the one-pass rate, 112 B per source byte for single-rune arrays), and the measured heap stays below the estimate (`TestRegexBound`,
   `TestEstimateCalibration`). Create and update check
   it in the transaction that checks the state count (a `SUM` over `states.program_bytes`, the estimate kept with each state, written by create and update and refilled for all states at start; no parse in the write path) and refuse with 422 naming the setting; an update is refused only
   if it makes the state's expressions larger, so a lowered budget never blocks an edit that does not grow them. At the

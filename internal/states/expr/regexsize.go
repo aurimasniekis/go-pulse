@@ -27,6 +27,7 @@ type regexProfile struct {
 	insts   int64 // instructions of the program
 	instCap int64 // capacity of its instruction array
 	tables  int64 // runes of the backing arrays of the instructions' rune slices
+	small   int64 // distinct backing arrays of at most two runes: each keeps a whole syntax.Regexp alive
 	onePass int64 // bound of the runes of the one-pass copy, 0 when the pattern is not anchored at the start
 	anchor  bool  // anchored at the start: a one-pass copy may exist
 }
@@ -46,12 +47,15 @@ const (
 	EstimatePerTableRune   = 4
 	EstimatePerOnePassInst = 96
 	EstimatePerOnePassRune = 14
+	// A single rune or a small class is a slice of the Rune0 array inside its syntax.Regexp node, which the program
+	// keeps alive whole (about 112 bytes) for each such array.
+	EstimatePerSmallRune = 112
 )
 
 // bytes is the upper bound of the memory the compiled pattern holds.
 func (r regexProfile) bytes(patternLen int) int64 {
 	n := EstimatePerRegex + EstimatePerRegexByte*int64(patternLen) + EstimatePerRegexInst*r.instCap +
-		EstimatePerTableRune*r.tables + EstimatePerOnePassRune*r.onePass
+		EstimatePerTableRune*r.tables + EstimatePerSmallRune*r.small + EstimatePerOnePassRune*r.onePass
 	if r.anchor {
 		n += EstimatePerOnePassInst * r.insts
 	}
@@ -80,6 +84,9 @@ func analyzeRegex(pattern string, stop int64) (regexProfile, error) {
 	}
 	for _, c := range ends {
 		p.tables += c
+		if c <= 2 {
+			p.small++
+		}
 	}
 	start := prog.Inst[prog.Start]
 	// A program over MaxRegexInsts is refused before it is compiled for good; its quadratic one-pass walk is skipped.

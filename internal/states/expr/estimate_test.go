@@ -183,6 +183,8 @@ func TestRegexBound(t *testing.T) {
 		"^(foo|bar|baz|qux|quux)$", "^(?:" + alternation(300) + ")$", "^(?:a?){400}$",
 		"(?i)" + strings.Repeat("k", 600), "^(?i)" + strings.Repeat("k", 600) + "$", "^(?i)" + strings.Repeat("\\x{3b8}", 300) + "$",
 		"^(.)(.)(.)(.)[^a]*$", "(?s)^.{500}$",
+		strings.Repeat("a.", 498) + "a", "(?i)k" + strings.Repeat(".k", 300), strings.Repeat("a\\b", 330),
+		"^" + strings.Repeat("a.", 498) + "a$", strings.Repeat("[ab]x", 300),
 	}
 	for _, pat := range patterns {
 		p, err := analyzeRegex(pat, 1<<40)

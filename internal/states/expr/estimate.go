@@ -26,13 +26,14 @@ const (
 // (no fitted case): MaxNodes nodes, MaxSourceBytes of literals and patterns, at most maxPatterns matches patterns
 // (each needs its node, a subject and the pattern literal) of at most MaxRegexInsts instructions each (an instruction
 // array of at most maxInstCap slots, counted as one-pass too), and MaxRegexRunes runes in all, all at the one-pass
-// rate. About 18.4 MiB; TestMaxEstimate checks the inputs.
+// rate, plus a syntax node of 112 bytes per source byte at most for the small rune arrays (each comes from its own pattern byte). About 18.6 MiB; TestMaxEstimate checks the inputs.
 const (
 	maxPatterns      = MaxNodes / 3
 	maxInstCap       = 1024
 	MaxEstimateBytes = EstimateBase + EstimatePerNode*MaxNodes + EstimatePerLitByte*MaxSourceBytes +
 		maxPatterns*(EstimatePerRegex+EstimatePerRegexInst*maxInstCap+EstimatePerOnePassInst*MaxRegexInsts) +
-		EstimatePerRegexByte*MaxSourceBytes + EstimatePerOnePassRune*MaxRegexRunes
+		EstimatePerRegexByte*MaxSourceBytes + EstimatePerOnePassRune*MaxRegexRunes +
+		EstimatePerSmallRune*MaxSourceBytes
 )
 
 // EstimateBytes returns the estimated size in bytes of the compiled program of src, 0 for an empty source. It parses
