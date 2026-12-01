@@ -15,7 +15,7 @@ only as a hash; the prefix is shown in the dashboard so you can recognise it.
   the real client address from `CF-Connecting-IP`, trusted only on connections that passed Authenticated Origin Pulls.
 - **Expiry**: 365 days by default, at most 3650. For phone and IoT publishers that are hard to rotate (an iOS Shortcut, a
   sensor), a token can be created with **Never expires** (`never_expires: true` in the Admin API). It then stays active
-  until you revoke it. The server accepts this only for publish grants only, and every subject must start with the literal tokens `evt.<domain>.<entity>`, have at least 4 tokens and contain no `>` (a `*` is allowed only from the 4th token on, as in `evt.phone.shortcut.*`); anything else is refused with 422. Prefer
+  until you revoke it. The server accepts this only for publish grants (every subject must start with the literal tokens `evt.<domain>.<entity>`, have at least 4 tokens and contain no `>`; a `*` is allowed only from the 4th token on, as in `evt.phone.shortcut.*`) and narrow `state` read grants (one state name, or a pattern without `>` whose first token is a literal other than `pulse`, as in `car.driving` or `car.*`); anything else is refused with 422. Prefer
   source networks on such a token, and revoke it when the device is lost.
 
 Send it as a bearer token:
@@ -146,6 +146,38 @@ For complete, gap-free history use replay; the tail is for watching.
 `GET /api/v1/state-keys` returns the public keys that verify the `Pulse-State-Signature` of state change events
 (`header`, `keys[]` with `id`, `algorithm`, `public_key`, `current`; retired keys follow the current one). It needs no
 token and returns public key material only. Keys fetched this way are only as trustworthy as your TLS connection.
+
+## State reads
+
+`GET /api/v1/states/{name}` returns `{name, active, value, since, changed_at, expires_at, enabled}`;
+`GET /api/v1/states/{name}/value` returns only the value as JSON. `expires_at` is absent without a TTL or while cleared.
+Source subjects, event IDs, sequences and errors are never included. See [States](/operators/states).
+
+A protected state needs a token with a `state` grant: one state name or a pattern with `*` and a final `>` (`car.driving`,
+`car.*`, `home.>`). A state marked public is served without a token only while `PULSE_STATES_PUBLIC=true`; with it off it is
+served as protected. The times (`since`, `changed_at`, `expires_at`) are included for a token with a matching grant, and on a
+public read only when the state sets `public_times`.
+
+| State | No token | Invalid token | Valid token, no matching grant | Valid token, matching grant |
+|---|---|---|---|---|
+| Does not exist | 404 | 401 | 404 | 404 |
+| Protected | 404 | 401 | 404 | 200 |
+| Public, `PULSE_STATES_PUBLIC=true` | 200 | 401 | 200 | 200 |
+| Public, `PULSE_STATES_PUBLIC=false` | 404 | 401 | 404 | 200 |
+
+- Every 404 has the same body (`state not found`), so a missing state cannot be told from one you may not read. 404s do
+  not count toward bans; a 401 does.
+- Requests without a token also pass a per-address limit of 2 per second (burst 10); over it they get 429 with
+  `Retry-After`.
+- Responses are never cached: `Cache-Control`, `CDN-Cache-Control` and `Cloudflare-CDN-Cache-Control` are `no-store`, with
+  `Vary: Authorization`, `X-Content-Type-Options: nosniff` and `X-Robots-Tag: noindex`. A 200 carries an `ETag` and
+  `If-None-Match` gives 304. There are no CORS headers.
+- Reads come from the engine's committed values; a state being backfilled shows its previous value until the backfill
+  hands over.
+
+Changes are also stored as events: read `evt.pulse.state.changed.<name>` with replay or the tail when your token has a
+`subscribe` grant that covers it (see [change events](/operators/states#change-events)). A never-expiring token carries
+no subscribe grants, so it reads states only through this endpoint.
 
 ## Limits
 

@@ -81,6 +81,9 @@ webhooks** deliver matching events to your URLs, signed with HMAC and retried fo
 - **Bans**: repeated authentication failures (NATS, HTTP tokens, webhook signatures) from one address ban it, first for
   an hour, then longer. Bans are enforced in `pulsed`, in nftables and optionally in a Cloudflare IP list.
 - **Audit log**: every admin change and security-relevant action.
+- **States**: a current value derived from events ("is the car moving?"), kept up to date by `pulsed` and read over HTTP with a
+  token's `state` grant or, for states you mark public, without a token. Each change is also stored as an event
+  `evt.pulse.state.changed.<name>`. See [States](/operators/states).
 - **Alerts**: built-in rules (disk forecast, certificate expiry, stale backups, ban storms…) and your own threshold
   rules, sent to Telegram or Discord and published as `_sys.alert.<rule>` events.
 - **Backups**: the SQLite state, the sealed key set and every stream, nightly to S3, encrypted with age.

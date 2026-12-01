@@ -129,6 +129,29 @@ source networks. State reads differ (see below): no token and a token without a 
 
 Payloads above ~1 MiB get 413: store them as blobs (NATS clients) and publish a reference.
 
+### State change events
+
+Each committed change of a state's `active` or `value` is announced as a stored event in `EVENTS` (states with
+`change_events` on, the default) and as a core NATS notification (every state, not stored). Both carry the same document
+and are signed by pulsed (`Pulse-State-Signature`).
+
+| | Stored event | Notification |
+|---|---|---|
+| Subject | `evt.pulse.state.changed.<name>` | `_sys.state.<name>` |
+| `ce-type` | `pulse.state.changed.v1` | `pulse.state.changed.v1` |
+| `ce-source` | `pulsed` | `pulsed` |
+| `Nats-Msg-Id` | `state-<state id>-<revision>` | the same |
+| Read with | a `subscribe` grant covering the subject (`evt.pulse.state.>`, `evt.>`, …), replay, tail, hooks | a `subscribe` grant on `_sys.state.>` or one name |
+
+Data: `{name, active, value, since, changed_at, expires_at, cause, seq, revision}`. `cause` is `event`, `tick`, `ttl`, `reset` or
+`backfill`; `seq` (the `EVENTS` sequence of the causing event) only for `event`; `expires_at` is absent without a TTL or
+while cleared; `revision` grows with every committed change. The payload never contains the source event. At most one
+stored event per state per second (later changes are coalesced into the latest value); the latest change is re-published
+after a crash. Only pulsed publishes under `evt.pulse.state.>` (HTTP publish and the request bridge answer 403) and
+`_sys.state.>` grants are subscribe-only. Visibility does not apply: whoever may subscribe to a state's change subject
+reads its value, so a state that must stay behind its `state` grant sets `change_events: false`. A breaking payload
+change would be `pulse.state.changed.v2`.
+
 ### State reads
 
 A `state` grant's subject is one state name or a pattern with `*` and a final `>` (`car.driving`, `car.*`,
