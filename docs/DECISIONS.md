@@ -647,14 +647,15 @@
     an unknown key is terminated and reported on every event, so pin the new key before pulsed rotates (rotation keeps
     the old keys listed). An ordered subscription drops and reports both.
     A public keys endpoint for remote clients is a separate follow-up.
-  - **The nak is bounded on a mixed durable (2026-12-01).** A nak'd message stays ack-pending, and the server's
+  - **The nak is bounded on every durable (2026-12-01).** A nak'd message stays ack-pending, and the server's
     MaxAckPending (1000) caps those per consumer: with a lasting key fetch failure, a mixed `evt.>` durable would stop
-    delivering ordinary events too (confirmed with a backlog of 1100). So a durable whose filter is not entirely under
-    `evt.pulse.state.>` terms a state change event it cannot judge after `pulse.StateMaxDeliveries` deliveries
+    delivering ordinary events too (confirmed with a backlog of 1100). So a durable subscription (whatever its filter) terms a state change event it cannot judge after `pulse.StateMaxDeliveries` deliveries
     (message metadata `NumDelivered`; default 10, about 8.5 minutes with the 1 s, 2 s, 4 s ... redelivery delay,
-    enough for the one-minute key refresh and a pulsed restart), or at the durable's `MaxDeliver` when that is lower
-    (the server would stop redelivering there silently). A state-only durable keeps nak'ing without a bound: it has no
-    other events to stall. Each retry is reported as `ErrStateUnverified`; the term is reported exactly once, as the new
+    enough for the one-minute key refresh and a pulsed restart), or at `MaxDeliver` when that is lower,
+    read from the bound durable's server-side config after binding, not from the Subscribe options (the server would
+    stop redelivering there silently). The bound is not limited to mixed filters: the filter a caller asks for may
+    differ from the bound durable's real one, and an unbounded state-only durable can be parked for good by events it
+    cannot verify. For a long key outage, raise it with `StateMaxDeliveries`. Each retry is reported as `ErrStateUnverified`; the term is reported exactly once, as the new
     `pulse.ErrStateDropped` (which wraps `ErrStateUnverified`), so `errors.Is` tells loss from retry. A terminated
     event is lost to that durable; to replay, read it again with a new durable (`Since`/`FromSeq`) once the key
     source works. This trades a possible loss after a long outage against a stalled consumer; it does not weaken

@@ -5,14 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/aurimasniekis/go-pulse/pkg/pulse/envelope"
-	"github.com/aurimasniekis/go-pulse/pkg/pulse/statesig"
 )
 
 // Handler processes one event. For durable subscriptions a nil error acks the event and an error naks it for redelivery.
@@ -100,8 +98,8 @@ func StateKeys(keys ...StateKey) SubOption {
 // StateKeysFunc is StateKeys with keys fetched by fn (for example with FetchStateKeys). Subscribe calls it once up
 // front (10 second limit, never holding up delivery on failure); the result is cached. When a message names an unknown
 // key, fn is called again, at most once a minute (once every 10 seconds after a failure), so a rotated key is picked
-// up. A durable subscription naks such a message until the key is known, but on a mixed filter (not entirely under
-// evt.pulse.state.>) only up to StateMaxDeliveries deliveries (default 10), then terms it and reports ErrStateDropped;
+// up. A durable subscription naks such a message until the key is known, but only up to StateMaxDeliveries deliveries
+// (default 10; every durable, whatever its filter), then terms it and reports ErrStateDropped;
 // an ordered one drops it and reports it.
 func StateKeysFunc(fn func(ctx context.Context) ([]StateKey, error)) SubOption {
 	return func(o *subOptions) { o.state.fetch = fn }
@@ -112,12 +110,14 @@ func StateKeysFunc(fn func(ctx context.Context) ([]StateKey, error)) SubOption {
 // with the growing redelivery delay (1 s, 2 s, 4 s ...), which covers the one-minute key refresh and a pulsed restart;
 // n <= 0 keeps the default.
 //
-// The bound applies only when the filter is mixed, that is not entirely under evt.pulse.state.>. A nak'd message stays
-// ack-pending, and once the server's MaxAckPending (1000) of them are parked a mixed consumer stops delivering its
-// ordinary events too. A state-only durable has nothing else to stall and keeps nak'ing without a bound.
+// The bound applies to every durable, whatever its filter: a nak'd message stays ack-pending, and once the server's
+// MaxAckPending (1000) of them are parked the consumer stops delivering its ordinary events too (the filter asked for
+// may differ from the bound durable's real one, and a state-only durable would be parked for good by events nobody can
+// verify). For a long key outage, raise the bound with StateMaxDeliveries.
 //
-// Each delivery that is nak'd is reported to OnError as ErrStateUnverified. After the n-th, or after MaxDeliver
-// deliveries when that is lower, the event is termed (never redelivered) and reported once, and only then, as
+// Each delivery that is nak'd is reported to OnError as ErrStateUnverified. After the n-th, or after the bound
+// durable's own server-side MaxDeliver deliveries when that is lower (not the MaxDeliver option of this call, which an
+// existing durable ignores), the event is termed (never redelivered) and reported once, and only then, as
 // ErrStateDropped (which also matches ErrStateUnverified). The event is lost to this subscription: after fixing the key
 // source, replay it with a new durable (Since/FromSeq).
 func StateMaxDeliveries(n int) SubOption { return func(o *subOptions) { o.state.maxDeliveries = n } }
@@ -244,7 +244,7 @@ func (c *Client) Subscribe(ctx context.Context, filter string, h Handler, opts .
 	}
 	durable := o.durable != ""
 	sv := &o.state
-	sv.maxDeliver, sv.mixed = o.maxDeliver, !strings.HasPrefix(filter, statesig.ReservedPrefix)
+	sv.maxDeliver = cons.CachedInfo().Config.MaxDeliver // the bound durable's real config, not the options
 	sv.prefetch(subCtx)
 	cc, err := cons.Consume(func(m jetstream.Msg) {
 		e := toEvent(m)

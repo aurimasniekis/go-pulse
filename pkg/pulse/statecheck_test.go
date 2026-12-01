@@ -193,20 +193,18 @@ func TestStateVerifyGiveUp(t *testing.T) {
 		n    uint64
 		want bool
 	}{
-		{"mixed default below", &stateVerify{mixed: true}, defaultStateMaxDeliveries - 1, false},
-		{"mixed default at", &stateVerify{mixed: true}, defaultStateMaxDeliveries, true},
-		{"mixed zero falls back to default", &stateVerify{mixed: true, maxDeliveries: 0}, defaultStateMaxDeliveries, true},
-		{"mixed negative falls back to default", &stateVerify{mixed: true, maxDeliveries: -3}, defaultStateMaxDeliveries - 1, false},
-		{"mixed explicit", &stateVerify{mixed: true, maxDeliveries: 2}, 2, true},
-		{"mixed explicit below", &stateVerify{mixed: true, maxDeliveries: 2}, 1, false},
-		{"state only is unbounded", &stateVerify{maxDeliveries: 2}, 1000, false},
-		{"mixed MaxDeliver lower wins", &stateVerify{mixed: true, maxDeliveries: 5, maxDeliver: 3}, 3, true},
-		{"mixed MaxDeliver lower, below", &stateVerify{mixed: true, maxDeliveries: 5, maxDeliver: 3}, 2, false},
-		{"mixed MaxDeliver higher ignored", &stateVerify{mixed: true, maxDeliveries: 5, maxDeliver: 9}, 5, true},
-		{"mixed MaxDeliver higher, below", &stateVerify{mixed: true, maxDeliveries: 5, maxDeliver: 9}, 4, false},
-		{"state only bounded by MaxDeliver", &stateVerify{maxDeliver: 3}, 3, true},
-		{"state only below MaxDeliver", &stateVerify{maxDeliver: 3}, 2, false},
-		{"MaxDeliver unlimited", &stateVerify{mixed: true, maxDeliver: -1, maxDeliveries: 4}, 4, true},
+		{"default below", &stateVerify{}, defaultStateMaxDeliveries - 1, false},
+		{"default at", &stateVerify{}, defaultStateMaxDeliveries, true},
+		{"zero falls back to default", &stateVerify{maxDeliveries: 0}, defaultStateMaxDeliveries, true},
+		{"negative falls back to default", &stateVerify{maxDeliveries: -3}, defaultStateMaxDeliveries - 1, false},
+		{"explicit", &stateVerify{maxDeliveries: 2}, 2, true},
+		{"explicit below", &stateVerify{maxDeliveries: 2}, 1, false},
+		{"MaxDeliver lower wins", &stateVerify{maxDeliveries: 5, maxDeliver: 3}, 3, true},
+		{"MaxDeliver lower, below", &stateVerify{maxDeliveries: 5, maxDeliver: 3}, 2, false},
+		{"MaxDeliver higher ignored", &stateVerify{maxDeliveries: 5, maxDeliver: 9}, 5, true},
+		{"MaxDeliver higher, below", &stateVerify{maxDeliveries: 5, maxDeliver: 9}, 4, false},
+		{"MaxDeliver without StateMaxDeliveries", &stateVerify{maxDeliver: 3}, 3, true},
+		{"MaxDeliver unlimited", &stateVerify{maxDeliver: -1, maxDeliveries: 4}, 4, true},
 	}
 	for _, c := range cases {
 		if got := c.sv.giveUp(c.n); got != c.want {

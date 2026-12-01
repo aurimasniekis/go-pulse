@@ -34,7 +34,7 @@ var (
 	stateKeyBackoff = 10 * time.Second // earliest new attempt after a failed fetch
 )
 
-// defaultStateMaxDeliveries is how many deliveries a mixed durable subscription gives a state change event whose keys
+// defaultStateMaxDeliveries is how many deliveries a durable subscription gives a state change event whose keys
 // could not be obtained before it terms it (see StateMaxDeliveries). With the redelivery backoff (1 s, 2 s, 4 s ...) the
 // ten deliveries span about 8.5 minutes, which covers the key refresh (a minute) and a pulsed restart.
 const defaultStateMaxDeliveries = 10
@@ -56,9 +56,8 @@ type stateVerify struct {
 	fetch func(ctx context.Context) ([]StateKey, error)
 	off   bool
 
-	maxDeliveries int  // mixed durable: deliveries before a retryable event is termed; <= 0 means defaultStateMaxDeliveries
-	maxDeliver    int  // the durable's MaxDeliver (0 or less: unlimited); the server stops redelivering after it
-	mixed         bool // the durable's filter reaches beyond evt.pulse.state.>: only then is the nak bounded by maxDeliveries
+	maxDeliveries int // deliveries before a retryable event is termed; <= 0 means defaultStateMaxDeliveries
+	maxDeliver    int // MaxDeliver of the bound durable's server-side config (0 or less: unlimited); the server stops redelivering after it
 
 	now         func() time.Time // time.Now unless a test sets it
 	missingOnce sync.Once
@@ -70,20 +69,17 @@ type stateVerify struct {
 }
 
 // giveUp reports whether an event delivered numDelivered times must be termed rather than nak'd again. The limit is
-// maxDeliveries for a mixed filter (none for one entirely under evt.pulse.state.>, which has nothing else to stall),
-// lowered to the durable's MaxDeliver when that is set: the server would stop redelivering there without a word.
+// maxDeliveries (default defaultStateMaxDeliveries) for every durable, lowered to the durable's server-side MaxDeliver
+// when that is set: the server would stop redelivering there without a word.
 func (s *stateVerify) giveUp(numDelivered uint64) bool {
-	limit := 0
-	if s.mixed {
-		limit = s.maxDeliveries
-		if limit <= 0 {
-			limit = defaultStateMaxDeliveries
-		}
+	limit := s.maxDeliveries
+	if limit <= 0 {
+		limit = defaultStateMaxDeliveries
 	}
-	if s.maxDeliver > 0 && (limit == 0 || s.maxDeliver < limit) {
+	if s.maxDeliver > 0 && s.maxDeliver < limit {
 		limit = s.maxDeliver
 	}
-	return limit > 0 && numDelivered >= uint64(limit)
+	return numDelivered >= uint64(limit)
 }
 
 func (s *stateVerify) clock() time.Time {

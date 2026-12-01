@@ -375,7 +375,7 @@ func TestDurableStateRotationInsideRefreshWindowDelivered(t *testing.T) {
 }
 
 // A user MaxDeliver lower than StateMaxDeliveries wins, and the final report still comes: the server would stop
-// redelivering without a word. This also holds for a state-only filter, whose bound is MaxDeliver alone.
+// redelivering without a word. This also holds for a state-only filter.
 func TestDurableStateMaxDeliverGivesFinalReport(t *testing.T) {
 	defer pulse.ScaleStateTimes(100)()
 	for _, filter := range []string{"evt.>", "evt.pulse.state.>"} {
@@ -409,5 +409,79 @@ func TestDurableStateMaxDeliverGivesFinalReport(t *testing.T) {
 				t.Fatalf("%d retry reports, want 2", rep.retried["lost"])
 			}
 		})
+	}
+}
+
+// MaxDeliver is read from the bound durable's server-side config: a durable created with MaxDeliver(3) and resubscribed
+// without the option still reports ErrStateDropped at delivery 3, not at the default 10.
+func TestDurableStateMaxDeliverFromServerConfig(t *testing.T) {
+	defer pulse.ScaleStateTimes(100)()
+	w := newWorld(t)
+	signer, _ := w.env.Keys.StateSigner()
+	c := w.client(t, "reader", durableGrants("d")...)
+	ctx := context.Background()
+	fetch := func(context.Context) ([]pulse.StateKey, error) { return nil, errors.New("keys endpoint down") }
+	var run stateRun
+	first, err := c.Subscribe(ctx, "evt.>", run.handler, pulse.Durable("d"), pulse.StateKeysFunc(fetch), pulse.MaxDeliver(3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Stop()
+	w.publishState(t, "lost", `{"v":1}`, signer.SignMsg, "")
+	var rep reports
+	s, err := c.Subscribe(ctx, "evt.>", run.handler, pulse.Durable("d"), pulse.StateKeysFunc(fetch), pulse.OnError(rep.onError)) // no MaxDeliver
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop()
+	for deadline := time.Now().Add(15 * time.Second); rep.droppedCount() == 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("no ErrStateDropped report")
+		}
+	}
+	waitDrained(t, w, s.Consumer())
+	time.Sleep(300 * time.Millisecond)
+	rep.mu.Lock()
+	defer rep.mu.Unlock()
+	if errs := rep.dropped["lost"]; len(errs) != 1 || !strings.Contains(errs[0].Error(), "after 3 deliveries") {
+		t.Fatalf("dropped reports %v", errs)
+	}
+}
+
+// The bound holds whatever filter a later Subscribe asks for: the durable keeps its real evt.> filter, so a resubscribe
+// with a narrower one still gets the ordinary events, and its unverifiable state events are termed rather than parked.
+func TestDurableStateNakBoundIgnoresRequestedFilter(t *testing.T) {
+	defer pulse.ScaleStateTimes(100)()
+	w := newWorld(t)
+	signer, _ := w.env.Keys.StateSigner()
+	c := w.client(t, "reader", append(durableGrants("d"), pub("evt.home.>"))...)
+	ctx := context.Background()
+	fetch := func(context.Context) ([]pulse.StateKey, error) { return nil, errors.New("keys endpoint down") }
+	var run stateRun
+	first, err := c.Subscribe(ctx, "evt.>", run.handler, pulse.Durable("d"), pulse.StateKeysFunc(fetch))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Stop()
+	const backlog = 1100
+	for i := range backlog {
+		w.publishState(t, fmt.Sprintf("s%d", i), `{"v":1}`, signer.SignMsg, "")
+	}
+	for i := range 3 {
+		if _, err := w.app.Publish(ctx, "evt.home.door.opened", "home.door.opened.v1", map[string]int{"n": i}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var rep reports
+	s, err := c.Subscribe(ctx, "evt.pulse.state.>", run.handler, pulse.Durable("d"), pulse.StateKeysFunc(fetch),
+		pulse.StateMaxDeliveries(2), pulse.OnError(rep.onError))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop()
+	run.waitIDs(t, 3)
+	waitDrained(t, w, s.Consumer())
+	if n := rep.droppedCount(); n != backlog {
+		t.Fatalf("%d events dropped, want %d", n, backlog)
 	}
 }
