@@ -13,8 +13,28 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   client now deny publishing to `_sys.alert.>` (applied at the next account push), and the HTTP publish and request
   bridge refuse those subjects for every token. Review existing grants and remove any `publish`, `request` or
   `reply` grant on `_sys.alert.` subjects; `subscribe` is unchanged.
+- Grants under `_sys.state.` (state change notifications) are subscribe-only, like `_sys.alert.`: `subscribe`
+  grants on `_sys.state.>` (or a narrower subject) are now accepted on clients and HTTP tokens, while `publish`,
+  `request` and `reply` grants there are refused with 422 ("state change notifications are subscribe-only"). Every
+  client's NATS permissions now deny publishing to `_sys.state.>` (applied at the next account push), and the HTTP
+  publish and request bridge refuse those subjects with 403 for every token.
 
 ### Added
+- State reads over HTTP (groundwork: states can be created once the admin API lands): `GET /api/v1/states/{name}`
+  returns `{name, active, value, since, changed_at, expires_at, enabled}` and `GET /api/v1/states/{name}/value` only
+  the value. HTTP tokens get a new grant action `state` whose subject is one state name or a pattern (`car.driving`,
+  `car.*`, `home.>`); clients refuse it. A protected state needs a token with a matching `state` grant; a state
+  marked public is readable without a token only while `PULSE_STATES_PUBLIC=true`. Without a token, and for a token
+  without a matching grant, missing, protected and (with the switch off) public states all give the same 404, which
+  does not count toward bans; an invalid token gets 401 and does. Requests without a token are limited to 2 per
+  second (burst 10) per address. Responses are never cached (`no-store` for browsers and CDNs, `Vary:
+  Authorization`), carry an `ETag` and answer `If-None-Match` with 304. Timestamps appear on public reads only for
+  states with `public_times`. New metric `pulse_state_reads_total{result}`.
+- Never-expiring HTTP tokens may now also carry narrow `state` grants: one state name, or a pattern without `>`
+  whose first token is literal and not `pulse` (`car.driving`, `car.*`, `home.*.open`). A token with only such
+  grants qualifies (a widget that only reads). Broad patterns (`>`, `*`, `car.>`, `*.driving`) and every action other
+  than publish and state are still refused with 422 naming the grant; the publish rule is unchanged. Expiring tokens
+  may hold any state pattern, `pulse.*` included.
 - States backfill (groundwork, not reachable until the admin API): creating or enabling a state, or changing its
   filters, rules, initial value, TTL or backfill settings, now re-derives its value from `EVENTS` instead of starting
   empty: `last` (the default) from the newest message of each matching subject (at most 1 000 subjects; beyond that

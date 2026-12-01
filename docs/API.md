@@ -72,7 +72,7 @@ Administration: `/users`, `/users/{id}` (+ `/reset-link`, `/sessions`, `/identit
 | PUT | `/clients/{id}/grants` | Replace grants (no new creds; NATS reconnects live sessions). At most 256 grants per client (HTTP tokens: 64); all clients share one account size limit (roughly 1,400 durable grants in total) and a change over it is refused with 422 |
 | POST | `/clients/{id}/rotate` · `/revoke` · `/kick` | New creds (old revoked) · permanent revoke · disconnect |
 | GET | `/clients/{id}/connections` | Live connections from CONNZ |
-| GET/POST | `/tokens` | List / create an HTTP token (secret returned once). `expires_in_days` (default 365, max 3650) or `never_expires: true` (exclusive; ADR-0042): only publish grants whose subjects start with literal `evt.<domain>.<entity>`, have at least 4 tokens and no `>` (`*` only from the 4th token on) qualify, else 422. A never-expiring token returns `never_expires: true` and no `expires_at` |
+| GET/POST | `/tokens` | List / create an HTTP token (secret returned once). `expires_in_days` (default 365, max 3650) or `never_expires: true` (exclusive; ADR-0042): only narrow grants qualify, else 422 naming the grant: publish grants whose subjects start with literal `evt.<domain>.<entity>`, have at least 4 tokens and no `>` (`*` only from the 4th token on), and `state` grants that are one state name or a pattern without `>` whose first token is literal and not `pulse` (`car.driving`, `car.*`, `home.*.open`; ADR-0043). A never-expiring token returns `never_expires: true` and no `expires_at` |
 | POST | `/tokens/{id}/revoke` | Revoke a token |
 | DELETE | `/tokens/{id}` | Delete a revoked or expired token so the name can be reused (412 while active) |
 | GET | `/states/keys` | Public keys that verify state change events and notifications (`states.read`; the same list is public at `/api/v1/state-keys`): `header`, `keys[]` (`id`, `algorithm` Ed25519, `public_key` base64url, `current`) |
@@ -106,9 +106,9 @@ Counts come from headers-only consumers and are committed every 10 s together wi
 
 ## Public API
 
-Every route except health and the state keys needs `Authorization: Bearer pulse_<prefix>_<secret>`. A missing or invalid token gets 401 (and counts as a
+Every route except health, the state keys and state reads needs `Authorization: Bearer pulse_<prefix>_<secret>`. A missing or invalid token gets 401 (and counts as a
 failed login for the ban detector); a valid token without the needed grant gets 403. Tokens may be limited to
-source networks.
+source networks. State reads differ (see below): no token and a token without a matching grant both get 404.
 
 | Method | Path | Grant | Purpose |
 |---|---|---|---|
@@ -119,8 +119,33 @@ source networks.
 | GET | `/api/v1/tail?subject=&since=` | subscribe | SSE live events; resume with `Last-Event-ID`. |
 | GET | `/api/v1/health` | none | Liveness. |
 | GET | `/api/v1/state-keys` | none | Public keys that verify state change events and notifications (ADR-0045): `header`, `keys[]` (`id`, `algorithm` Ed25519, `public_key` base64url, `current`; current key first, retired keys after it). Public key material only. |
+| GET | `/api/v1/states/{name}` | state (or none for a served public state) | The state: `{name, active, value, since, changed_at, expires_at, enabled}`. The times are included for a token with a matching `state` grant; on a public read only when the state sets `public_times`. `expires_at` is absent without a TTL or while cleared. Never the source subject, event ID, sequence or errors. |
+| GET | `/api/v1/states/{name}/value` | state (or none for a served public state) | Only the value as JSON (`true`, `{"driving":true}`). |
 
 Payloads above ~1 MiB get 413: store them as blobs (NATS clients) and publish a reference.
+
+### State reads
+
+A `state` grant's subject is one state name or a pattern with `*` and a final `>` (`car.driving`, `car.*`,
+`home.>`, `>`); a token may hold several. `state` grants exist only on HTTP tokens: clients refuse them and they add
+no NATS permission. A state marked public is served without a token only while `PULSE_STATES_PUBLIC=true`; with the
+switch off it is served as protected.
+
+| State | No `Authorization` | Invalid token | Valid token, no matching grant | Valid token, matching grant |
+|---|---|---|---|---|
+| Does not exist | 404 | 401 | 404 | 404 |
+| Protected | 404 | 401 | 404 | 200 |
+| Public, `PULSE_STATES_PUBLIC=true` | 200 | 401 | 200 | 200 |
+| Public, `PULSE_STATES_PUBLIC=false` | 404 | 401 | 404 | 200 |
+
+- Every 404 is the same body (`state not found`). 404s never count toward bans; 401 does, as on every token route.
+- Requests without `Authorization` pass a per-address bucket of 2 requests/s (burst 10) besides the listener's 20/s;
+  over it they get 429 with `Retry-After`. Banned addresses get 403 first.
+- Every response, errors included, sets `Cache-Control`, `CDN-Cache-Control` and `Cloudflare-CDN-Cache-Control`
+  to `no-store`, `Vary: Authorization`, `X-Content-Type-Options: nosniff` and `X-Robots-Tag: noindex`. 200s carry
+  an `ETag`; `If-None-Match` with it gives 304. No CORS.
+- Reads come from the engine's committed in-memory values; a state being backfilled reads its previous value until the
+  backfill hands over.
 
 ## Webhooks
 
@@ -186,7 +211,7 @@ ce-source: pulsed
 data:     {"rule_id","rule_name","kind","key","state","severity","summary","value","since","at"}
 ```
 
-Tools subscribe with a `subscribe` grant on `_sys.alert.>` (the only grantable `_sys` subject; it is subscribe-only: `publish`, `request` and `reply` grants on it are refused with 422).
+Tools subscribe with a `subscribe` grant on `_sys.alert.>` (one of two grantable `_sys` subjects, with the state change notifications `_sys.state.>`; both are subscribe-only: `publish`, `request` and `reply` grants on them are refused with 422, every client's permissions deny publishing there, and HTTP publish and the request bridge refuse them with 403).
 
 ## Metrics (`GET /metrics` on the metrics listener)
 
@@ -204,6 +229,7 @@ Tools subscribe with a `subscribe` grant on `_sys.alert.>` (the only grantable `
 | `pulse_certificate_not_after_timestamp_seconds` | gauge | `certificate` |
 | `pulse_state_eval_slow_total`, `pulse_state_eval_aborted_total` | counter, counter | — / `reason` (`cost`, `deadline`) |
 | `pulse_state_events_unverified_total` | counter | `via` = monitor, hook (state change messages whose signature did not verify) |
+| `pulse_state_reads_total` | counter | `result` = ok, not_modified, not_found, unauthorized, rate_limited (public state reads; no state names) |
 | `pulse_acme_attempts_total`, `pulse_tail_sessions`, `pulse_nats_connected` | counter, gauge, gauge | `result` |
 | `pulse_stream_{bytes,max_bytes,messages,consumers,first_timestamp_seconds}` | gauge | `stream` |
 | `nats_up`, `nats_connections`, `nats_connections_total`, `nats_subscriptions`, `nats_*_msgs_total`, `nats_*_bytes_total`, `nats_slow_consumers_total`, `nats_mem_bytes`, `nats_cpu_percent` | gauge/counter | — (VARZ at scrape time, cached 5 s) |

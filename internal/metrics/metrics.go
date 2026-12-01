@@ -68,6 +68,8 @@ var (
 	StateEventsUnverified = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_state_events_unverified_total",
 		Help: "Messages on the state change subjects (evt.pulse.state.>, _sys.state.>) whose signature did not verify, by where pulsed saw them " +
 			"(monitor: pulsed's own subscription to those subjects; hook: an outbound webhook, which drops them)."}, []string{"via"})
+	StateReads = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_state_reads_total",
+		Help: "State reads on the public API, by result (ok, not_modified, not_found, unauthorized, rate_limited)."}, []string{"result"})
 	StateTicks = f.NewCounter(prometheus.CounterOpts{Name: "pulse_state_ticks_total",
 		Help: "Window decay ticks the States engine committed (windows lost buckets or keys as time passed)."})
 	StateEvalAborted = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_state_eval_aborted_total",

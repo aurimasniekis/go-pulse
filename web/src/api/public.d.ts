@@ -121,6 +121,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/states/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a state
+         * @description Without a token, only a public state is readable, and only when the server allows public states. With a token, a state is readable when one of the token's state grants matches its name; public states need no grant. A missing state, a protected state without a matching grant and a public state on a server that does not serve public states all return the same 404. An invalid token gets 401. Requests without a token are rate limited per address (2 per second, burst 10). Responses are never cached (no-store) and carry an ETag; send If-None-Match to get 304 while the state is unchanged.
+         */
+        get: operations["read-state"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/states/{name}/value": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a state's value
+         * @description Returns only the value as JSON (true, 3, {"driving":true}). Without a token, only a public state is readable, and only when the server allows public states. With a token, a state is readable when one of the token's state grants matches its name; public states need no grant. A missing state, a protected state without a matching grant and a public state on a server that does not serve public states all return the same 404. An invalid token gets 401. Requests without a token are rate limited per address (2 per second, burst 10). Responses are never cached (no-store) and carry an ETag; send If-None-Match to get 304 while the state is unchanged.
+         */
+        get: operations["read-state-value"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/tail": {
         parameters: {
             query?: never;
@@ -314,6 +354,36 @@ export interface components {
             /** Format: int64 */
             seq: number;
             stream: string;
+        };
+        StateDoc: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/v1/StateDoc.json
+             */
+            readonly $schema?: string;
+            /** @description Whether the state is set */
+            active: boolean;
+            /**
+             * Format: date-time
+             * @description When active or value last changed. Absent on public reads unless the state exposes times
+             */
+            changed_at?: string;
+            /** @description A disabled state keeps its last value */
+            enabled: boolean;
+            /**
+             * Format: date-time
+             * @description When the state clears without new events. Absent without a TTL, while cleared, and on public reads unless the state exposes times
+             */
+            expires_at?: string;
+            name: string;
+            /**
+             * Format: date-time
+             * @description When active last changed. Absent on public reads unless the state exposes times
+             */
+            since?: string;
+            /** @description The state's current value (any JSON value) */
+            value: unknown;
         };
         StateKey: {
             /** @enum {string} */
@@ -549,6 +619,152 @@ export interface operations {
             };
             /** @description Error */
             default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "read-state": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer pulse_… with a state grant matching the name; not needed for a public state */
+                Authorization?: string;
+                "If-None-Match"?: string;
+            };
+            path: {
+                /** @description The state name, e.g. car.driving */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StateDoc"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "read-state-value": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Bearer pulse_… with a state grant matching the name; not needed for a public state */
+                Authorization?: string;
+                "If-None-Match"?: string;
+            };
+            path: {
+                /** @description The state name, e.g. car.driving */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    ETag?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
                 headers: {
                     [name: string]: unknown;
                 };

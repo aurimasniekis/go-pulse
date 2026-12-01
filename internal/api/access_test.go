@@ -221,12 +221,12 @@ func TestNeverExpiringToken(t *testing.T) {
 	}
 
 	for name, c := range map[string]struct{ body, want string }{
-		"subscribe grant": {`[{"action":"subscribe","subject":"evt.ing.phone.x"}]`, "only have publish grants"},
-		"request grant":   {`[{"action":"request","subject":"evt.ing.phone.x"}]`, "only have publish grants"},
+		"subscribe grant": {`[{"action":"subscribe","subject":"evt.ing.phone.x"}]`, "only have publish and state grants"},
+		"request grant":   {`[{"action":"request","subject":"evt.ing.phone.x"}]`, "only have publish and state grants"},
 		"full wildcard":   {`[{"action":"publish","subject":"evt.ing.>"}]`, "may not contain '>'"},
 		"wildcard 1-3":    {`[{"action":"publish","subject":"evt.*.phone.x"}]`, "must start with literal"},
 		"three tokens":    {`[{"action":"publish","subject":"evt.ing.phone"}]`, "at least 4 tokens"},
-		"no grants":       {`[]`, "at least one publish grant"},
+		"no grants":       {`[]`, "at least one publish or state grant"},
 	} {
 		resp, body := do(t, http.MethodPost, base+"/tokens", `{"name":"bad","never_expires":true,"grants":`+c.body+`}`, csrfH)
 		if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, c.want) {
