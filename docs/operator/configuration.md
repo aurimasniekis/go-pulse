@@ -68,7 +68,10 @@ instruction + 4 bytes per rune of its character-class tables**, and, when the pa
 **96 bytes per instruction + 14 bytes per rune** of the one-pass copy Go may keep, in which every instruction holds
 its own copy of the table. Two hard limits apply when an expression is saved (422 with the reason): a pattern has at
 most **1 000 instructions** (a repeat such as `[a-z]{998}` expands to as many), and the patterns of one expression hold
-at most **524 288 runes** of tables together, one-pass copies included. Per pattern: `\pL+` about 10 KiB (the `\pL`
+at most **524 288 runes** of tables together, one-pass copies included; a pattern anchored with `^` must also be cheap
+to compile, so runs of many optional or alternative parts (such as `^` followed by hundreds of optional runes) are
+refused when Go's one-pass analysis would merge more than **1 048 576 runes** (about 32 MB of transient allocation).
+Per pattern: `\pL+` about 10 KiB (the `\pL`
 table is 2 048 runes), `[a-z]{998}` about 42 KiB, `^[a-z]{990}$` about 162 KiB, `^\pL{2,100}$` about 3.7 MiB
 (275 000 runes); `^(?i)[\pL\pN\pS]{990}$` (1.65 million runes) is refused. From the limits alone, **one expression is
 at most about 18.6 MiB** (256 nodes, 2 KiB of literals, 85 patterns of 1 000 instructions and 524 288 runes, all

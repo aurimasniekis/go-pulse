@@ -3,6 +3,7 @@ package expr
 import (
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -134,7 +135,7 @@ func TestEstimateCalibration(t *testing.T) {
 		"text matches '^\\\\pL{2,100}$'",
 		"text matches '^[\\\\pL\\\\pN_-]{1,64}$'",
 		"text matches '^[a-z]{990}$'",
-		"text matches '^(?:a?){400}$'",
+		"text matches '^(?:a?){40}$'",
 		// case folding: one literal array, sliced per instruction; anchored, folded to its orbit in the one-pass copy.
 		"text matches '(?i)" + strings.Repeat("k", 600) + "'",
 		"text matches '^(?i)" + strings.Repeat("k", 600) + "$'",
@@ -171,6 +172,54 @@ func TestEstimateCalibration(t *testing.T) {
 // TestRegexBound checks the per-pattern bound against the heap of regexp.Compile alone, for patterns that stress
 // each part of it: class tables (and their capacity left over by merging), one-pass copies, alternations whose one-pass
 // rune sets merge, case folding and plain repeats.
+// TestRegexCompileCost: a pattern whose one-pass analysis is quadratic is refused before it is compiled, and the ones
+// that are accepted compile within the transient allocation the limit stands for.
+func TestRegexCompileCost(t *testing.T) {
+	bad := "^" + optionalRunes(400) + "\\pN$"
+	if _, _, err := regexInsts(bad, 0); err == nil || !strings.Contains(err.Error(), "too costly") {
+		t.Fatalf("expected a compile cost refusal, got %v", err)
+	}
+	if err := checkPatterns("x matches " + strconv.Quote(bad)); err == nil {
+		t.Fatal("checkPatterns accepted it")
+	}
+	good := []string{
+		"^[\\pL\\pN_-]{1,64}$", "^\\pL{2,100}$", "^(?:\\pL\\pN?){1,50}$", "^[a-z]{997}",
+		"^(?i:hello|world)+[0-9]{1,20}$", "^[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}$", "^" + alternation(100) + "$",
+		"^" + optionalRunes(50) + "\\pN$", "^" + strings.Repeat("a?", 30) + "$",
+	}
+	for _, pat := range good {
+		if _, _, err := regexInsts(pat, 0); err != nil {
+			t.Errorf("%.40q refused: %v", pat, err)
+			continue
+		}
+		if got := compileAlloc(pat); got > 32<<20 {
+			t.Errorf("%.40q: compile allocated %d bytes", pat, got)
+		}
+	}
+	// Unbounded, the refused pattern allocates far more: the test shows what the limit guards against.
+	if got := compileAlloc(bad); got < 128<<20 {
+		t.Errorf("reviewer pattern allocated only %d bytes: the test no longer shows the cost", got)
+	}
+}
+
+// optionalRunes is n distinct optional runes in a row, which one-pass analysis keeps apart.
+func optionalRunes(n int) string {
+	var sb strings.Builder
+	for i := range n {
+		sb.WriteString("\\x{" + strconv.FormatInt(int64(0x4e00+2*i), 16) + "}?")
+	}
+	return sb.String()
+}
+
+func compileAlloc(pat string) uint64 {
+	var a, b runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&a)
+	regexp.MustCompile(pat)
+	runtime.ReadMemStats(&b)
+	return b.TotalAlloc - a.TotalAlloc
+}
+
 func TestRegexBound(t *testing.T) {
 	if testing.Short() || raceEnabled {
 		t.Skip("heap measurement: not under -short or -race")

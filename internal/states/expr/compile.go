@@ -77,10 +77,15 @@ var weights = map[string]int{
 // character-class tables and the bound of their one-pass copies, design §5.5). With MaxRegexInsts it makes the memory
 // of an expression's patterns bounded by construction; ordinary patterns use a few thousand runes (the table of \pL
 // is 2 048), an anchored ^[\pL\pN_-]{1,64}$ about 200 000 and ^\pL{2,100}$ about 275 000.
+//
+// MaxOnePassWork bounds the compile cost of one anchored pattern: regexp's one-pass analysis rebuilds rune sets along
+// every run of optional or alternative parts (regexProfile.work, onePassWork), quadratic in the pattern, about 25 bytes
+// of transient allocation per unit. The cap keeps it near 32 MB; ordinary patterns use under 250 000.
 const (
 	regexWeightPerInst = 8
 	MaxRegexInsts      = 1000
 	MaxRegexRunes      = 1 << 19
+	MaxOnePassWork     = 1 << 20
 )
 
 // regexInsts returns the size of the compiled program of a literal pattern, refusing patterns over MaxRegexInsts and,
@@ -93,6 +98,10 @@ func regexInsts(pattern string, used int64) (int, int64, error) {
 	}
 	if p.insts > MaxRegexInsts {
 		return 0, used, fmt.Errorf("regular expression is too complex (%d instructions, at most %d)", p.insts, MaxRegexInsts)
+	}
+	if p.work > MaxOnePassWork {
+		return 0, used, fmt.Errorf("regular expression is too costly to compile (its one-pass analysis would merge more than "+
+			"%d runes; use fewer optional or alternative parts in a row)", MaxOnePassWork)
 	}
 	if used += p.runes(); used > MaxRegexRunes {
 		return 0, used, fmt.Errorf("regular expressions are too large: their character tables hold more than %d runes "+
