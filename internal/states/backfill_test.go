@@ -1086,3 +1086,76 @@ func TestBackfillMessageCapKeepsSkippedNeeds(t *testing.T) {
 		})
 	}
 }
+
+// A catch-up whose range holds no matching message on a non-empty stream hands over at once (§5.7.4): the consumer
+// delivers nothing, so it is drained by its own sequences, not by the stream's. No failure is counted and no note is
+// left. Without that it waited out the time cap four times, failed, and held up every other catch-up.
+func TestBackfillEmptyRangeHandsOver(t *testing.T) {
+	check := func(t *testing.T, f *efx, r *running, rec *recorder, id string, before float64) {
+		t.Helper()
+		start := time.Now()
+		st := f.backfilled(t, r, f.svc, id)
+		if d := time.Since(start); d > 5*time.Second {
+			t.Fatalf("hand-over took %s", d)
+		}
+		if got, want := rec.list(), []string{"start", "handover"}; !slices.Equal(got, want) {
+			t.Fatalf("events %v, want %v", got, want)
+		}
+		if n := st.Current.BackfillNote; n != "" {
+			t.Fatalf("note %q", n)
+		}
+		if counterValue(t, "pulse_state_backfill_failures_total") != before {
+			t.Fatal("a failure was counted")
+		}
+	}
+	opts := func(rec *recorder) EngineOptions {
+		return EngineOptions{backfillMaxTime: 3 * time.Second, backfillEvent: rec.add}
+	}
+	// Matching events exist, but all older than the range: the stream is not empty and the range holds none.
+	oldRange := func(t *testing.T, f *efx) {
+		for range 5 {
+			f.pub(t, "evt.seq.a", "")
+		}
+		f.clock.Add(time.Hour)
+	}
+	in := Input{Name: "seq.count", Filters: []string{"evt.seq.*"}, Windows: []Window{{Name: "w", DurationSeconds: 60}},
+		Value: "window.w.count", Backfill: BackfillReplay, BackfillSeconds: 60}
+
+	t.Run("first attempt", func(t *testing.T) {
+		f := setupEngine(t)
+		oldRange(t, f)
+		before := counterValue(t, "pulse_state_backfill_failures_total")
+		var rec recorder
+		r := f.run(t, f.svc, opts(&rec))
+		check(t, f, r, &rec, f.create(t, f.svc, in).ID, before)
+	})
+	t.Run("after a restart", func(t *testing.T) {
+		f := setupEngine(t)
+		oldRange(t, f)
+		before := counterValue(t, "pulse_state_backfill_failures_total")
+		var armed atomic.Bool
+		armed.Store(true)
+		o := opts(&recorder{})
+		o.crash = crashAt("backfill:handover", &armed)
+		r := f.run(t, f.svc, o)
+		st := f.create(t, f.svc, in)
+		if err := r.wait(t); !errors.Is(err, errCrashed) {
+			t.Fatalf("run: %v", err)
+		}
+		var rec recorder
+		r = f.run(t, f.svc, opts(&rec))
+		check(t, f, r, &rec, st.ID, before)
+	})
+	t.Run("filter matching nothing", func(t *testing.T) {
+		f := setupEngine(t)
+		for range 5 {
+			f.pub(t, "evt.seq.a", "")
+		}
+		before := counterValue(t, "pulse_state_backfill_failures_total")
+		var rec recorder
+		r := f.run(t, f.svc, opts(&rec))
+		none := in
+		none.Name, none.Filters, none.BackfillSeconds = "nothing.count", []string{"evt.nothing.*"}, 600
+		check(t, f, r, &rec, f.create(t, f.svc, none).ID, before)
+	})
+}

@@ -520,8 +520,12 @@ type catchup struct {
 	stg      *Engine
 	cons     jetstream.Consumer
 	iter     jetstream.MessagesContext
-	lastSeen uint64        // last delivered sequence (applied or not matching)
-	held     jetstream.Msg // delivered past the live engine's position; applied at the hand-over if it is ≤ H
+	lastSeen uint64 // last delivered sequence (applied or not matching)
+	// lastCons and lastConsName are the consumer sequence and the consumer of the newest message received: the consumer's
+	// delivered count is compared with them to see that nothing is in flight, which holds when no message matches.
+	lastCons     uint64
+	lastConsName string
+	held         jetstream.Msg // delivered past the live engine's position; applied at the hand-over if it is ≤ H
 }
 
 func (e *Engine) startCatchup(ctx context.Context, j *bfJob, p bfPlan) {
@@ -776,6 +780,7 @@ func (c *catchup) open(ctx context.Context, pos position) error {
 		return err
 	}
 	c.cons, c.iter, c.lastSeen, c.held = cons, it, 0, nil
+	c.lastCons, c.lastConsName = 0, ""
 	return nil
 }
 
@@ -818,6 +823,7 @@ func (c *catchup) read(ctx context.Context, deadline time.Time, note string) err
 				if merr != nil {
 					return merr
 				}
+				c.received(md)
 				if seq := md.Sequence.Stream; seq <= c.lastSeen {
 					continue
 				} else if seq > c.processed() {
@@ -858,13 +864,27 @@ func (c *catchup) read(ctx context.Context, deadline time.Time, note string) err
 	}
 }
 
-// drained reports whether every message on the filters stored so far has been delivered and seen.
+// received records the consumer position of a message taken from the iterator.
+func (c *catchup) received(md *jetstream.MsgMetadata) {
+	c.lastCons, c.lastConsName = md.Sequence.Consumer, md.Consumer
+}
+
+// drained reports whether every message on the filters stored so far has been delivered and seen. It compares consumer
+// sequences: the stream sequence of the last delivery is no help when no message matches the filters (nothing is
+// delivered, so nothing is ever seen). A recreated ordered consumer (another name) has its own count: until a message
+// from it arrives, what the old one had seen says nothing about it.
 func (c *catchup) drained(ctx context.Context) (bool, error) {
 	info, err := c.cons.Info(ctx)
 	if err != nil {
 		return false, err
 	}
-	return info.NumPending == 0 && info.Delivered.Stream <= c.lastSeen, nil
+	if info.NumPending != 0 {
+		return false, nil
+	}
+	if c.lastCons == 0 {
+		return info.Delivered.Consumer == 0, nil
+	}
+	return info.Name == c.lastConsName && info.Delivered.Consumer <= c.lastCons, nil
 }
 
 func (c *catchup) applyMsg(msg jetstream.Msg, md *jetstream.MsgMetadata) {
@@ -916,6 +936,7 @@ func (e *Engine) handOver(ctx context.Context, c *catchup, note string) error {
 			if merr != nil {
 				return merr
 			}
+			c.received(md)
 			if md.Sequence.Stream > c.lastSeen {
 				c.held = msg
 			}
