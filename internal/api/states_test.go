@@ -141,15 +141,33 @@ func TestUnverifiedChangeEventsIgnored(t *testing.T) {
 		t.Fatalf("keys: %v %s", err, out)
 	}
 	// FetchStateKeys against the real route: a token over HTTP, with the SDK's own request.
-	fetched, err := pulse.FetchStateKeys(context.Background(), &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		r.Header.Set("X-Test-Anonymous", "1") // the harness's stand-in for "no browser session"
-		return http.DefaultTransport.RoundTrip(r)
-	})}, h.admin.URL, patSecret(t, base))
+	// The public route needs no token and returns the same keys, with public material only.
+	fetched, err := pulse.FetchStateKeys(context.Background(), nil, h.public.URL)
 	if err != nil || len(fetched) != 1 || fetched[0].ID != signer.Key().ID || string(fetched[0].Public) != string(signer.Key().Public) {
 		t.Fatalf("FetchStateKeys: %v %v", fetched, err)
 	}
-	if _, err := pulse.FetchStateKeys(context.Background(), nil, h.admin.URL, "pulse_pat_nope"); err == nil {
-		t.Fatal("FetchStateKeys with a bad token succeeded")
+	resp0, err := http.Get(h.public.URL + PublicPrefix + "/state-keys")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, _ := io.ReadAll(resp0.Body)
+	resp0.Body.Close()
+	if resp0.StatusCode != 200 || resp0.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("public keys: %d %v %s", resp0.StatusCode, resp0.Header, pub)
+	}
+	var pk map[string]any
+	if err := json.Unmarshal(pub, &pk); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range pk["keys"].([]any) {
+		for f := range k.(map[string]any) {
+			if f != "id" && f != "algorithm" && f != "public_key" && f != "current" {
+				t.Fatalf("unexpected field %q in public key", f)
+			}
+		}
+	}
+	if string(pub) == "" || strings.Contains(string(pub), "seed") || strings.Contains(string(pub), "private") {
+		t.Fatalf("public keys leak: %s", pub)
 	}
 	k, err := pulse.ParseStateKey(ks.Keys[0].PublicKey)
 	if err != nil {
@@ -195,22 +213,24 @@ func unverifiedCount(t *testing.T, via string) float64 {
 	return 0
 }
 
-type roundTripFunc func(*http.Request) (*http.Response, error)
-
-func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
-// patSecret creates a personal access token and returns its secret.
-func patSecret(t *testing.T, base string) string {
-	t.Helper()
-	resp, body := do(t, "POST", base+"/account/tokens", `{"name":"sdk keys","role":"administrator","days":1}`, csrfH)
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("create token: %d %s", resp.StatusCode, body)
+func TestPublicStateKeysEdgeCases(t *testing.T) {
+	h := newHarness(t)
+	url := h.public.URL + PublicPrefix + "/state-keys"
+	hdr := map[string]string{"X-Test-IP": "198.51.100.88", "Authorization": "Bearer garbage"}
+	// A garbage Authorization header is ignored and never counts as a failed login.
+	for range 10 {
+		if resp, out := do(t, "GET", url, "", hdr); resp.StatusCode != 200 {
+			t.Fatalf("garbage auth: %d %s", resp.StatusCode, out)
+		}
 	}
-	var out struct {
-		Secret string `json:"secret"`
+	if resp, _ := do(t, "GET", h.public.URL+"/healthz", "", map[string]string{"X-Test-IP": "198.51.100.88"}); resp.StatusCode == http.StatusForbidden {
+		t.Fatal("garbage Authorization on the keys route fed the ban detector")
 	}
-	if err := json.Unmarshal([]byte(body), &out); err != nil || out.Secret == "" {
-		t.Fatalf("token: %v %s", err, body)
+	// No keys configured: an empty list, not null.
+	saved := h.deps.StateKeys
+	h.deps.StateKeys = nil
+	defer func() { h.deps.StateKeys = saved }()
+	if resp, out := do(t, "GET", url, "", nil); resp.StatusCode != 200 || !strings.Contains(out, `"keys":[]`) {
+		t.Fatalf("no keys: %d %s", resp.StatusCode, out)
 	}
-	return out.Secret
 }

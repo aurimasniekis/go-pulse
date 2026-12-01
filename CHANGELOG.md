@@ -31,14 +31,14 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   so readers can authenticate them. The key is added to `keys.enc` at the next start; existing keys are unchanged.
   Outbound webhooks skip state change events that fail verification, the explorer and the live tail return
   `verified` for these subjects, and the new metric `pulse_state_events_unverified_total{via}` with the built-in alert
-  `state_unverified` reports failures. The public keys are at `GET /api/admin/v1/states/keys` (new permission
-  `states.read`, held by every role). The Go SDK adds `pulse.VerifyStateChange` and the `statesig` package.
+  `state_unverified` reports failures. The public keys are at `GET /api/v1/state-keys` (no token needed) and at
+  `GET /api/admin/v1/states/keys` (new permission `states.read`, held by every role). The Go SDK adds `pulse.VerifyStateChange` and the `statesig` package.
 - The Go SDK verifies state change events by default on every `Subscribe`: a subscription delivers only the messages
   under `evt.pulse.state.>` whose signature verifies and reports the others to `OnError` as `pulse.ErrStateUnverified`
   (a durable subscription terms a definite failure; with `pulse.StateKeysFunc` it naks one whose key is not known yet,
   and with a static `pulse.StateKeys` list it terms one with an unknown key). Supply the keys with
-  `pulse.StateKeys` (pin them; the keys are listed at `GET /api/admin/v1/states/keys`) or `pulse.StateKeysFunc`
-  (with `pulse.FetchStateKeys`); `pulse.UnverifiedStateChanges()` opts out. Without keys these events are dropped
+  `pulse.StateKeys` (pin them; the keys are listed at `GET /api/v1/state-keys`) or `pulse.StateKeysFunc`
+  (with `pulse.FetchStateKeys(ctx, client, baseURL)`, which reads the public endpoint without a token); `pulse.UnverifiedStateChanges()` opts out. Without keys these events are dropped
   and `pulse.ErrStateKeysMissing` is reported once, so an existing SDK subscriber on `evt.>` receives state change
   events only once it has keys. A durable with `pulse.StateKeysFunc` terms (and reports as `ErrStateUnverified`) a
   state change event whose keys could not be obtained after `pulse.StateMaxDeliveries` deliveries (default 10, about
