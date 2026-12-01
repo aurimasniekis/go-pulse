@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"slices"
 	"strings"
@@ -153,11 +154,15 @@ type CurrentValue struct {
 	cause         string          // the cause of the last change (event, ttl, reset, …), for a republished change event
 }
 
-// Limits are the operator's caps (PULSE_STATES_MAX, PULSE_STATES_MAX_WINDOWS, PULSE_STATES_PUBLIC).
+// Limits are the operator's caps (PULSE_STATES_MAX, PULSE_STATES_MAX_WINDOWS, PULSE_STATES_MAX_PROGRAM_BYTES,
+// PULSE_STATES_PUBLIC).
 type Limits struct {
 	MaxStates  int
 	MaxWindows int
-	Public     bool // PULSE_STATES_PUBLIC: public states may be created
+	// MaxProgramBytes is the budget for the estimated size of all compiled expressions (programBytes); 0 means the
+	// default, config.StatesMaxProgramBytesDefault.
+	MaxProgramBytes int64
+	Public          bool // PULSE_STATES_PUBLIC: public states may be created
 }
 
 // Validate checks the ranges of design §5.5.
@@ -167,6 +172,9 @@ func (l Limits) Validate() error {
 	}
 	if l.MaxWindows < 0 || l.MaxWindows > min(MaxWindowsPerState*l.MaxStates, config.StatesMaxCeiling) {
 		return fmt.Errorf("states: max windows must be between 0 and 4 × max states (at most %d)", config.StatesMaxCeiling)
+	}
+	if l.MaxProgramBytes < 0 {
+		return errors.New("states: max program bytes must not be negative")
 	}
 	return nil
 }
@@ -213,7 +221,81 @@ func New(db *store.DB, l Limits) (*Service, error) {
 	if err := l.Validate(); err != nil {
 		return nil, err
 	}
+	if l.MaxProgramBytes == 0 {
+		l.MaxProgramBytes = config.StatesMaxProgramBytesDefault
+	}
 	return &Service{db: db, limits: l, now: store.Now}, nil
+}
+
+// programTotal returns the estimated size of the compiled expressions of every state, leaving out the state skip
+// (empty for none).
+func programTotal(ctx context.Context, tx interface {
+	QueryContext(ctx context.Context, q string, args ...any) (*sql.Rows, error)
+}, skip string) (int64, error) {
+	rows, err := tx.QueryContext(ctx, "SELECT set_expr, clear_expr, value_expr, windows FROM states WHERE id != ?", skip)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	var total int64
+	for rows.Next() {
+		var set, clear, value, windows string
+		if err := rows.Scan(&set, &clear, &value, &windows); err != nil {
+			return 0, err
+		}
+		var ws []Window
+		_ = json.Unmarshal([]byte(windows), &ws) // a row this package wrote
+		total += programsBytes(set, clear, value, ws)
+	}
+	return total, rows.Err()
+}
+
+// programsBytes is the estimated size of the compiled expressions of one state definition.
+func programsBytes(set, clear, value string, ws []Window) int64 {
+	n := programBytes(set) + programBytes(clear) + programBytes(value)
+	for _, w := range ws {
+		n += programBytes(w.Where) + programBytes(w.Value) + programBytes(w.Key)
+	}
+	return n
+}
+
+func programLimitErr(total, limit int64) error {
+	return limitErr("the compiled expressions of all states would take about %s, over the budget of %s (PULSE_STATES_MAX_PROGRAM_BYTES); "+
+		"shorten the expressions, delete states or ask the operator to raise the budget", byteSize(total), byteSize(limit))
+}
+
+func byteSize(n int64) string {
+	switch {
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
+	case n >= 1<<10:
+		return fmt.Sprintf("%.1f KiB", float64(n)/(1<<10))
+	}
+	return fmt.Sprintf("%d bytes", n)
+}
+
+// CheckLimits logs a warning for each limit the stored definitions exceed (a limit lowered below the current use).
+// Nothing is deleted or disabled: the limits only block creating and growing states.
+func (s *Service) CheckLimits(ctx context.Context, log *slog.Logger) error {
+	ns, nw, err := usage(ctx, s.db.R())
+	if err != nil {
+		return err
+	}
+	if ns > s.limits.MaxStates {
+		log.Warn("states: more states than PULSE_STATES_MAX; none are deleted, no state can be created", "states", ns, "limit", s.limits.MaxStates)
+	}
+	if nw > s.limits.MaxWindows {
+		log.Warn("states: more windows than PULSE_STATES_MAX_WINDOWS; none are deleted, no window can be added", "windows", nw, "limit", s.limits.MaxWindows)
+	}
+	total, err := programTotal(ctx, s.db.R(), "")
+	if err != nil {
+		return err
+	}
+	if total > s.limits.MaxProgramBytes {
+		log.Warn("states: the compiled expressions exceed PULSE_STATES_MAX_PROGRAM_BYTES; none are deleted, no state can grow",
+			"estimated_bytes", total, "limit", s.limits.MaxProgramBytes)
+	}
+	return nil
 }
 
 func invalid(format string, a ...any) error {
@@ -499,6 +581,11 @@ func (s *Service) Create(ctx context.Context, in Input, actor audit.Actor) (*Sta
 		if nw+len(in.Windows) > s.limits.MaxWindows {
 			return limitErr("at most %d windows in total (PULSE_STATES_MAX_WINDOWS)", s.limits.MaxWindows)
 		}
+		if total, err := programTotal(ctx, tx, ""); err != nil {
+			return err
+		} else if own := programsBytes(in.Set, in.Clear, in.Value, in.Windows); total+own > s.limits.MaxProgramBytes {
+			return programLimitErr(total+own, s.limits.MaxProgramBytes)
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO states(id, name, description, filters, set_expr, clear_expr, value_expr, initial, ttl_seconds, visibility,
 			public_times, windows, backfill, backfill_seconds, change_events, enabled, version, created_at, updated_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
@@ -556,6 +643,14 @@ func (s *Service) Update(ctx context.Context, id string, in Input, actor audit.A
 				return err
 			} else if nw+grow > s.limits.MaxWindows {
 				return limitErr("at most %d windows in total (PULSE_STATES_MAX_WINDOWS)", s.limits.MaxWindows)
+			}
+		}
+		// The program budget: only an update that grows the state's expressions can be refused by it.
+		if grow := programsBytes(in.Set, in.Clear, in.Value, in.Windows) - programsBytes(cur.Set, cur.Clear, cur.Value, cur.Windows); grow > 0 {
+			if total, err := programTotal(ctx, tx, id); err != nil {
+				return err
+			} else if now := total + programsBytes(in.Set, in.Clear, in.Value, in.Windows); now > s.limits.MaxProgramBytes {
+				return programLimitErr(now, s.limits.MaxProgramBytes)
 			}
 		}
 		// Windows: keep the rows of unchanged ones, replace the rest.

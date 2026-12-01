@@ -255,6 +255,17 @@ func TestStatesLimits(t *testing.T) {
 	if c, err = Load(env(with("PULSE_STATES_MAX_WINDOWS", "0"))); err != nil || c.StatesMaxWindows != 0 {
 		t.Fatalf("zero windows: %+v %v", c, err)
 	}
+	if c, err = Load(env(with())); err != nil || c.StatesMaxProgramBytes != 64<<20 {
+		t.Fatalf("program bytes default: %d %v", c.StatesMaxProgramBytes, err)
+	}
+	if c, err = Load(env(with("PULSE_STATES_MAX_PROGRAM_BYTES", "256MiB"))); err != nil || c.StatesMaxProgramBytes != 256<<20 {
+		t.Fatalf("program bytes: %d %v", c.StatesMaxProgramBytes, err)
+	}
+	for _, v := range []string{"0", "512KiB", "5GiB", "x", "-1"} {
+		if _, err := Load(env(with("PULSE_STATES_MAX_PROGRAM_BYTES", v))); err == nil || !strings.Contains(err.Error(), "PULSE_STATES_MAX_PROGRAM_BYTES") {
+			t.Errorf("program bytes %q accepted: %v", v, err)
+		}
+	}
 	for _, kv := range [][]string{
 		{"PULSE_STATES_MAX", "0"}, {"PULSE_STATES_MAX", "16385"}, {"PULSE_STATES_MAX", "-1"}, {"PULSE_STATES_MAX", "x"},
 		{"PULSE_STATES_MAX_WINDOWS", "-1"}, {"PULSE_STATES_MAX_WINDOWS", "16385"},

@@ -528,7 +528,16 @@ An operator can also trigger a backfill from the admin API (§7).
   each, 4 KiB values, **4 windows per state and `PULSE_STATES_MAX_WINDOWS` windows in total, 1 024 by default**
   (0 … 4 × `PULSE_STATES_MAX`, at most 16 384), 256 distinct keys per window. Creating a state or window beyond a
   limit is refused (422); lowering a limit below the current count does not delete anything, it only blocks creation
-  and logs a warning at start.
+  and logs a warning at start. A third limit bounds the compiled expressions in total (R-07):
+  **`PULSE_STATES_MAX_PROGRAM_BYTES`, 64 MiB by default** (1 MiB … 4 GiB), the sum of the estimated size of every
+  compiled expression (`set`, `clear`, `value` and each window's `where`, `value` and `key`). The estimate is
+  deterministic (`expr.EstimateBytes`): 512 bytes + 640 bytes per AST node + 3 bytes per byte of string literal, so a
+  literal-heavy source costs far less than a node-heavy one of the same length; it was fitted to the heap of compiled
+  programs (3.5 KiB for 7 nodes, 37 KiB for 71, 99 KiB for 179, 118 KiB for 241) and rounds up. Create and update check
+  it in the transaction that checks the state count and refuse with 422 naming the setting; an update is refused only
+  if it makes the state's expressions larger, so a lowered budget never blocks an edit that does not grow them. At the
+  node cap one expression costs up to about 165 KiB, a state with all 15 about 2.5 MiB; the default budget holds
+  about 26 such states or thousands of typical ones (a few KiB each).
 - **Memory** (worst case at the caps, every value 4 KiB): per state ≤ ~16 KiB (value, rendered read document and ETag in
   the snapshot, compiled programs of ≤ 256 nodes each, definition), so **≈ 64 MiB at 4096 states**; per window ≤ 61
   buckets × 40 B + 256 keys × ~100 B ≈ 28 KiB, so **≈ 28 MiB at 1 024 windows**. About 92 MiB at the defaults,
@@ -536,7 +545,7 @@ An operator can also trigger a backfill from the admin API (§7).
   (a boolean, a small document) use a few KiB, so real use is far lower. Raising either limit needs a matching memory
   budget: the operator guide gives the per-state and per-window figures, and the engine reports its live estimate in
   `pulse_state_memory_bytes` (values, snapshot, programs) and `pulse_state_window_memory_bytes`. (Measured in S4W:
-  compiled programs near the node cap are larger than this assumes, see §5.9 and R-07.)
+  compiled programs near the node cap are larger than this assumes; `PULSE_STATES_MAX_PROGRAM_BYTES` bounds them, R-07.)
 - **Lag:** `pulse_state_lag_messages` (the filtered consumer's `num_pending`, sampled at scrape, the same measure
   as "caught up" in §5.2; the stream's last sequence minus the checkpoint would count unrelated subjects) shows whether the engine
   keeps up; the expected rate is personal (tens of events per second).

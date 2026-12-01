@@ -47,6 +47,27 @@
 | `PULSE_NATS_MAX_FILE_STORE` | NATS default | JetStream file store limit (`30GiB`, `60G`, bytes). |
 | `PULSE_EVENTS_MAX_BYTES` | `10GiB` | `EVENTS` stream `max_bytes`. Deployment computes 60% of the disk. |
 
+## States
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PULSE_STATES_PUBLIC` | `false` | Allow public states (served without a token). |
+| `PULSE_STATES_MAX` | `4096` | States in total (1 … 16384). |
+| `PULSE_STATES_MAX_WINDOWS` | `min(1024, 4 × PULSE_STATES_MAX)` | Windows in total (0 … 4 × `PULSE_STATES_MAX`, at most 16384). |
+| `PULSE_STATES_MAX_PROGRAM_BYTES` | `64MiB` | Budget for the estimated size of all compiled state expressions (`1MiB` … `4GiB`). |
+
+Creating something beyond a limit is refused with 422 and a message naming the setting. Lowering a limit below what is
+in use deletes nothing: it blocks creating (and, for the program budget, updates that make expressions larger) and logs
+a warning when pulsed starts.
+
+**Program budget figures.** The estimate is deterministic, computed from the expression source, not measured on the
+heap: **512 bytes + 640 bytes per syntax-tree node + 3 bytes per byte of string literal**, summed over `set`, `clear`,
+`value` and every window's `where`, `value` and `key`. Examples: `window.opens.count > 3` about 3 KiB; a typical
+state (a few expressions of a dozen nodes) 10–20 KiB; one expression at the 256-node cap about 165 KiB, and a state with
+all 15 expressions at the cap about 2.5 MiB. A long string literal costs only its bytes (2 000 bytes of literal about
+8 KiB, not a node-heavy source's 165 KiB). The default 64 MiB therefore holds thousands of typical states, or about 26
+worst-case ones; raise it together with the memory budget of pulsed (the live estimate is `pulse_state_memory_bytes`).
+
 ## Listeners
 
 | Variable | Default | Meaning |

@@ -186,13 +186,16 @@ func Start(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		defer a.wg.Done()
 		a.Rollup.Run(a.loopCtx) //nolint:contextcheck // runs until Close; flushes on exit
 	}()
-	limits := states.Limits{MaxStates: cfg.StatesMax, MaxWindows: cfg.StatesMaxWindows, Public: cfg.StatesPublic}
+	limits := states.Limits{MaxStates: cfg.StatesMax, MaxWindows: cfg.StatesMaxWindows, MaxProgramBytes: cfg.StatesMaxProgramBytes, Public: cfg.StatesPublic}
 	if limits.MaxStates == 0 { // a configuration built in code rather than loaded (tests): the defaults
 		limits.MaxStates, limits.MaxWindows = config.StatesMaxDefault, config.StatesMaxWindowsDefault
 	}
 	a.States, err = states.New(a.DB, limits)
 	if err != nil {
 		return nil, err
+	}
+	if err := a.States.CheckLimits(ctx, log); err != nil {
+		return nil, fmt.Errorf("check states limits: %w", err)
 	}
 	a.StateEng = states.NewEngine(a.States, a.JS, a.AppConn, states.EngineOptions{Log: log, Signer: stateSigner, Keys: stateKeys})
 	a.StateMon, err = states.StartMonitor(a.AppConn, stateKeys, log)
