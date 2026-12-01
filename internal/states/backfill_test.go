@@ -38,8 +38,8 @@ func (f *efx) backfilled(t *testing.T, r *running, svc *Service, id string) *Sta
 }
 
 // background publishes empty events to subject every interval until the returned stop is called, which returns their
-// sequences in order.
-func (f *efx) background(t *testing.T, subject string, every time.Duration) func() []uint64 {
+// sequences in order. With a pacer, it also waits for the catch-up while one runs (see pacer).
+func (f *efx) background(t *testing.T, subject string, every time.Duration, p *pacer) func() []uint64 {
 	t.Helper()
 	var mu sync.Mutex
 	var seqs []uint64
@@ -51,6 +51,10 @@ func (f *efx) background(t *testing.T, subject string, every time.Duration) func
 				done <- nil
 				return
 			default:
+			}
+			if p != nil && !p.take(stop) {
+				done <- nil
+				return
 			}
 			ack, err := f.js.Publish(context.Background(), subject, nil)
 			if err != nil {
@@ -73,6 +77,46 @@ func (f *efx) background(t *testing.T, subject string, every time.Duration) func
 		defer mu.Unlock()
 		return slices.Clone(seqs)
 	}
+}
+
+// pacer ties a background publisher to a catch-up's progress: while a catch-up runs, each event published needs two
+// messages applied by the catch-up first. A catch-up hands over only once it has applied everything the live engine
+// processed, so against a publisher at a fixed rate it must apply messages faster than they are published. Its cost
+// per message depends on the machine (a loaded CI runner under -race is several times slower) and, for a list value,
+// grows with every event; once the publisher is faster, the catch-up never reaches the live position and only the
+// time cap (BackfillMaxTime, far beyond the tests' waits) ends it. Paced, the catch-up gains on the live position on
+// any machine, and events still arrive before, during and after it.
+type pacer struct {
+	credits atomic.Int64 // catch-up messages applied and not yet spent on a publish
+	running atomic.Bool  // a catch-up runs (between its start and its end)
+}
+
+// applied is EngineOptions.backfillMsg: the catch-up applied a message.
+func (p *pacer) applied() { p.credits.Add(1) }
+
+// event follows EngineOptions.backfillEvent.
+func (p *pacer) event(kind string) {
+	switch kind {
+	case "start", "restart":
+		p.running.Store(true)
+	case "handover", "cancel", "fallback":
+		p.running.Store(false)
+	}
+}
+
+// take waits until the publisher may publish once more; false when stop closed first.
+func (p *pacer) take(stop <-chan struct{}) bool {
+	for p.running.Load() && p.credits.Load() < 2 {
+		select {
+		case <-stop:
+			return false
+		case <-time.After(time.Millisecond):
+		}
+	}
+	if p.running.Load() {
+		p.credits.Add(-2)
+	}
+	return true
 }
 
 func seqList(t *testing.T, raw json.RawMessage) []uint64 {
@@ -315,7 +359,7 @@ func TestBackfillLastExactlyOnce(t *testing.T) {
 		all = append(all, f.pub(t, "evt.seq.a", ""))
 	}
 	r := f.run(t, f.svc, EngineOptions{})
-	stop := f.background(t, "evt.seq.a", 2*time.Millisecond)
+	stop := f.background(t, "evt.seq.a", 2*time.Millisecond, nil) // backfill "last" runs on the loop: no catch-up
 	time.Sleep(30 * time.Millisecond)
 	st := f.create(t, f.svc, Input{Name: "seq.last", Filters: []string{"evt.seq.*"}, Value: "concat(state.value ?? [], [seq])",
 		Initial: json.RawMessage("[]")})
@@ -350,27 +394,38 @@ func TestBackfillReplayCounter(t *testing.T) {
 }
 
 // The catch-up's hand-over at the checkpoint applies every sequence exactly once while events keep arriving: a slow
-// catch-up, a publisher running before, during and after it.
+// catch-up, a publisher running before, during and after it. The publisher is paced on the catch-up (see pacer); the
+// "slower than the publisher" case is a catch-up that takes longer per message than the publisher's interval, as on a
+// loaded runner, which an unpaced publisher never lets catch up.
 func TestBackfillReplayExactlyOnce(t *testing.T) {
-	f := setupEngine(t)
-	var all []uint64
-	for range 150 {
-		all = append(all, f.pub(t, "evt.seq.a", ""))
-	}
-	var rec recorder
-	r := f.run(t, f.svc, EngineOptions{backfillMsg: func() { time.Sleep(time.Millisecond) }, backfillEvent: rec.add})
-	stop := f.background(t, "evt.seq.a", 5*time.Millisecond) // slower than the catch-up, so it catches up
-	st := f.create(t, f.svc, Input{Name: "seq.replay", Filters: []string{"evt.seq.*"}, Value: "concat(state.value ?? [], [seq])",
-		Initial: json.RawMessage("[]"), Backfill: BackfillReplay, BackfillSeconds: 600})
-	f.backfilled(t, r, f.svc, st.ID)
-	time.Sleep(100 * time.Millisecond)
-	all = append(all, stop()...)
-	f.caughtUp(t, r, all[len(all)-1])
-	if got := seqList(t, get(t, f.svc, st.ID).Value); !slices.Equal(got, all) {
-		t.Fatalf("got %d sequences %v\nwant %d %v", len(got), got, len(all), all)
-	}
-	if !rec.has("handover") {
-		t.Fatalf("no catch-up hand-over: %v", rec.list())
+	for _, tc := range []struct {
+		name   string
+		perMsg time.Duration
+	}{{"faster than the publisher", time.Millisecond}, {"slower than the publisher", 8 * time.Millisecond}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setupEngine(t)
+			var all []uint64
+			for range 150 {
+				all = append(all, f.pub(t, "evt.seq.a", ""))
+			}
+			var rec recorder
+			var p pacer
+			r := f.run(t, f.svc, EngineOptions{backfillMsg: func() { p.applied(); time.Sleep(tc.perMsg) },
+				backfillEvent: func(kind, id string) { rec.add(kind, id); p.event(kind) }})
+			stop := f.background(t, "evt.seq.a", 5*time.Millisecond, &p)
+			st := f.create(t, f.svc, Input{Name: "seq.replay", Filters: []string{"evt.seq.*"}, Value: "concat(state.value ?? [], [seq])",
+				Initial: json.RawMessage("[]"), Backfill: BackfillReplay, BackfillSeconds: 600})
+			f.backfilled(t, r, f.svc, st.ID)
+			time.Sleep(100 * time.Millisecond)
+			all = append(all, stop()...)
+			f.caughtUp(t, r, all[len(all)-1])
+			if got := seqList(t, get(t, f.svc, st.ID).Value); !slices.Equal(got, all) {
+				t.Fatalf("got %d sequences %v\nwant %d %v", len(got), got, len(all), all)
+			}
+			if !rec.has("handover") {
+				t.Fatalf("no catch-up hand-over: %v", rec.list())
+			}
+		})
 	}
 }
 
@@ -432,7 +487,9 @@ func TestBackfillWindowOnlyChangeExactlyOnce(t *testing.T) {
 			}
 			var rec recorder
 			var armed atomic.Bool
-			o := EngineOptions{backfillMsg: func() { time.Sleep(time.Millisecond) }, backfillEvent: rec.add,
+			var p pacer
+			events := func(kind, id string) { rec.add(kind, id); p.event(kind) }
+			o := EngineOptions{backfillMsg: func() { p.applied(); time.Sleep(time.Millisecond) }, backfillEvent: events,
 				crash: crashAt("commit:events", &armed)}
 			r := f.run(t, f.svc, o)
 			st := f.create(t, f.svc, Input{Name: "seq.count", Filters: []string{"evt.seq.*"},
@@ -447,7 +504,7 @@ func TestBackfillWindowOnlyChangeExactlyOnce(t *testing.T) {
 			if v := string(get(t, f.svc, st.ID).Value); v != `{"n":120,"w":120}` {
 				t.Fatalf("before the change: %s", v)
 			}
-			stop := f.background(t, "evt.seq.a", 5*time.Millisecond)
+			stop := f.background(t, "evt.seq.a", 5*time.Millisecond, &p)
 			n0 := len(rec.list())
 			updateState(t, f.svc, st.ID, func(in *Input) { in.Windows[0].Where = "true" })
 			if crash {
@@ -460,7 +517,7 @@ func TestBackfillWindowOnlyChangeExactlyOnce(t *testing.T) {
 				if cur, _ := f.svc.Get(context.Background(), st.ID); !cur.Backfilling {
 					t.Fatal("the backfill request did not survive the crash")
 				}
-				r = f.run(t, f.svc, EngineOptions{backfillEvent: rec.add})
+				r = f.run(t, f.svc, EngineOptions{backfillMsg: p.applied, backfillEvent: events})
 			}
 			f.backfilled(t, r, f.svc, st.ID)
 			time.Sleep(50 * time.Millisecond)
