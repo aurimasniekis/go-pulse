@@ -28,6 +28,10 @@ var (
 	stateKeyBackoff = 10 * time.Second // earliest new attempt after a failed fetch
 )
 
+// defaultStateMaxDeliveries is how many deliveries a durable subscription gives a state change event whose keys could
+// not be obtained before it terms it (see StateMaxDeliveries).
+const defaultStateMaxDeliveries = 5
+
 const stateKeyTimeout = 10 * time.Second // bound on one fetch
 
 // stateAction is what a subscription does with a message after its check.
@@ -45,6 +49,8 @@ type stateVerify struct {
 	fetch func(ctx context.Context) ([]StateKey, error)
 	off   bool
 
+	maxDeliveries int // durable: deliveries before a retryable event is termed; 0 means defaultStateMaxDeliveries
+
 	now         func() time.Time // time.Now unless a test sets it
 	missingOnce sync.Once
 
@@ -52,6 +58,15 @@ type stateVerify struct {
 	fetched []StateKey
 	last    time.Time // last successful fetch
 	retryAt time.Time // no fetch before this (failure backoff, or another fetch in flight)
+}
+
+// giveUp reports whether an event delivered numDelivered times must be termed rather than nak'd again.
+func (s *stateVerify) giveUp(numDelivered uint64) bool {
+	n := s.maxDeliveries
+	if n <= 0 {
+		n = defaultStateMaxDeliveries
+	}
+	return numDelivered >= uint64(n)
 }
 
 func (s *stateVerify) clock() time.Time {

@@ -26,7 +26,10 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   `pulse.StateKeys` (pin them; the keys are listed at `GET /api/admin/v1/states/keys`) or `pulse.StateKeysFunc`
   (with `pulse.FetchStateKeys`); `pulse.UnverifiedStateChanges()` opts out. Without keys these events are dropped
   and `pulse.ErrStateKeysMissing` is reported once, so an existing SDK subscriber on `evt.>` receives state change
-  events only once it has keys.
+  events only once it has keys. A durable with `pulse.StateKeysFunc` terms (and reports as `ErrStateUnverified`) a
+  state change event whose keys could not be obtained after `pulse.StateMaxDeliveries` deliveries (default 5), so a
+  lasting key fetch outage cannot fill the server's `MaxAckPending` and stall the ordinary events of a mixed
+  `evt.>` durable.
 
 ### Changed
 - A client can now hold up to 256 grants (was 64), in the API and the OpenAPI document, so a client with one durable

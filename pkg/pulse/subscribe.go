@@ -97,10 +97,19 @@ func StateKeys(keys ...StateKey) SubOption {
 // StateKeysFunc is StateKeys with keys fetched by fn (for example with FetchStateKeys). Subscribe calls it once up
 // front (10 second limit, never holding up delivery on failure); the result is cached. When a message names an unknown
 // key, fn is called again, at most once a minute (once every 10 seconds after a failure), so a rotated key is picked
-// up. A durable subscription naks such a message until the key is known; an ordered one drops it and reports it.
+// up. A durable subscription naks such a message until the key is known, at most StateMaxDeliveries times (default 5), then terms it; an ordered one drops it and reports it.
 func StateKeysFunc(fn func(ctx context.Context) ([]StateKey, error)) SubOption {
 	return func(o *subOptions) { o.state.fetch = fn }
 }
+
+// StateMaxDeliveries bounds how often a durable subscription redelivers a state change event whose keys could not be
+// obtained (StateKeysFunc with a failing or not yet rotated key list; default 5, n <= 0 keeps the default). Each such
+// delivery is nak'd with a growing delay and reported to OnError; after the n-th the event is termed (never
+// redelivered) and reported once more as ErrStateUnverified. Without a bound, nak'd events stay ack-pending, and
+// once the server's MaxAckPending (1000) of them are parked the consumer stops delivering every other event too.
+// MaxDeliver, when set lower, takes precedence on the server. The terminated events are lost to this subscription:
+// after fixing the key source, replay them with a new durable (Since/FromSeq).
+func StateMaxDeliveries(n int) SubOption { return func(o *subOptions) { o.state.maxDeliveries = n } }
 
 // UnverifiedStateChanges opts out of state change verification: events under evt.pulse.state.> reach the handler
 // whether or not their signature verifies. Only for tools that inspect or debug these events and don't act on them.
@@ -235,7 +244,15 @@ func (c *Client) Subscribe(ctx context.Context, filter string, h Handler, opts .
 			}
 			if durable {
 				if act == stateRetry {
-					_ = m.NakWithDelay(backoffFor(m)) // keys may arrive: not a verdict on the message
+					// Keys may arrive: not a verdict on the message. But a nak'd message stays ack-pending, and a
+					// lasting key outage would park up to the server's MaxAckPending of them and stall every other
+					// event of the consumer, so give up after a bounded number of deliveries.
+					if md, merr := m.Metadata(); merr == nil && sv.giveUp(md.NumDelivered) {
+						report(e, fmt.Errorf("%w: giving up after %d deliveries (see StateMaxDeliveries): %w", ErrStateUnverified, md.NumDelivered, verr))
+						_ = m.Term()
+					} else {
+						_ = m.NakWithDelay(backoffFor(m))
+					}
 				} else {
 					_ = m.Term() // a verdict: never redelivered
 				}

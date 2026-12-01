@@ -3,6 +3,7 @@ package pulse_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -231,5 +232,58 @@ func TestMixedSubscriptionStateAndOrdinaryEvents(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A lasting key fetch failure must not stall a mixed durable: more state events than the server's MaxAckPending (1000)
+// are nak'd, then termed after StateMaxDeliveries, and the ordinary events behind them are still delivered.
+func TestDurableStateNakBoundKeepsMixedConsumerFlowing(t *testing.T) {
+	w := newWorld(t)
+	signer, _ := w.env.Keys.StateSigner()
+	c := w.client(t, "reader", append(durableGrants("d"), pub("evt.home.>"))...)
+	ctx := context.Background()
+	const backlog = 1100
+	for i := range backlog {
+		w.publishState(t, fmt.Sprintf("s%d", i), `{"v":1}`, signer.SignMsg, "")
+	}
+	for i := range 3 {
+		if _, err := w.app.Publish(ctx, "evt.home.door.opened", "home.door.opened.v1", map[string]int{"n": i}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fetch := func(context.Context) ([]pulse.StateKey, error) { return nil, errors.New("keys endpoint down") }
+	var run stateRun
+	s, err := c.Subscribe(ctx, "evt.>", run.handler, pulse.Durable("d"), pulse.StateKeysFunc(fetch),
+		pulse.StateMaxDeliveries(2), pulse.OnError(run.onError))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop()
+	run.waitIDs(t, 3) // the three ordinary events; no state event verifies
+	_, errs := run.snapshot()
+	if len(errs) < backlog {
+		t.Fatalf("%d reports for %d state events", len(errs), backlog)
+	}
+	for _, e := range errs {
+		if !errors.Is(e, pulse.ErrStateUnverified) {
+			t.Fatalf("unexpected error %v", e)
+		}
+	}
+	// Every state event ends termed: nothing stays ack-pending or pending.
+	cons, err := w.app.JetStream().Consumer(ctx, "EVENTS", s.Consumer())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		info, err := cons.Info(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.NumAckPending == 0 && info.NumPending == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("consumer: ack pending %d, pending %d", info.NumAckPending, info.NumPending)
+		}
 	}
 }
