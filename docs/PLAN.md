@@ -155,7 +155,7 @@ Status values: `planned`, `in-progress`, `implemented`, `tested`, `externally-ve
 | M14 | Ansible (events-wan-lt) | tested locally in a Debian 13 container; VM pending | n/a (no commits in that repo) |
 | M15 | Terraform + deploy (events-wan-lt) | module tested with mocks; deploy prepared, waits for a release and the VPS | n/a |
 | M16 | Dashboard users and SSO | tested (live IdP and Cloudflare-fronted dashboard pending) | see git log |
-| M17 | States (v0.1.8; `docs/design/states.md`, ADR-0043, tasks S1–S12) | in progress: design, ADR and contract accepted (S1); expression sandbox (S2), store (S3), engine (S4) windows with decay ticks (S4W), backfill (S5) and the read API with `state` grants (S6) implemented; admin API and dashboard pending, so no state can be created yet | — |
+| M17 | States (v0.1.9; `docs/design/states.md`, ADR-0043, tasks S1–S12) | shipped in v0.1.9: design, ADR and contract (S1); expression sandbox (S2), store (S3), engine with windows and decay ticks (S4, S4W), backfill (S5), read API with `state` grants (S6), admin API and dashboard; tested in CI, not yet verified on a live deployment | — |
 
 ## 6. Acceptance checklist (mapped to requirement IDs)
 

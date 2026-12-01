@@ -3,6 +3,8 @@
 All notable changes are documented here. Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/);
 versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
+## [Unreleased]
+
 ## [0.1.9] - 2026-12-01
 
 ### Known limitations
@@ -22,6 +24,7 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 - States are read from `EVENTS` only (one ordered consumer, no user streams), a state cannot read another state's
   value, and a decay tick does not re-run `set` or `clear`. The SSE watch, a NATS read path with SDK helpers, `pulse
   state get` in the CLI and a history chart on the state page are not in this release.
+- The prod-profile refusals do not yet cover every unsafe combination, and the refusal to put the database on a network filesystem is implemented but untested.
 
 ### Security
 - Grants under `_sys.alert.` are now subscribe-only. Before, a client or HTTP token could be given `publish`,
@@ -142,8 +145,9 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   ordinary `subscribe` grant.
 
 ### Fixed
-- States: bound the compile cost of regular expressions anchored with `^`. Patterns whose one-pass analysis would be too expensive are refused with 422 before they are compiled; before, such a pattern could allocate hundreds of megabytes transiently.
-  Ordinary patterns are not affected.
+- The dashboard's NATS server views work again after nats-server restarts (pulsed re-resolves the server ID on reconnect).
+- Event reads, the explorer and hook retries consistently use the subject, sequence and time JetStream stored.
+- States: expensive anchored regular expressions (`^`) are refused with 422 at create time. Ordinary patterns are not affected.
 
 ## [0.1.8] - 2026-11-30
 
