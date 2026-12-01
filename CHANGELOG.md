@@ -20,6 +20,13 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   publish and request bridge refuse those subjects with 403 for every token.
 
 ### Added
+- States admin API: `GET/POST /api/admin/v1/states` (paged list, create), `GET/PUT/DELETE /states/{id}` (the state with
+  its value, `backfilling` and per-window aggregates; replace with the `version` you read; delete with
+  `?confirm=<name>`), `POST /states/{id}/reset`, `POST /states/{id}/backfill` and `POST /states/test`, a dry run of an
+  unsaved definition against a sample event or the newest matching events (at most 20), with the windows after each event
+  and a simulated tick at the end of each window. New permission `states.write` (administrators and operators);
+  `states.read` stays with every role. Making a state public needs recent authentication. Invalid expressions are
+  refused with 422 and the compiler's message. Every definition change, reset and backfill is audited.
 - State reads over HTTP (groundwork: states can be created once the admin API lands): `GET /api/v1/states/{name}`
   returns `{name, active, value, since, changed_at, expires_at, enabled}` and `GET /api/v1/states/{name}/value` only
   the value. HTTP tokens get a new grant action `state` whose subject is one state name or a pattern (`car.driving`,

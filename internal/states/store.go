@@ -548,7 +548,7 @@ func (s *Service) List(ctx context.Context, o ListOptions) ([]*State, error) {
 	if o.Limit <= 0 {
 		o.Limit = 100
 	}
-	o.Limit = min(o.Limit, 500)
+	o.Limit = min(o.Limit, 501) // a page is at most 500; the API asks for one more to see whether another page follows
 	rows, err := s.db.R().QueryContext(ctx, "SELECT "+stateCols+stateFrom+" WHERE s.name > ? ORDER BY s.name LIMIT ?", o.After, o.Limit)
 	if err != nil {
 		return nil, err

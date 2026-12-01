@@ -76,6 +76,11 @@ Administration: `/users`, `/users/{id}` (+ `/reset-link`, `/sessions`, `/identit
 | POST | `/tokens/{id}/revoke` | Revoke a token |
 | DELETE | `/tokens/{id}` | Delete a revoked or expired token so the name can be reused (412 while active) |
 | GET | `/states/keys` | Public keys that verify state change events and notifications (`states.read`; the same list is public at `/api/v1/state-keys`): `header`, `keys[]` (`id`, `algorithm` Ed25519, `public_key` base64url, `current`) |
+| GET/POST | `/states` | List states (`states.read`; `limit` default 100, at most 500, `cursor` from the previous page's `next`; the page carries the configured `limits` and what is in use) / create a state (`states.write`; making it public needs recent authentication). Errors: 422 for an invalid definition (with the compiler's message, or a limit: `PULSE_STATES_MAX`, `PULSE_STATES_MAX_WINDOWS`, the expression budget, public while `PULSE_STATES_PUBLIC` is off), 409 when the name is taken |
+| GET/PUT/DELETE | `/states/{id}` | Read a state: definition, committed value with its source event and error counters, `backfilling` and `current.backfill_note`, and `window_status[]` (aggregates per window with `partial`, `complete_from`, `overflow`) / replace the definition with the `version` you read (412 when it changed; recent authentication when the result is public or the visibility changes) / delete (`?confirm=<name>`) |
+| POST | `/states/{id}/reset` | Clear a state to its initial value now (409 while it is being backfilled) |
+| POST | `/states/{id}/backfill` | Re-derive a state from history (202; the engine runs it in the background, `backfilling` is true meanwhile; 422 for a disabled state) |
+| POST | `/states/test` | Dry-run an unsaved definition (`states.read`): against a sample `event`, or the newest events matching its filters (at most 20, read under the explorer's budgets, needs `events.read`). Returns per event the `clear`/`set` results, the outcome, the value and the windows after it, and a simulated tick when the newest event leaves each window. Nothing is stored, published or audited |
 | GET | `/audit` | Audit log, newest first; filters `action` (exact or `prefix.`), `actor`, `target`, `result`, `since`, `until`, `before_id` |
 
 ### Explorer (`GET /events`)

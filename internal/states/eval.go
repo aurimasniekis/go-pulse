@@ -410,6 +410,9 @@ func (e *Engine) applyEventWith(id string, env *expr.Env, feed func(*window) boo
 			e.evalError(v, err, ts, env)
 			return
 		}
+		if e.trace != nil {
+			e.trace.clear = &c
+		}
 		if c {
 			e.transition(id, false, d.initial, ts, CauseEvent, src)
 			return
@@ -419,6 +422,9 @@ func (e *Engine) applyEventWith(id string, env *expr.Env, feed func(*window) boo
 	if err != nil {
 		e.evalError(v, err, ts, env)
 		return
+	}
+	if e.trace != nil {
+		e.trace.set = &s
 	}
 	if !s {
 		return

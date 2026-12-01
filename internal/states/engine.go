@@ -155,6 +155,8 @@ type Engine struct {
 	bf   *catchup
 	// staging marks a backfill's staging copy of the engine: it evaluates one state and never commits.
 	staging bool
+	// trace, when set (the dry run only), records the results of the clear and set expressions of the event applied.
+	trace *evalTrace
 }
 
 type request struct {
