@@ -4,8 +4,8 @@
 > clarification (§5.7); revision 3 records the operator's decisions on the open questions (§11): the recommended
 > defaults, except **(A)** narrow `state` grants, also on never-expiring tokens (§6.2), **(B)** state changes also
 > published as stored events in `EVENTS` (§5.6), and **(C)** a configurable state count, `PULSE_STATES_MAX` (default
-> 4096), with rescaled totals (§5.5). Nothing here is implemented.
-> **Target:** v0.1.8. **Repositories:** go-pulse (server, UI, docs) and terraform-provider-pulse (resource `pulse_state`).
+> 4096), with rescaled totals (§5.5). States shipped in v0.1.9.
+> **Target:** v0.1.9 (was v0.1.8; shipped in v0.1.9). **Repositories:** go-pulse (server, UI, docs) and terraform-provider-pulse (resource `pulse_state`).
 > **Decision:** ADR-0043 in `docs/DECISIONS.md` (§9.1), a **security-relevant change** (unauthenticated reads on the
 > public listener, never-expiring tokens with `state` grants, state values in `EVENTS`), accepted by the operator on
 > 2026-11-30.

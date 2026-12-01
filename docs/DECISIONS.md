@@ -616,13 +616,13 @@
   publishers; a public count also discloses the event rate on its subjects. Change events add up to
   `PULSE_STATES_MAX` events per second to `EVENTS` in the worst case. Requirements PL-STATE-001..018 in GOAL,
   threats T-30..T-38 in THREAT_MODEL (T-29 updated), obligations in TEST_STRATEGY, tasks S1–S12 in the design.
-  The public read path does not ship before its read-matrix tests pass (S6). v0.1.8's release notes call out this
+  The public read path does not ship before its read-matrix tests pass (S6). v0.1.9's release notes call out this
   change, including that existing `evt.>` subscribers, durables and outbound hooks start receiving
   `evt.pulse.state.changed.*` (up to 86 400 events per day per busy state); Go SDK subscribers receive them only
   once they configure the signing keys (see the amendment below), other readers at once. The change events are accepted at the
   default because a state value derives only from `evt.>` events plus time (T-37). Ticks, TTL sweeps and resets
   flush the pending window with its checkpoint and wait until the engine is caught up, so exactly-once holds. The
-  `_sys.alert.` grant gap (every action allowed) is pre-existing; it is closed by making `_sys.alert.>` subscribe-only (see CHANGELOG, Unreleased).
+  `_sys.alert.` grant gap (every action allowed) is pre-existing; it is closed by making `_sys.alert.>` subscribe-only (see CHANGELOG, 0.1.9).
 - **Amendment (2026-11-30) — change events are signed — security-relevant change (strengthening):**
   - Change events and `_sys.state` notifications are signed by pulsed with an Ed25519 key kept in the key set
     (`keys.enc`: created by `init`, added to an existing install at its next start, encrypted at rest and in backups
