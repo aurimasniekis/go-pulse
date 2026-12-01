@@ -731,8 +731,15 @@ trend job (catches nothing); retrying once.
 
 Decision: keep the bounds of §5.7.5 (p99 < 100 ms) and the median bound (< 50 ms) unchanged, and let the gate measure up
 to twice, each on a fresh engine; it fails only if both attempts break a bound. A real regression shows in every
-attempt (a 2x slowdown puts the median at about 56 ms, over the bound, in both), a noisy neighbour rarely does twice in
-a row. The test always logs median, p99 and max of every attempt. This is not a relaxation of a security requirement.
+attempt (a 2x slowdown puts the median over the bound), a noisy neighbour rarely does twice in a row. The test
+always logs median, p99 and max of every attempt (make test-cost runs with -v, so CI shows them on green runs too).
+
+Measured margin (local, injected 2x slowdown; baseline median 28.7 ms, p99 37.9 ms): attempt 1's median was 51.9 ms,
+3.8% over the 50 ms bound, so the injection measured 1.81x, and the median bound corresponds to 50 / 28.7 = 1.74x of the
+local baseline. So a slowdown up to about 1.74x passes the median bound on attempt 1 and the gate stays green; the p99
+bound (100 ms, 2.6x the baseline p99) does not catch it either. The median bound is
+provisional: revisit it once the CI medians are visible in the green logs, and move it to the CI baseline if the runners
+are slower than this machine. This is not a relaxation of a security requirement.
 Cost: a failing gate takes up to twice as long.
 
 ## 2. Open review items
