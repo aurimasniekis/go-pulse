@@ -419,6 +419,65 @@
           "duplicate"
         ],
         "type": "object"
+      },
+      "StateKey": {
+        "additionalProperties": false,
+        "properties": {
+          "algorithm": {
+            "enum": [
+              "Ed25519"
+            ],
+            "type": "string"
+          },
+          "current": {
+            "description": "pulsed signs new messages with this key; the others verify earlier ones",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "Key ID, as in the kid field of the signature header",
+            "type": "string"
+          },
+          "public_key": {
+            "description": "The raw public key, base64url without padding",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "algorithm",
+          "public_key",
+          "current"
+        ],
+        "type": "object"
+      },
+      "StateKeys": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/v1/StateKeys.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "header": {
+            "description": "The header that carries the signature",
+            "type": "string"
+          },
+          "keys": {
+            "items": {
+              "$ref": "#/components/schemas/StateKey"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "header",
+          "keys"
+        ],
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -429,7 +488,7 @@
     }
   },
   "info": {
-    "description": "Token-authenticated HTTP ingress for tools that cannot speak NATS. Send `Authorization: Bearer pulse_…`.",
+    "description": "Token-authenticated HTTP ingress for tools that cannot speak NATS. Send `Authorization: Bearer pulse_…`. Exceptions that need no token: `GET /health` and `GET /state-keys` (public state signing keys).",
     "title": "Pulse public API",
     "version": "v1"
   },
@@ -809,6 +868,38 @@
         "summary": "Request/reply bridge",
         "tags": [
           "ingest"
+        ]
+      }
+    },
+    "/state-keys": {
+      "get": {
+        "description": "No token is needed: these are public keys. The public keys that verify the signature pulsed puts on every state change event (evt.pulse.state.changed.\u003cname\u003e) and notification (_sys.state.\u003cname\u003e). The signature header is v1;kid=\u003cid\u003e;sig=\u003cbase64url Ed25519 signature\u003e over \"pulse.state.changed.v1\\n\u003csubject\u003e\\n\u003cNats-Msg-Id\u003e\\n\u003chex sha256 of the body\u003e\". Readers should ignore messages on these subjects that do not verify.",
+        "operationId": "public-list-state-keys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StateKeys"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "State change signing keys (public)",
+        "tags": [
+          "states"
         ]
       }
     },

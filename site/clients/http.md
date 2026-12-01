@@ -141,6 +141,12 @@ curl -N -fsS -G https://events.example.com/api/v1/tail \
 
 For complete, gap-free history use replay; the tail is for watching.
 
+## State signing keys
+
+`GET /api/v1/state-keys` returns the public keys that verify the `Pulse-State-Signature` of state change events
+(`header`, `keys[]` with `id`, `algorithm`, `public_key`, `current`; retired keys follow the current one). It needs no
+token and returns public key material only. Keys fetched this way are only as trustworthy as your TLS connection.
+
 ## Limits
 
 | Limit | Value |

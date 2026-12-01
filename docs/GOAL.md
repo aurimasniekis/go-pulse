@@ -237,7 +237,7 @@ Requirement IDs are stable: `PL-<AREA>-NNN`. They are never reused or renumbered
 | PL-ING-004 | **Request bridge.** `POST /api/v1/request/{subject}` does a NATS request with a bounded timeout (max 30 s) and returns the reply. |
 | PL-ING-005 | **HTTP replay.** `GET /api/v1/events?subject=&since=&seq=&limit=` returns events in pages with an opaque cursor. |
 | PL-ING-006 | **SSE tail.** `GET /api/v1/tail?subject=&since=` streams events as SSE with keepalives, honoring `Last-Event-ID`. |
-| PL-ING-007 | **Authorization.** Every token route checks the token grants against the subject. Failures return 403. A bad or missing token returns 401 and feeds the ban detector. Exception: state reads (PL-STATE-007/008), where a request without an `Authorization` header or a valid token without a matching grant gets 404 (an invalid token still gets 401 and feeds bans) and public states need no token (ADR-0043). |
+| PL-ING-007 | **Authorization.** Every token route checks the token grants against the subject. Failures return 403. A bad or missing token returns 401 and feeds the ban detector. Exception: the public state signing keys (ADR-0045) need no token, and state reads (PL-STATE-007/008), where a request without an `Authorization` header or a valid token without a matching grant gets 404 (an invalid token still gets 401 and feeds bans) and public states need no token (ADR-0043). |
 | PL-ING-008 | **Audit.** Token creation, revocation and admin actions are written to the SQLite audit log (PL-AUD-001). |
 
 ### PL-HOOK — Webhooks
