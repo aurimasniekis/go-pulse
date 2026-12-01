@@ -910,8 +910,8 @@ Details the backfill settled while implementing §5.4 and §5.7.4; none relaxes 
   the (capped) start.
 - **Caps.** Message cap: over 200 000 pending, the start is bisected forward (to 1 s) until at most 200 000 remain;
   `complete_from` is the new start and the note names the cap (events skipped since the skip point are still read,
-  as above). Discarded history (the stream's first sequence is not 1 and its first message is later than the start): `complete_from` is that message's time. Subject cap: the newest
-  messages are read in one batch of 1 000; 1 000 with more pending, or the server's "too many results" (over 1 024),
+  as above). Discarded history (the stream's first sequence is not 1 and its first message is later than the
+  start): `complete_from` is that message's time. Subject cap: the newest messages are read in one batch of 1 000; 1 000 with more pending, or the server's "too many results" (over 1 024),
   leaves the state at its initial value with a note, as does a reply the server cuts short at its byte limit. Each
   of these counts in `pulse_state_backfill_partial_total`.
 - **Time cap and failure (§5.7.4 *Failure*).** Each attempt has 60 s, probes and the newest-message read included. An
