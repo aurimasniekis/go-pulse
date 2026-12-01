@@ -34,7 +34,7 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   subscriber, durable consumer or outbound webhook whose filter covers `evt.pulse.state.changed.*` (for example
   `evt.>`) starts receiving these events once a state publishes them**; narrow the filter or turn the state's change
   events off to avoid it. Go SDK subscribers receive them only once given the signing keys. Nobody but pulsed can publish
-  under `evt.pulse.state.>`. The core notification `_sys.state.<name>` is sent for every change as well and is never coalesced.
+  under `evt.pulse.state.>`. The core notification `_sys.state.<name>` is not rate limited either: it is sent after each commit with the latest value (several changes in one commit batch produce one notification).
 - Dashboard: a **States** page under Events (permissions `states.read` and `states.write`). It lists states with
   their value, visibility and error counters and shows the configured limits. A detail view shows the current value,
   the source event, per-window aggregates with partial, overflow and backfilling badges and a copyable `curl` for the

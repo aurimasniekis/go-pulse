@@ -139,7 +139,7 @@ present for `event`. `expires_at` is absent without a TTL or while cleared. `rev
 change. The payload never contains the source event, only what `value` returned.
 
 - **Rate:** at most one change event per state per second. Further changes inside the second are coalesced and the
-  latest value is published when it ends (`revision` shows the gap). The limit does not apply while pulsed drains at shutdown, when queued changes are flushed at once. The `_sys.state.<name>` notification is sent for every committed change and is never coalesced. A busy state therefore produces at most 86 400
+  latest value is published when it ends (`revision` shows the gap). The limit does not apply while pulsed drains at shutdown, when queued changes are flushed at once. The `_sys.state.<name>` notification is not rate limited: it is sent after each commit with the latest value (several changes in one commit batch produce one notification; `revision` shows the gap), best effort. A busy state therefore produces at most 86 400
   change events a day. They count in `pulse_state_change_events_total{result}` and
   `pulse_state_change_events_coalesced_total`.
 - **Delivery:** published after the commit and retried; after a restart or crash the latest value of every state

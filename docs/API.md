@@ -145,7 +145,7 @@ and are signed by pulsed (`Pulse-State-Signature`).
 
 Data: `{name, active, value, since, changed_at, expires_at, cause, seq, revision}`. `cause` is `event`, `tick`, `ttl`, `reset` or
 `backfill`; `seq` (the `EVENTS` sequence of the causing event) only for `event`; `expires_at` is absent without a TTL or
-while cleared; `revision` grows with every committed change. The payload never contains the source event. At most one stored event per state per second in normal operation (later changes are coalesced into the latest value; the limit does not apply while pulsed drains at shutdown, and the `_sys.state.<name>` notification is sent for every change and is never coalesced); the latest change is re-published
+while cleared; `revision` grows with every committed change. The payload never contains the source event. At most one stored event per state per second in normal operation (later changes are coalesced into the latest value; the limit does not apply while pulsed drains at shutdown, and the `_sys.state.<name>` notification is not rate limited: it is sent after each commit with the latest value, so several changes in one commit batch produce one notification); the latest change is re-published
 after a crash. Only pulsed publishes under `evt.pulse.state.>` (HTTP publish and the request bridge answer 403) and
 `_sys.state.>` grants are subscribe-only. Visibility does not apply: whoever may subscribe to a state's change subject
 reads its value, so a state that must stay behind its `state` grant sets `change_events: false`. A breaking payload
