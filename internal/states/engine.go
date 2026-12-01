@@ -68,6 +68,14 @@ type EngineOptions struct {
 	afterMessage func()
 	// beforeSweep, when set, runs at the start of every TTL sweep (tests: publish an event the engine has not seen).
 	beforeSweep func()
+	// backfillMaxMsgs and backfillMaxTime replace the catch-up caps (BackfillMaxMessages, BackfillMaxTime) in tests;
+	// backfillMsg, when set, runs after each message a catch-up applies (tests: slow a catch-up down).
+	backfillMaxMsgs int
+	backfillMaxTime time.Duration
+	backfillMsg     func()
+	// backfillEvent, when set, is told about catch-ups: "start", "restart" (time cap), "cancel", "fallback" and
+	// "handover", with the state's ID.
+	backfillEvent func(kind, id string)
 }
 
 // Status is the engine's state for the admin API and metrics.
@@ -80,6 +88,7 @@ type Status struct {
 	Lag        uint64    // messages matching the cover that are not delivered yet (the filtered consumer's num_pending)
 	Cover      []string  // the shared consumer's filter subjects
 	Wide       bool      // the cover degenerated to evt.>
+	Backfills  int       // backfills pending or running (§5.4, §5.7.4)
 }
 
 // Engine evaluates every enabled state from one ordered consumer on EVENTS (design §5). All evaluation and every
@@ -136,6 +145,13 @@ type Engine struct {
 	memPub      atomic.Int64
 	winMemPub   atomic.Int64
 	tickCount   atomic.Int64 // ticks committed (tests)
+
+	// Backfills (§5.4, §5.7.4): the pending requests by state ID (state_backfills), and the catch-up running in its
+	// own goroutine, if any (at most one at a time).
+	jobs map[string]*bfJob
+	bf   *catchup
+	// staging marks a backfill's staging copy of the engine: it evaluates one state and never commits.
+	staging bool
 }
 
 type request struct {
@@ -247,6 +263,9 @@ func (e *Engine) reset(ctx context.Context, id string, also func(tx *sql.Tx, was
 		if d == nil || v == nil {
 			return ErrNotFound
 		}
+		if e.backfilling(id) {
+			return ErrBackfilling
+		}
 		was := v.active
 		saved, wasDirty, wasChanged := *v, e.dirty[id], e.changed[id]
 		e.transition(id, false, d.initial, e.nowMs(), CauseReset, nil)
@@ -276,6 +295,7 @@ func (e *Engine) Run(ctx context.Context) (err error) {
 				panic(r)
 			}
 			e.log.Warn("states: injected crash", "point", cp.point)
+			e.stopCatchup()
 			e.stopConsumer()
 			e.pub.stop(0)
 			e.failRequests(errCrashed)
@@ -294,19 +314,28 @@ func (e *Engine) Run(ctx context.Context) (err error) {
 	return nil
 }
 
+// failRequests answers every request with err. The running request is also in e.waiting (and requests served
+// earlier in the same pass may be too), so the answers do not block: done holds one answer, and a request answered
+// already keeps its first one.
 func (e *Engine) failRequests(err error) {
+	answer := func(r *request) {
+		select {
+		case r.done <- err:
+		default:
+		}
+	}
 	if e.running != nil {
-		e.running.done <- err
+		answer(e.running)
 		e.running = nil
 	}
 	for _, r := range e.waiting {
-		r.done <- err
+		answer(r)
 	}
 	e.waiting = nil
 	for {
 		select {
 		case r := <-e.reqs:
-			r.done <- err
+			answer(r)
 		default:
 			return
 		}
@@ -316,6 +345,7 @@ func (e *Engine) failRequests(err error) {
 func (e *Engine) shutdown() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	e.stopCatchup()                                             // nothing of it is committed; the request stays and runs again at the next start
 	if err := e.commit(ctx, "commit:events", nil); err != nil { //nolint:contextcheck // the final commit outlives Run's ctx
 		e.log.Warn("states: final commit", "err", err)
 	}
@@ -377,7 +407,9 @@ func (e *Engine) load(ctx context.Context) error {
 			return err
 		}
 		e.committed = e.lastSeq
-		e.backfillAll("checkpoint ahead of the stream")
+		if err := e.backfillAll(ctx, "checkpoint ahead of the stream"); err != nil {
+			return err
+		}
 	} else if st.FirstSeq > 0 && e.lastSeq+1 < st.FirstSeq {
 		// Old events were discarded (max_bytes): continue from the first available sequence, keeping the values.
 		e.log.Info("states: checkpoint is behind the EVENTS stream's first sequence; continuing from it",
@@ -387,6 +419,10 @@ func (e *Engine) load(ctx context.Context) error {
 	e.dirty, e.changed = map[string]bool{}, map[string]bool{}
 	e.wins, e.expiries, e.windowCount, e.winMem = map[string][]*window{}, nil, 0, 0
 	if err := e.loadDefinitions(ctx); err != nil {
+		return err
+	}
+	// Backfills requested before this start (a crash before they finished) resume (§5.4).
+	if err := e.loadJobs(ctx); err != nil {
 		return err
 	}
 	// A definition change committed before this start (pulsed stopped before the engine reloaded) is reconciled here.
@@ -406,12 +442,6 @@ func (e *Engine) writeCheckpoint(ctx context.Context, seq uint64) error {
 	})
 }
 
-// backfillAll is the seam for S5: every enabled state is backfilled from the stream (§5.4, §5.5). Until S5, the
-// values are kept as they are.
-func (e *Engine) backfillAll(reason string) {
-	e.log.Warn("states: values may be stale until backfill is available", "reason", reason)
-}
-
 // step is one iteration of the loop: control requests, at most one message (or an idle wait), the commit when due,
 // the TTL sweep when caught up.
 func (e *Engine) step(ctx context.Context) {
@@ -421,6 +451,7 @@ func (e *Engine) step(ctx context.Context) {
 			e.log.Warn("states: reload definitions", "err", err)
 		}
 	}
+	e.runBackfills(ctx)
 	if e.iter == nil && len(e.cover) > 0 && !e.blocked && !e.o.Now().Before(e.retryAt) {
 		if err := e.startConsumer(ctx); err != nil {
 			e.log.Warn("states: start consumer", "err", err)
@@ -602,7 +633,7 @@ func (e *Engine) setStatus(running bool) {
 	e.winMemPub.Store(e.winMem)
 	e.memPub.Store(e.stateMem)
 	e.status.Store(&Status{Running: running, CaughtUp: e.caughtUp, Checkpoint: e.committed, Processed: e.lastSeq,
-		EngineTime: store.FromMs(e.nowMs()), Lag: e.numPending, Cover: slices.Clone(e.cover), Wide: e.wide})
+		EngineTime: store.FromMs(e.nowMs()), Lag: e.numPending, Cover: slices.Clone(e.cover), Wide: e.wide, Backfills: len(e.jobs)})
 }
 
 // sweep clears set states whose TTL has passed (§5.5), through the commit path. It runs only while caught up, and
@@ -622,7 +653,7 @@ func (e *Engine) sweep(ctx context.Context) {
 	n := 0
 	for _, id := range e.sortedIDs() {
 		v := e.vals[id]
-		if v != nil && e.defs[id].st.Enabled && v.active && v.expiresAt > 0 && v.expiresAt <= now { // disabled states keep their value
+		if v != nil && e.defs[id].st.Enabled && !e.backfilling(id) && v.active && v.expiresAt > 0 && v.expiresAt <= now { // disabled states keep their value; a backfill applies TTL itself
 			e.expire(id, v)
 			n++
 		}

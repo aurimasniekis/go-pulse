@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/aurimasniekis/go-pulse/internal/metrics"
@@ -214,6 +215,10 @@ func (e *Engine) applyReload(ctx context.Context) error {
 		e.reloadDue = true
 		return err
 	}
+	if err := e.loadJobs(ctx); err != nil {
+		e.reloadDue = true
+		return err
+	}
 	if err := e.reconcileInitial(ctx); err != nil {
 		e.snapStale = true // the next successful commit rebuilds it
 		return err
@@ -228,6 +233,9 @@ func (e *Engine) reconcileInitial(ctx context.Context) error {
 	now := e.nowMs()
 	for _, id := range e.sortedIDs() {
 		d, v := e.defs[id], e.vals[id]
+		if e.backfilling(id) {
+			continue // the backfill re-derives it from the new definition
+		}
 		if !v.active && !bytes.Equal(v.value, d.initial) {
 			e.transition(id, false, d.initial, now, CauseBackfill, nil)
 		}
@@ -302,7 +310,8 @@ func (e *Engine) process(seq uint64, ts int64, subject string, mkEnv func() *exp
 	e.newestMs = max(e.newestMs, ts)
 	// The engine's own change events never drive a state, whatever the cover is (§5.6).
 	if !strings.HasPrefix(subject, ChangeEventPrefix) {
-		if ids := e.trie.match(subject); len(ids) > 0 {
+		// A state whose backfill is pending or running is skipped: the backfill applies this event (§5.7.4).
+		if ids := slices.DeleteFunc(e.trie.match(subject), e.backfilling); len(ids) > 0 {
 			slices.SortFunc(ids, func(a, b string) int { return strings.Compare(e.defs[a].st.Name, e.defs[b].st.Name) })
 			env := mkEnv()
 			metrics.StateEvents.Inc()
@@ -319,8 +328,12 @@ func (e *Engine) process(seq uint64, ts int64, subject string, mkEnv func() *exp
 }
 
 func buildEnv(msg jetstream.Msg, md *jetstream.MsgMetadata) *expr.Env {
-	h := msg.Headers()
-	data := msg.Data()
+	return newEnv(msg.Subject(), msg.Headers(), msg.Data(), md.Timestamp, md.Sequence.Stream)
+}
+
+// newEnv is the environment of the event stored as seq under subject at stream time t. The subject, sequence and
+// time must be trusted: the consumer's delivery metadata, or query.StoredMeta for a direct get.
+func newEnv(subject string, h nats.Header, data []byte, t time.Time, seq uint64) *expr.Env {
 	payload, text := expr.ParsePayload(data)
 	headers := make(map[string]string, len(h))
 	for k, vs := range h {
@@ -329,10 +342,10 @@ func buildEnv(msg jetstream.Msg, md *jetstream.MsgMetadata) *expr.Env {
 		}
 	}
 	env := &expr.Env{Event: expr.Event{
-		Subject: msg.Subject(), Tokens: strings.Split(msg.Subject(), "."), Type: h.Get(envelope.HeaderType),
+		Subject: subject, Tokens: strings.Split(subject, "."), Type: h.Get(envelope.HeaderType),
 		Source: h.Get(envelope.HeaderSource), ID: h.Get(envelope.HeaderID), Headers: headers,
 		ContentType: h.Get(envelope.HeaderContentType), Payload: payload, Text: text, Size: int64(len(data)),
-		Time: md.Timestamp.UTC(), Seq: int64(md.Sequence.Stream), Trigger: expr.TriggerEvent, //nolint:gosec // sequences fit int64
+		Time: t.UTC(), Seq: int64(seq), Trigger: expr.TriggerEvent, //nolint:gosec // sequences fit int64
 	}}
 	if t, err := time.Parse(envelope.TimeFormat, h.Get(envelope.HeaderTime)); err == nil {
 		env.CETime = t.UTC()
@@ -354,30 +367,41 @@ func (v *val) stateValue() expr.StateValue {
 
 // applyEvent applies §4.1 to one state: clear wins; set evaluates value and moves the expiry; an evaluation error
 // leaves the state unchanged and is counted.
-func (e *Engine) applyEvent(id string, env *expr.Env) {
+func (e *Engine) applyEvent(id string, env *expr.Env) { e.applyEventWith(id, env, nil, true) }
+
+// applyEventWith is applyEvent for a backfill (§5.7.4): feed selects the windows the event is added to (nil: all),
+// and rules false adds the event to those windows only, without counting it or running clear, set and value (an
+// event whose effect on the value the stored value already holds, while a rebuilt window still needs it).
+func (e *Engine) applyEventWith(id string, env *expr.Env, feed func(*window) bool, rules bool) {
 	d, v := e.defs[id], e.vals[id]
 	if d == nil || v == nil {
 		return
 	}
 	ts := env.Time.UnixMilli()
 	e.markDirty(id)
-	v.matched++
-	// A TTL that passed before this event clears the state first, as the sweeper would have (replays stay identical).
-	if v.active && v.expiresAt > 0 && v.expiresAt <= ts {
-		e.expire(id, v)
-	}
-	if d.compileErr != nil {
-		e.evalError(v, d.compileErr, ts, nil)
+	if rules {
+		v.matched++
+		// A TTL that passed before this event clears the state first, as the sweeper would have (replays stay identical).
+		if v.active && v.expiresAt > 0 && v.expiresAt <= ts {
+			e.expire(id, v)
+		}
+		if d.compileErr != nil {
+			e.evalError(v, d.compileErr, ts, nil)
+			return
+		}
+	} else if d.compileErr != nil {
 		return
 	}
 	env.State, env.Window = v.stateValue(), nil
 	if len(e.wins[id]) > 0 {
 		// Step 0: the windows, so the expressions below see them with this event (§4.1).
 		e.pruneState(id, ts)
-		if !e.addToWindows(id, v, env, ts) {
+		if !e.addToWindows(id, v, env, ts, feed) || !rules {
 			return
 		}
 		env.Window = e.windowViews(id, ts)
+	} else if !rules {
+		return
 	}
 	src := &source{seq: env.Seq, subject: env.Subject, id: env.ID}
 	if d.clear != nil {

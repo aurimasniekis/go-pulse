@@ -88,6 +88,16 @@ type window struct {
 	goneK    map[string]bool
 	pruned   bool
 	dirtyOvf bool
+	// rebuilt marks a window a backfill rebuilt (§5.7.4): the commit replaces its stored buckets and keys with the
+	// content in memory and stores its complete_from and overflow.
+	rebuilt bool
+}
+
+// clone copies the window's content and status for a backfill's staging copy; the copy has no uncommitted changes
+// and is not scheduled.
+func (w *window) clone(d *winDef) *window {
+	return &window{def: d, hash: w.hash, completeFrom: w.completeFrom, overflow: w.overflow, floor: w.floor,
+		buckets: slices.Clone(w.buckets), keys: slices.Clone(w.keys)}
 }
 
 func newWindow(d *winDef, hash string, completeFrom int64) *window {
@@ -121,11 +131,11 @@ func (w *window) partialEnds() int64 {
 }
 
 func (w *window) dirty() bool {
-	return len(w.dirtyB) > 0 || len(w.dirtyK) > 0 || len(w.goneK) > 0 || w.pruned || w.dirtyOvf
+	return len(w.dirtyB) > 0 || len(w.dirtyK) > 0 || len(w.goneK) > 0 || w.pruned || w.dirtyOvf || w.rebuilt
 }
 
 func (w *window) clean() {
-	w.dirtyB, w.dirtyK, w.goneK, w.pruned, w.dirtyOvf = nil, nil, nil, false, false
+	w.dirtyB, w.dirtyK, w.goneK, w.pruned, w.dirtyOvf, w.rebuilt = nil, nil, nil, false, false, false
 }
 
 func (w *window) memBytes() int64 {
@@ -433,13 +443,16 @@ func (e *Engine) windowViews(id string, t int64) map[string]expr.Window {
 // the message scrubbed) and the event is skipped for the state: it is added to no window and no rule runs. Otherwise
 // every window whose where holds adds the event to the bucket of its stream time, with its value and key. It reports
 // whether the event may go on to the rules.
-func (e *Engine) addToWindows(id string, v *val, env *expr.Env, ts int64) bool {
+func (e *Engine) addToWindows(id string, v *val, env *expr.Env, ts int64, feed func(*window) bool) bool {
 	type pending struct {
 		w *window
 		s sample
 	}
 	var adds []pending
 	for _, w := range e.wins[id] {
+		if feed != nil && !feed(w) {
+			continue // a backfill adds the event to this window elsewhere (§5.7.4)
+		}
 		idx := floorDiv(ts, w.def.widthMs)
 		if idx < w.floor {
 			continue // older than the window (§5.7.2)
@@ -539,8 +552,8 @@ func (e *Engine) ticks(ctx context.Context) {
 			continue
 		}
 		w.queued = 0
-		if d := e.defs[x.id]; d == nil || !d.st.Enabled {
-			continue // disabled states are frozen; enabling reloads and reschedules them
+		if d := e.defs[x.id]; d == nil || !d.st.Enabled || e.backfilling(x.id) {
+			continue // disabled states are frozen (enabling reloads and reschedules them); a backfill installs new windows
 		}
 		due[x.id] = true
 	}
@@ -720,6 +733,9 @@ const (
 	sqlPutKey  = `INSERT INTO state_window_keys(state_id, window, key, last_seen) VALUES (?, ?, ?, ?)
 		ON CONFLICT(state_id, window, key) DO UPDATE SET last_seen = excluded.last_seen`
 	sqlPutOverflow = "UPDATE state_windows SET overflow = ? WHERE state_id = ? AND window = ?"
+	sqlDropBuckets = "DELETE FROM state_window_buckets WHERE state_id = ? AND window = ?"
+	sqlDropKeys    = "DELETE FROM state_window_keys WHERE state_id = ? AND window = ?"
+	sqlPutRebuilt  = "UPDATE state_windows SET complete_from = ?, overflow = ? WHERE state_id = ? AND window = ?"
 )
 
 // writeWindows writes the changed windows of the states ids inside the commit transaction. A window is written only
@@ -793,6 +809,26 @@ func (s *winStmts) current(id string, filters []string) (bool, map[string]string
 
 func (w *window) write(s *winStmts, id string) error {
 	name := w.def.name
+	if w.rebuilt {
+		// Replace whatever is stored with the rebuilt content: every bucket and key is written below.
+		if err := s.exec(sqlDropBuckets, id, name); err != nil {
+			return err
+		}
+		if err := s.exec(sqlDropKeys, id, name); err != nil {
+			return err
+		}
+		if err := s.exec(sqlPutRebuilt, w.completeFrom, w.overflow, id, name); err != nil {
+			return err
+		}
+		w.dirtyB, w.dirtyK = make(map[int64]bool, len(w.buckets)), make(map[string]bool, len(w.keys))
+		for _, b := range w.buckets {
+			w.dirtyB[b.idx] = true
+		}
+		for _, k := range w.keys {
+			w.dirtyK[k.key] = true
+		}
+		w.pruned, w.goneK, w.dirtyOvf = false, nil, false
+	}
 	if w.pruned {
 		if err := s.exec(sqlPruneBuckets, id, name, w.floor); err != nil {
 			return err

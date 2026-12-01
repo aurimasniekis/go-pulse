@@ -80,6 +80,19 @@ func (f *efx) openDB(t *testing.T, name string) (*store.DB, *Service) {
 	return db, svc
 }
 
+// settle drops the pending backfill requests, as if every state's backfill had run already. The tests that use it
+// cover live processing from a checkpoint (replay after a crash, ticks, change events); backfills have their own
+// tests (backfill_test.go).
+func settle(t testing.TB, db *store.DB) {
+	t.Helper()
+	if err := db.Write(context.Background(), func(tx *sql.Tx) error {
+		_, err := tx.Exec("DELETE FROM state_backfills")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // startFrom makes the engine of db start at seq instead of the stream's end (first start).
 func startFrom(t *testing.T, db *store.DB, seq uint64) {
 	t.Helper()
@@ -170,6 +183,16 @@ func (f *efx) pub(t *testing.T, subject, data string) uint64 {
 		t.Fatal(err)
 	}
 	return ack.Sequence
+}
+
+// lastSeq returns EVENTS' last sequence.
+func lastSeq(t *testing.T, f *efx) uint64 {
+	t.Helper()
+	s, err := f.js.Stream(context.Background(), streams.Events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s.CachedInfo().State.LastSeq
 }
 
 // caughtUp waits until the engine committed every message up to seq.
@@ -307,7 +330,8 @@ func snapshotValues(t *testing.T, svc *Service) map[string]CurrentValue {
 	out := map[string]CurrentValue{}
 	for _, st := range all {
 		c := st.Current
-		c.PublishedRev = 0 // depends on the publisher's timing, not on evaluation
+		c.PublishedRev = 0         // depends on the publisher's timing, not on evaluation
+		c.BackfillAt = time.Time{} // wall clock
 		out[st.Name] = c
 	}
 	return out
@@ -436,28 +460,41 @@ func TestEngineRestartResumes(t *testing.T) {
 	}
 }
 
-// First start begins after the stream's end; a checkpoint ahead of the stream moves back to its end; a checkpoint
-// behind the first sequence continues from it with the values kept.
+// First start begins after the stream's end (the state's history comes from its backfill, not from a replay); a
+// checkpoint ahead of the stream moves back to its end and backfills every enabled state; a checkpoint behind the
+// first sequence continues from it with the values kept.
 func TestEngineCheckpointAheadAndBehind(t *testing.T) {
 	f := setupEngine(t)
 	car := f.create(t, f.svc, carDef())
 	old := f.pub(t, "evt.car.driving.started", "{}")
 	r := f.run(t, f.svc, EngineOptions{})
-	f.waitFor(t, "first start checkpoint", func() bool { return r.e.Status().Checkpoint == old })
-	if c := get(t, f.svc, car.ID); c.Matched != 0 {
-		t.Fatalf("first start replayed history: %+v", c)
+	f.waitFor(t, "first start backfill", func() bool { return r.e.Status().Backfills == 0 && get(t, f.svc, car.ID).Active })
+	if st := r.e.Status(); st.Checkpoint < old {
+		t.Fatalf("first start checkpoint %d, want at least the stream's end %d", st.Checkpoint, old)
+	}
+	if c := get(t, f.svc, car.ID); c.Matched != 1 || c.SourceSeq != int64(old) || c.cause != CauseBackfill { //nolint:gosec // small
+		t.Fatalf("first start: %+v (%s)", c, c.cause)
 	}
 	_ = r.stop()
 
-	// Ahead: EVENTS restored from an older backup.
-	startFrom(t, f.db, old+1000)
-	r = f.run(t, f.svc, EngineOptions{})
-	if cp := r.e.Status().Checkpoint; cp != old {
-		t.Fatalf("checkpoint ahead: %d, want the stream's last sequence %d", cp, old)
+	// Ahead: EVENTS restored from an older backup. The stored value is stale; the backfill re-derives it.
+	end := lastSeq(t, f)
+	startFrom(t, f.db, end+1000)
+	if err := f.db.Write(context.Background(), func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE state_values SET active = 0, value = '{"driving":false}'`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
+	r = f.run(t, f.svc, EngineOptions{})
+	if cp := r.e.Status().Checkpoint; cp != end {
+		t.Fatalf("checkpoint ahead: %d, want the stream's last sequence %d", cp, end)
+	}
+	f.waitFor(t, "backfill after the checkpoint correction", func() bool { return r.e.Status().Backfills == 0 && get(t, f.svc, car.ID).Active })
+	m := get(t, f.svc, car.ID).Matched
 	s := f.pub(t, "evt.car.driving.started", `{"trip":"after"}`)
 	f.caughtUp(t, r, s)
-	if c := get(t, f.svc, car.ID); c.Matched != 1 || !strings.Contains(string(c.Value), "after") {
+	if c := get(t, f.svc, car.ID); c.Matched != m+1 || !strings.Contains(string(c.Value), "after") {
 		t.Fatalf("after ahead: %+v", c)
 	}
 	_ = r.stop()
@@ -471,10 +508,11 @@ func TestEngineCheckpointAheadAndBehind(t *testing.T) {
 	if err := stream.Purge(context.Background()); err != nil {
 		t.Fatal(err)
 	}
+	m = get(t, f.svc, car.ID).Matched
 	s = f.pub(t, "evt.car.driving.started", `{"trip":"behind"}`)
 	r = f.run(t, f.svc, EngineOptions{})
 	f.caughtUp(t, r, s)
-	if c := get(t, f.svc, car.ID); c.Matched != 2 || !c.Active || !strings.Contains(string(c.Value), "behind") {
+	if c := get(t, f.svc, car.ID); c.Matched != m+1 || !c.Active || !strings.Contains(string(c.Value), "behind") {
 		t.Fatalf("after behind: %+v", c)
 	}
 }
@@ -704,6 +742,7 @@ func TestEngineSkipsOwnChangeEvents(t *testing.T) {
 func TestEngineChangeEventsAfterCrash(t *testing.T) {
 	f := setupEngine(t)
 	car := f.create(t, f.svc, carDef())
+	settle(t, f.db)
 	subject := "evt.pulse.state.changed.car.driving"
 
 	var armed atomic.Bool
