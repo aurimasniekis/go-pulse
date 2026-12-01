@@ -34,7 +34,8 @@ const (
 	UsersRead      Permission = "users.read"      // users, sessions, identities, invitations
 	UsersManage    Permission = "users.manage"    // create/update/delete users, invitations, reset links, sessions, links
 	AuthSettings   Permission = "auth.settings"   // SSO providers, mappings, test logins, SSO-only enforcement
-	StatesRead     Permission = "states.read"     // states and the public keys that verify state change events
+	StatesRead     Permission = "states.read"     // states, their values, the dry run and the public keys that verify state change events
+	StatesWrite    Permission = "states.write"    // create/update/delete states, reset and backfill them
 )
 
 // Pseudo-permissions for operations that are not role-gated.
@@ -50,7 +51,7 @@ const (
 var (
 	viewer   = []Permission{DashboardRead, EventsRead, ClientsRead, WebhooksRead, SecurityRead, AlertsRead, BackupsRead, SystemRead, StatesRead}
 	auditor  = append(slices.Clone(viewer), AuditRead, UsersRead)
-	operator = append(slices.Clone(viewer), AuditRead, EventsPublish, StreamsWrite, ClientsWrite, WebhooksWrite, SecurityWrite, AlertsWrite, BackupsRun)
+	operator = append(slices.Clone(viewer), AuditRead, EventsPublish, StreamsWrite, ClientsWrite, WebhooksWrite, SecurityWrite, AlertsWrite, BackupsRun, StatesWrite)
 	admin    = append(slices.Clone(operator), BackupsRestore, UsersRead, UsersManage, AuthSettings)
 	matrix   = map[string][]Permission{users.RoleAdministrator: admin, users.RoleOperator: operator, users.RoleAuditor: auditor, users.RoleViewer: viewer}
 )

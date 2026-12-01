@@ -65,6 +65,7 @@ export type Perm =
   | 'users.manage'
   | 'auth.settings'
   | 'states.read'
+  | 'states.write'
 
 export function hasPerm(me: Me | null | undefined, perm: Perm): boolean {
   return !!me && !me.mfa_pending && !me.must_enroll && me.permissions.includes(perm)

@@ -65,7 +65,7 @@ func TestProgramBudget(t *testing.T) {
 	}
 	// Windows count: their expressions are programs too.
 	w := budgetDef("w", "true")
-	w.Windows = []Window{{Name: "x", DurationSeconds: 60, Where: big, Value: big, Key: "'k'"}}
+	w.Windows = []Window{{Name: "x", DurationSeconds: 60, Where: big, Value: "(" + big + ") ? 1 : 0", Key: "'k'"}}
 	if _, err := s.Create(ctx, w, admin); !errors.Is(err, ErrLimit) {
 		t.Fatalf("window programs: %v", err)
 	}

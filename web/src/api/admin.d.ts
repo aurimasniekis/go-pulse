@@ -1360,6 +1360,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/states": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List states
+         * @description States ordered by name, one page at a time (default 100, at most 500), with their committed values and the configured limits.
+         */
+        get: operations["list-states"];
+        put?: never;
+        /**
+         * Create a state
+         * @description Creates a state, cleared at its initial value, and backfills it from history (unless backfill is none). Making it public needs recent authentication. 422 carries the compiler's message for an invalid expression or limit; 409 means the name is taken.
+         */
+        post: operations["create-state"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/states/keys": {
         parameters: {
             query?: never;
@@ -1374,6 +1398,94 @@ export interface paths {
         get: operations["list-state-keys"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/states/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Dry-run an unsaved definition
+         * @description Evaluates the definition in memory against a sample event, or against the newest events matching its filters (up to 20, read from EVENTS under the explorer's budgets and shown only to callers who may read events), from a cleared state. Returns what clear, set and value evaluated to per event, the windows after each event and a simulated tick when the newest event leaves each window. Nothing is stored, published or audited. 429 (with Retry-After) while two dry runs are already in progress.
+         */
+        post: operations["test-state"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/states/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a state
+         * @description The definition, the committed value with its source event and error counters, whether a backfill is pending or running (backfilling, current.backfill_note) and the aggregates of each window with partial, complete_from and overflow.
+         */
+        get: operations["get-state"];
+        /**
+         * Replace a state's definition
+         * @description Replaces the definition if version is the stored one (412 otherwise). A change to what the value derives from re-derives it from history per the backfill mode. Making a state public, or changing its visibility, needs recent authentication.
+         */
+        put: operations["update-state"];
+        post?: never;
+        /**
+         * Delete a state
+         * @description Deletes the state with its value and windows. confirm must repeat its name.
+         */
+        delete: operations["delete-state"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/states/{id}/backfill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Re-derive a state from history
+         * @description Records a backfill request; the engine runs it in the background (the state reads backfilling: true until it has finished) and keeps serving the value it had. A disabled state is refused (422).
+         */
+        post: operations["backfill-state"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/states/{id}/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reset a state to its initial value
+         * @description Clears the state now, through the engine's commit path (after it has caught up). 409 while the state is being backfilled.
+         */
+        post: operations["reset-state"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1864,6 +1976,41 @@ export interface components {
             group_value: string;
             /** @enum {string} */
             role: "administrator" | "operator" | "auditor" | "viewer";
+        };
+        AdminState: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/AdminState.json
+             */
+            readonly $schema?: string;
+            backfill: string;
+            /** Format: int64 */
+            backfill_seconds: number;
+            backfilling: boolean;
+            change_events: boolean;
+            clear: string;
+            /** Format: date-time */
+            created_at: string;
+            current: components["schemas"]["CurrentValue"];
+            description: string;
+            enabled: boolean;
+            filters: string[];
+            id: string;
+            initial: unknown;
+            name: string;
+            public_times: boolean;
+            set: string;
+            /** Format: int64 */
+            ttl_seconds: number;
+            /** Format: date-time */
+            updated_at: string;
+            value: string;
+            /** Format: int64 */
+            version: number;
+            visibility: string;
+            window_status?: components["schemas"]["WindowInfo"][];
+            windows: components["schemas"]["Window"][];
         };
         AlertHistoryEntry: {
             /** Format: int64 */
@@ -2518,6 +2665,34 @@ export interface components {
             mfa_required?: boolean;
             roles: string[];
         };
+        CurrentValue: {
+            active: boolean;
+            /** Format: date-time */
+            backfill_at?: string;
+            backfill_note?: string;
+            /** Format: date-time */
+            changed_at?: string;
+            /** Format: int64 */
+            errors: number;
+            /** Format: date-time */
+            expires_at?: string;
+            last_error?: string;
+            /** Format: date-time */
+            last_error_at?: string;
+            /** Format: int64 */
+            matched: number;
+            /** Format: int64 */
+            published_rev: number;
+            /** Format: int64 */
+            revision: number;
+            /** Format: date-time */
+            since?: string;
+            source_event_id?: string;
+            /** Format: int64 */
+            source_seq?: number;
+            source_subject?: string;
+            value: unknown;
+        };
         Delivery: {
             /**
              * Format: uri
@@ -2544,6 +2719,32 @@ export interface components {
             subject: string;
             /** Format: date-time */
             time: string;
+        };
+        DryStep: {
+            active: boolean;
+            changed: boolean;
+            clear?: boolean;
+            error?: string;
+            event_id?: string;
+            outcome: string;
+            /** Format: int64 */
+            seq?: number;
+            set?: boolean;
+            subject: string;
+            /** Format: date-time */
+            time: string;
+            value: unknown;
+            windows: components["schemas"]["WindowView"][];
+        };
+        DryTick: {
+            active: boolean;
+            /** Format: date-time */
+            at: string;
+            changed: boolean;
+            error?: string;
+            value: unknown;
+            window: string;
+            windows: components["schemas"]["WindowView"][];
         };
         EdgeInfo: {
             /** @description Authenticated Origin Pulls required */
@@ -3704,6 +3905,55 @@ export interface components {
             listener: string;
             user_agent: string;
         };
+        StateBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/StateBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * @description How history seeds the value on create and change (default last)
+             * @enum {string}
+             */
+            backfill?: "last" | "replay" | "none";
+            /**
+             * Format: int64
+             * @description Replay range for backfill replay, 60 s to 7 d
+             */
+            backfill_seconds?: number;
+            /** @description Publish every change as evt.pulse.state.changed.<name> (default true) */
+            change_events?: boolean;
+            /** @description Expression (bool): the event clears the state; clear wins over set. Empty: events never clear it */
+            clear?: string;
+            description?: string;
+            /** @description Evaluate the state (default true); a disabled state keeps its value */
+            enabled?: boolean;
+            /** @description 1 to 8 subject filters under evt. (never inside evt.pulse.state.) */
+            filters: string[];
+            /** @description The value reported while the state is cleared (any JSON value; default null) */
+            initial?: unknown;
+            /** @description 1–4 dot-separated tokens of [a-z0-9_-]; the first token is never pulse */
+            name: string;
+            /** @description Public responses include since, changed_at and expires_at */
+            public_times?: boolean;
+            /** @description Expression (bool): the event sets the state. Empty means true */
+            set?: string;
+            /**
+             * Format: int64
+             * @description Clear the state this long after the event that set it; 0 for never
+             */
+            ttl_seconds?: number;
+            /** @description Expression: the value while set. Empty means null */
+            value?: string;
+            /**
+             * @description public needs PULSE_STATES_PUBLIC and recent authentication
+             * @enum {string}
+             */
+            visibility?: "protected" | "public";
+            /** @description Up to 4 sliding aggregates the expressions can read */
+            windows?: components["schemas"]["Window"][];
+        };
         StateKey: {
             /** @enum {string} */
             algorithm: "Ed25519";
@@ -3724,6 +3974,145 @@ export interface components {
             /** @description The header that carries the signature */
             header: string;
             keys: components["schemas"]["StateKey"][];
+        };
+        StateLimits: {
+            /**
+             * Format: int64
+             * @description PULSE_STATES_MAX
+             */
+            max_states: number;
+            /**
+             * Format: int64
+             * @description PULSE_STATES_MAX_WINDOWS
+             */
+            max_windows: number;
+            /** @description PULSE_STATES_PUBLIC: public states may be created and are served without a token */
+            public: boolean;
+            /**
+             * Format: int64
+             * @description States defined
+             */
+            states: number;
+            /**
+             * Format: int64
+             * @description Windows defined, in all states
+             */
+            windows: number;
+        };
+        StateTestEvent: {
+            content_type?: string;
+            /** @description The body as published: JSON text or plain text (at most 256 KiB) */
+            data?: string;
+            /** @description Other headers (at most 32) */
+            headers?: {
+                [key: string]: string;
+            };
+            id?: string;
+            source?: string;
+            /** @description A concrete subject under evt. */
+            subject: string;
+            /**
+             * Format: date-time
+             * @description Stream time of the event (default now)
+             */
+            time?: string;
+            type?: string;
+        };
+        StateTestInput: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/StateTestInput.json
+             */
+            readonly $schema?: string;
+            definition: components["schemas"]["StateBody"];
+            /** @description Evaluate this sample. Without it the newest events matching the filters are read from EVENTS (needs events.read) */
+            event?: components["schemas"]["StateTestEvent"];
+            /**
+             * Format: int64
+             * @description Latest events to evaluate (default and maximum 20)
+             */
+            limit?: number;
+        };
+        StateTestResult: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/StateTestResult.json
+             */
+            readonly $schema?: string;
+            read_partial: boolean;
+            /** @enum {string} */
+            source: "sample" | "latest";
+            steps: components["schemas"]["DryStep"][];
+            ticks: components["schemas"]["DryTick"][];
+            truncated: boolean;
+        };
+        StateUpdateBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/StateUpdateBody.json
+             */
+            readonly $schema?: string;
+            /**
+             * @description How history seeds the value on create and change (default last)
+             * @enum {string}
+             */
+            backfill?: "last" | "replay" | "none";
+            /**
+             * Format: int64
+             * @description Replay range for backfill replay, 60 s to 7 d
+             */
+            backfill_seconds?: number;
+            /** @description Publish every change as evt.pulse.state.changed.<name> (default true) */
+            change_events?: boolean;
+            /** @description Expression (bool): the event clears the state; clear wins over set. Empty: events never clear it */
+            clear?: string;
+            description?: string;
+            /** @description Evaluate the state (default true); a disabled state keeps its value */
+            enabled?: boolean;
+            /** @description 1 to 8 subject filters under evt. (never inside evt.pulse.state.) */
+            filters: string[];
+            /** @description The value reported while the state is cleared (any JSON value; default null) */
+            initial?: unknown;
+            /** @description 1–4 dot-separated tokens of [a-z0-9_-]; the first token is never pulse */
+            name: string;
+            /** @description Public responses include since, changed_at and expires_at */
+            public_times?: boolean;
+            /** @description Expression (bool): the event sets the state. Empty means true */
+            set?: string;
+            /**
+             * Format: int64
+             * @description Clear the state this long after the event that set it; 0 for never
+             */
+            ttl_seconds?: number;
+            /** @description Expression: the value while set. Empty means null */
+            value?: string;
+            /**
+             * Format: int64
+             * @description The version you read; a different stored version answers 412
+             */
+            version: number;
+            /**
+             * @description public needs PULSE_STATES_PUBLIC and recent authentication
+             * @enum {string}
+             */
+            visibility?: "protected" | "public";
+            /** @description Up to 4 sliding aggregates the expressions can read */
+            windows?: components["schemas"]["Window"][];
+        };
+        StatesPage: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/StatesPage.json
+             */
+            readonly $schema?: string;
+            limits: components["schemas"]["StateLimits"];
+            /** @description Pass as cursor for the next page; absent on the last */
+            next?: string;
+            states: components["schemas"]["AdminState"][];
         };
         StreamDTO: {
             /**
@@ -4067,6 +4456,55 @@ export interface components {
             roles: string[];
             /** Format: int64 */
             version: number;
+        };
+        Window: {
+            /** Format: int64 */
+            duration_seconds: number;
+            key?: string;
+            name: string;
+            value?: string;
+            where?: string;
+        };
+        WindowInfo: {
+            /** Format: double */
+            avg: number | null;
+            /** Format: date-time */
+            complete_from?: string;
+            /** Format: int64 */
+            count: number;
+            /** Format: int64 */
+            distinct: number;
+            /** Format: int64 */
+            duration_seconds: number;
+            live: boolean;
+            /** Format: double */
+            max: number | null;
+            /** Format: double */
+            min: number | null;
+            name: string;
+            /** Format: int64 */
+            overflow: number;
+            partial: boolean;
+            /** Format: double */
+            sum: number;
+        };
+        WindowView: {
+            /** Format: double */
+            avg: number | null;
+            /** Format: int64 */
+            count: number;
+            /** Format: int64 */
+            distinct: number;
+            /** Format: int64 */
+            duration_seconds: number;
+            /** Format: double */
+            max: number | null;
+            /** Format: double */
+            min: number | null;
+            name: string;
+            partial: boolean;
+            /** Format: double */
+            sum: number;
         };
     };
     responses: never;
@@ -7263,6 +7701,72 @@ export interface operations {
             };
         };
     };
+    "list-states": {
+        parameters: {
+            query?: {
+                /** @description From the previous page's next */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatesPage"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "create-state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StateBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminState"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "list-state-keys": {
         parameters: {
             query?: never;
@@ -7279,6 +7783,199 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StateKeys"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "test-state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StateTestInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StateTestResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminState"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "update-state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StateUpdateBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminState"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "delete-state": {
+        parameters: {
+            query?: {
+                /** @description Must repeat the state's name */
+                confirm?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "backfill-state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminState"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "reset-state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminState"];
                 };
             };
             /** @description Error */

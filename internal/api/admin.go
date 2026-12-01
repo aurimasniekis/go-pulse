@@ -26,6 +26,7 @@ import (
 	"github.com/aurimasniekis/go-pulse/internal/outbound"
 	"github.com/aurimasniekis/go-pulse/internal/query"
 	"github.com/aurimasniekis/go-pulse/internal/rollup"
+	"github.com/aurimasniekis/go-pulse/internal/states"
 	"github.com/aurimasniekis/go-pulse/internal/store"
 	"github.com/aurimasniekis/go-pulse/internal/sysapi"
 	"github.com/aurimasniekis/go-pulse/internal/tail"
@@ -71,6 +72,8 @@ type Deps struct {
 	StateKeys []statesig.Key
 	// States answers the public state reads (the engine's committed snapshot); nil serves every read as missing.
 	States StateReader
+	// StateSvc is the States definitions store behind the admin /states operations (nil: they answer 503).
+	StateSvc *states.Service
 	// StatesPublic is PULSE_STATES_PUBLIC: states marked public are readable without a token. Off, they are served as
 	// protected. Read once, when the public API is built.
 	StatesPublic bool
@@ -189,6 +192,7 @@ func NewAdminAPI(mux *http.ServeMux, d *Deps) huma.API {
 	registerConfig(api, d)
 	registerConnections(api, d)
 	registerStates(api, d)
+	registerStateAdmin(api, d)
 	return api
 }
 

@@ -427,8 +427,11 @@ func TestNonFiniteBuckets(t *testing.T) {
 	ctx := context.Background()
 	s, db := newSvc(t, defaults)
 	in := def("nf")
-	in.Windows = []Window{{Name: "x", DurationSeconds: 600, Key: "k"}}
-	st, _ := s.Create(ctx, in, admin)
+	in.Windows = []Window{{Name: "x", DurationSeconds: 600, Key: "'k'"}}
+	st, err := s.Create(ctx, in, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
 	f := func(v float64) *float64 { return &v }
 	add := func(b Bucket) error {
 		return db.Write(ctx, func(tx *sql.Tx) error { return AddToBucket(ctx, tx, st.ID, "x", b) })
@@ -467,13 +470,13 @@ func TestWindowCompleteFromPending(t *testing.T) {
 	ctx := context.Background()
 	s, _ := newSvc(t, defaults)
 	in := def("cf")
-	in.Windows = []Window{{Name: "x", DurationSeconds: 600, Key: "k"}}
+	in.Windows = []Window{{Name: "x", DurationSeconds: 600, Key: "'k'"}}
 	st, _ := s.Create(ctx, in, admin)
 	ws, err := s.Windows(ctx, st.ID)
 	if err != nil || len(ws) != 1 || ws[0].CompleteFrom != CompleteFromPending || !ws[0].Pending() {
 		t.Fatalf("%+v %v", ws, err)
 	}
-	in.Windows = append(in.Windows, Window{Name: "y", DurationSeconds: 600, Key: "k"})
+	in.Windows = append(in.Windows, Window{Name: "y", DurationSeconds: 600, Key: "'k'"})
 	in.Version = st.Version
 	st, err = s.Update(ctx, st.ID, in, admin)
 	if err != nil {
@@ -488,7 +491,7 @@ func TestBuckets(t *testing.T) {
 	ctx := context.Background()
 	s, db := newSvc(t, defaults)
 	in := def("w")
-	in.Windows = []Window{{Name: "x", DurationSeconds: 600, Key: "k"}}
+	in.Windows = []Window{{Name: "x", DurationSeconds: 600, Key: "'k'"}}
 	st, _ := s.Create(ctx, in, admin)
 	w := func(fn func(tx *sql.Tx) error) {
 		t.Helper()

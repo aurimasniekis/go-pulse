@@ -155,6 +155,11 @@ type Engine struct {
 	bf   *catchup
 	// staging marks a backfill's staging copy of the engine: it evaluates one state and never commits.
 	staging bool
+	// dry marks the engine of a dry run (DryRun): it counts no evaluation error metric. Unlike staging it is not a
+	// backfill, whose errors are real.
+	dry bool
+	// trace, when set (the dry run only), records the results of the clear and set expressions of the event applied.
+	trace *evalTrace
 }
 
 type request struct {
