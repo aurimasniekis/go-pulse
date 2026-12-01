@@ -62,6 +62,7 @@ func newWfx(t testing.TB, defs ...Input) *wfx {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	settle(t, db) // no NATS here: the windows start empty and pending, as before a backfill
 	f.e = f.engine()
 	return f
 }

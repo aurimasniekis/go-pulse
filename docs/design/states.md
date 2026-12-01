@@ -170,6 +170,10 @@ Buckets and keys that fell out of their window are deleted in the commit that mo
 at most 61 bucket rows and 256 key rows: ≤ 1 024 windows (the default `PULSE_STATES_MAX_WINDOWS`, §5.5) × ~320 rows in
 the worst case, about 28 MiB in SQLite and in RAM.
 
+Migration `0014_state_backfills.sql` (S5) adds `state_backfills`, the pending backfill requests that commit with the
+definition change that causes them, and `state_values.backfill_note`/`backfill_at`, the outcome of the last backfill
+(§5.10).
+
 No retention job is needed: rows go with their state, and expired buckets are pruned in the normal commit. `last_error` holds the expr-lang message with runtime values
 stripped (it may quote the expression, never the payload).
 
@@ -796,16 +800,17 @@ Details the engine settled while implementing §5.1–§5.6; none relaxes a requ
 - **Republishing without duplicates:** before republishing a state whose `published_rev < revision` at start, the
   engine reads the last stored message on its change subject; if its `Nats-Msg-Id` is that revision's, the event is
   already stored and only the record is written. This also holds after JetStream's 2-minute de-duplication window.
-- **Definition changes before S5:** a cleared state whose `initial` changed reports the new initial value through the
-  engine's commit (cause `backfill`); the S5 backfill replaces this with a real re-derivation.
+- **Definition changes before S5:** a cleared state whose `initial` changed reported the new initial value through the
+  engine's commit (cause `backfill`). Since S5 an initial change requests a backfill (§5.10); the reconciliation
+  remains only for states without one (disabled states).
 - **`last_error`:** the first line of the message, quoted strings replaced by `"…"`, and every string or number of the
   event's payload, headers and previous value removed (expr-lang prints some runtime values unquoted).
 - **Reserved subjects:** the dashboard's admin publish refuses `evt.pulse.state.>` too (403), like HTTP publish and
   the request bridge. Grant checks run on create and update, not when NATS permissions are generated, so a grant
   stored before the reservation cannot block the account push; the fixed deny makes it inert.
-- **Seam left for S5:** "checkpoint ahead of the stream" and definition changes call the backfill seam, which only
-  logs until S5; until then a new or rebuilt window starts empty with `complete_from = -1` (`partial`) and fills
-  from live events.
+- **Seam left for S5:** "checkpoint ahead of the stream" and definition changes called a backfill seam that only
+  logged; a new or rebuilt window started empty with `complete_from = -1` (`partial`) and filled from live events.
+  S5 implements both (§5.10).
 
 ### 5.9 Window implementation notes (S4W)
 
@@ -856,6 +861,89 @@ Details the windows settled while implementing §5.7.1–§5.7.3; none relaxes a
   one whose expressions are all near the node cap (up to 15 programs per state), so the documented worst case at 4 096
   states is too low for such definitions. Recorded as open review item R-07; nothing changes in the limits until it is
   decided.
+
+### 5.10 Backfill implementation notes (S5)
+
+Details the backfill settled while implementing §5.4 and §5.7.4; none relaxes a requirement.
+
+- **A persistent request.** A pending backfill is a row of `state_backfills` (migration 0014: `gen`, `rederive`,
+  `skip_from`, `skip_from_ms`, `reason`, `requested_at`), written in the transaction that creates, enables or changes
+  the state (and by the admin backfill, and by the engine when its checkpoint is ahead of `EVENTS`). The engine deletes
+  it in the commit that installs the result, only at the generation it ran for. A crash in between leaves the row:
+  the next start resumes the backfill, and meanwhile the state reads `backfilling: true` and keeps serving the value
+  it had before (`initial` for a new state); it is never left silently at a stale or initial value. A repeated save
+  renews the row (`gen + 1`, re-deriving if either request does) and cancels a running catch-up.
+- **What requests what.** Create (unless `backfill: none` without windows) and enable re-derive the value. A change
+  to the filters, `set`, `clear`, `value`, `initial`, `ttl_seconds`, `backfill` or `backfill_seconds` re-derives it
+  too (with `none` the state goes back to its initial value). A change to the windows alone rebuilds the replaced
+  windows and leaves the value to the rules. The admin backfill re-derives the value (windows are kept). Name,
+  description, visibility, `public_times` and `change_events` request nothing. Disabled states are frozen: they get
+  no request, and enabling them requests one.
+- **Skip point.** When the engine first sees a request it commits its pending window and records `skip_from` = its
+  checkpoint (written at once): the stored value holds every event up to it. From then on the live engine skips the
+  state: no events, ticks or TTL sweeps; a reset answers `ErrBackfilling`. A renewed request keeps its skip point,
+  so events skipped before a re-save or a restart are not lost.
+- **Two paths.** Without a history range (no window to rebuild, not `replay`) the loop does it alone (§5.4): commit
+  the pending window (checkpoint C), reset to `initial` when re-deriving, apply the newest message of each subject up
+  to C (`last`) in sequence order, commit. Only when kept windows need events the live engine skipped before a
+  restart does it read them as a catch-up instead. Everything else is a catch-up (§5.7.4) in its own goroutine, one
+  at a time, oldest request first; the loop runs the others (within 100 ms per step) meanwhile.
+- **Hand-over (exactly once).** The catch-up applies only sequences the live engine has processed; a message past
+  that position is held. When it has nothing left below the position, it asks the loop for the hand-over: the loop
+  commits its pending window (checkpoint H), reads the catch-up consumer on to H (the held message is applied if it
+  is ≤ H; done when the next delivered message is past H, or when the consumer reports nothing undelivered and every
+  delivered message seen), installs the staging copy and commits it with the request deleted, in one transaction.
+  The live engine then applies H + 1 onwards to the state. So every sequence reaches the state once: up to H from the
+  staging copy, after it from the live engine. The loop reads for at most 5 s; past that it hands back (what it
+  applied is ≤ H, so it stays valid) and the catch-up retries.
+- **Per event of a catch-up.** Windows being rebuilt take every event of the range; kept windows already hold
+  everything up to the skip point and take only later events; the rules run on every event when the value is
+  re-derived with `last` or `replay`, otherwise (window-only changes, `none`) only after the skip point. With `last`
+  and a range, the newest message of each subject *before* the range is applied first, with the rules only, then the
+  range in full (§5.4).
+- **Range and start.** The read starts at engine time − the longest of the rebuilt windows and, for `replay`, the
+  replay range (`backfill_seconds`; 0 = the longest window, or 24 h). A short-lived probe consumer gives the first
+  sequence at that time (its info reports one less as delivered) and its `num_pending`. When the rules run only after
+  the skip point or a window is kept, and events the live engine skipped are older than the start (a long backlog, or
+  the message cap below moved the start past them), the read starts at `skip_from + 1` instead, without the cap:
+  the live engine would have read them anyway, and none of them may be lost. Rebuilt windows keep `complete_from` at
+  the (capped) start.
+- **Caps.** Message cap: over 200 000 pending, the start is bisected forward (to 1 s) until at most 200 000 remain;
+  `complete_from` is the new start and the note names the cap (events skipped since the skip point are still read,
+  as above). Discarded history (the stream's first sequence is not 1 and its first message is later than the
+  start): `complete_from` is that message's time. Subject cap: the newest messages are read in one batch of 1 000; 1 000 with more pending, or the server's "too many results" (over 1 024),
+  leaves the state at its initial value with a note, as does a reply the server cuts short at its byte limit. Each
+  of these counts in `pulse_state_backfill_partial_total`.
+- **Time cap and failure (§5.7.4 *Failure*).** Each attempt has 60 s, probes and the newest-message read included. An
+  overrun abandons it (nothing committed) and restarts with the start moved halfway to engine time, at most 3 times.
+  After that the backfill fails: the state is caught up with only the events the live engine skipped since the skip
+  point (read from `skip_from + 1`, without a cap: the live engine would have read them anyway), so no event is lost;
+  rebuilt windows hold those events and are `partial` from the skip point's stream time; a value to re-derive starts
+  from `initial` (`last` first applies the newest messages up to the skip point). The note says so and
+  `pulse_state_backfill_failures_total` counts it; saving the definition again retries. "complete_from = the start of
+  the last attempt's span" could not be honoured: that attempt never reached the checkpoint, so committing its data
+  would skip events or need an unbounded read, and the windows report where their data actually starts instead.
+- **Window-only changes re-evaluate once.** When windows were rebuilt but the value was not re-derived, the hand-over
+  evaluates `value` once like a decay tick at engine time (`trigger == 'tick'`, §4.1), so a value reading a rebuilt
+  window does not wait for the next event; reducer guards keep counters intact.
+- **TTL.** Each backfilled event applies TTL as live processing does (§5.8). At the hand-over an expiry before the
+  newest processed stream time clears the state at its `expires_at`; a later one is the sweeper's, with the same
+  result.
+- **Values and revisions.** The installed value gets one revision (cause `backfill`) when `active` or `value`
+  differs from before, and is announced like any change; otherwise the revision stays. `state_values.backfill_note`
+  and `backfill_at` record the outcome of the last backfill ('' when complete); the admin API exposes them with
+  `backfilling` (S7).
+- **Trusted metadata.** The newest-message read uses the stored subject, sequence and time the server appended to the
+  direct-get reply (`query.StoredMeta`) and strips the read headers before evaluation; a publisher's `Nats-Subject`
+  header changes nothing.
+- **One consumer, bounded cost.** Probes are created and deleted one at a time, and a catch-up deletes its ordered
+  consumer when it ends; the next catch-up starts only after the previous goroutine has ended. A catch-up compiles its
+  own copy of the state's programs (a program belongs to one evaluator, an evaluator to one goroutine): one state's
+  programs while it runs, within the per-state bound of R-07.
+- **First start.** A state created before the engine's first start is backfilled from history like any new state;
+  the consumer itself still starts after the stream's end (§5.5).
+- **Fix found on the way:** when a request run on the loop crashed (injected crashes), the engine answered it twice and
+  could block at shutdown; answers are now non-blocking.
 
 ## 6. Read API (public listener)
 

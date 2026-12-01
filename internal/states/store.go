@@ -34,6 +34,8 @@ var (
 	ErrLimit    = errors.New("limit reached")
 	ErrConflict = errors.New("state name already in use")
 	ErrVersion  = errors.New("state was changed by someone else")
+	// ErrBackfilling is returned by a reset while the state's backfill runs: the backfill would replace the reset.
+	ErrBackfilling = errors.New("the state is being backfilled; try again when the backfill has finished")
 )
 
 // Visibility values.
@@ -132,7 +134,10 @@ type State struct {
 	Version         int             `json:"version"`
 	CreatedAt       time.Time       `json:"created_at"`
 	UpdatedAt       time.Time       `json:"updated_at"`
-	Current         CurrentValue    `json:"current"`
+	// Backfilling is true while a backfill of the state is pending or running (§5.4, §5.7.4): the live engine skips
+	// the state, and reads serve the value it had before.
+	Backfilling bool         `json:"backfilling"`
+	Current     CurrentValue `json:"current"`
 }
 
 // CurrentValue is a state's committed value and counters (state_values).
@@ -151,7 +156,11 @@ type CurrentValue struct {
 	LastErrorAt   time.Time       `json:"last_error_at,omitzero"`
 	Revision      int64           `json:"revision"`
 	PublishedRev  int64           `json:"published_rev"`
-	cause         string          // the cause of the last change (event, ttl, reset, …), for a republished change event
+	// BackfillNote says why the last backfill was partial or failed ('' when it was complete); BackfillAt is when it
+	// was committed.
+	BackfillNote string    `json:"backfill_note,omitempty"`
+	BackfillAt   time.Time `json:"backfill_at,omitzero"`
+	cause        string    // the cause of the last change (event, ttl, reset, …), for a republished change event
 }
 
 // Limits are the operator's caps (PULSE_STATES_MAX, PULSE_STATES_MAX_WINDOWS, PULSE_STATES_MAX_PROGRAM_BYTES,
@@ -461,7 +470,8 @@ func boolInt(b bool) int {
 const stateCols = "s.id, s.name, s.description, s.filters, s.set_expr, s.clear_expr, s.value_expr, s.initial, s.ttl_seconds, s.visibility, " +
 	"s.public_times, s.windows, s.backfill, s.backfill_seconds, s.change_events, s.enabled, s.version, s.created_at, s.updated_at, " +
 	"v.active, v.value, v.since, v.changed_at, v.expires_at, v.source_seq, v.source_subject, v.source_event_id, v.matched, v.errors, " +
-	"v.last_error, v.last_error_at, v.revision, v.published_rev, v.cause"
+	"v.last_error, v.last_error_at, v.revision, v.published_rev, v.cause, v.backfill_note, v.backfill_at, " +
+	"EXISTS(SELECT 1 FROM state_backfills b WHERE b.state_id = s.id)"
 
 const stateFrom = " FROM states s JOIN state_values v ON v.state_id = s.id"
 
@@ -472,12 +482,14 @@ func scan(row interface{ Scan(...any) error }) (*State, error) {
 		pt, ce, en, active                  int
 		created, updated                    int64
 		since, changed, expires, seq, errAt sql.NullInt64
+		backfillAt                          sql.NullInt64
+		backfilling                         int
 		srcSubject, srcID, lastErr          sql.NullString
 	)
 	if err := row.Scan(&s.ID, &s.Name, &s.Description, &filters, &s.Set, &s.Clear, &s.Value, &initial, &s.TTLSeconds, &s.Visibility, &pt,
 		&windows, &s.Backfill, &s.BackfillSeconds, &ce, &en, &s.Version, &created, &updated, &active, &curValue, &since, &changed,
 		&expires, &seq, &srcSubject, &srcID, &s.Current.Matched, &s.Current.Errors, &lastErr, &errAt, &s.Current.Revision,
-		&s.Current.PublishedRev, &s.Current.cause); err != nil {
+		&s.Current.PublishedRev, &s.Current.cause, &s.Current.BackfillNote, &backfillAt, &backfilling); err != nil {
 		return nil, err
 	}
 	if err := json.Unmarshal([]byte(filters), &s.Filters); err != nil {
@@ -502,6 +514,8 @@ func scan(row interface{ Scan(...any) error }) (*State, error) {
 	}
 	c.Since, c.ChangedAt, c.ExpiresAt, c.LastErrorAt = ts(since), ts(changed), ts(expires), ts(errAt)
 	c.SourceSeq, c.SourceSubject, c.SourceEventID, c.LastError = seq.Int64, srcSubject.String, srcID.String, lastErr.String
+	c.BackfillAt = ts(backfillAt)
+	s.Backfilling = backfilling == 1
 	return &s, nil
 }
 
@@ -633,6 +647,13 @@ func (s *Service) Create(ctx context.Context, in Input, actor audit.Actor) (*Sta
 				return err
 			}
 		}
+		// The backfill request commits with the state, so a crash before the engine ran it cannot leave the state
+		// silently at its initial value: the engine finds the request at its next start (§5.4).
+		if in.Enabled && (in.Backfill != BackfillNone || len(in.Windows) > 0) {
+			if err := requestBackfill(ctx, tx, id, true, "create", now); err != nil {
+				return err
+			}
+		}
 		return audit.Insert(ctx, tx, actor, "state.create", id, audit.OK, in.auditDetails())
 	})
 	if err != nil {
@@ -692,7 +713,7 @@ func (s *Service) Update(ctx context.Context, id string, in Input, actor audit.A
 		keep := map[string]bool{}
 		var add []Window
 		for _, w := range in.Windows {
-			if o, ok := old[w.Name]; ok && o == w && !filtersChanged {
+			if o, ok := old[w.Name]; ok && o == w && !filtersChanged && cur.Enabled {
 				keep[w.Name] = true
 			} else {
 				add = append(add, w)
@@ -720,8 +741,20 @@ func (s *Service) Update(ctx context.Context, id string, in Input, actor audit.A
 			}
 			return err
 		}
-		// The value is the engine's: a cleared state whose initial value changed reports the new one once the engine
-		// has reloaded the definition (through its commit, at engine time, §5.2).
+		// The value is the engine's. Enabling the state or changing what its value derives from re-derives it per its
+		// backfill mode; replaced windows are rebuilt (§5.4, §5.7.4). The request commits with the definition.
+		if in.Enabled {
+			rederive := !cur.Enabled || rulesChanged(cur, &in)
+			if rederive || len(add) > 0 {
+				reason := "update"
+				if !cur.Enabled {
+					reason = "enable"
+				}
+				if err := requestBackfill(ctx, tx, id, rederive, reason, now); err != nil {
+					return err
+				}
+			}
+		}
 		d := in.auditDetails()
 		d["changed"] = changedFields(cur, &in)
 		return audit.Insert(ctx, tx, actor, "state.update", id, audit.OK, d)
@@ -772,6 +805,52 @@ func (s *Service) Reset(ctx context.Context, id string, actor audit.Actor) (*Sta
 	if err != nil {
 		return nil, err
 	}
+	return s.Get(ctx, id)
+}
+
+// requestBackfill records a pending backfill of a state (state_backfills) inside the caller's transaction. A request
+// that is already pending is renewed: its generation increases (a running catch-up for the older one is cancelled and
+// started again), it re-derives the value if either request does, and it keeps skip_from, the point after which the
+// live engine stopped applying events to the state.
+func requestBackfill(ctx context.Context, tx *sql.Tx, id string, rederive bool, reason string, now int64) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO state_backfills(state_id, gen, rederive, reason, requested_at) VALUES (?, 1, ?, ?, ?)
+		ON CONFLICT(state_id) DO UPDATE SET gen = gen + 1, rederive = MAX(rederive, excluded.rederive), reason = excluded.reason,
+		requested_at = excluded.requested_at`, id, boolInt(rederive), reason, now)
+	return err
+}
+
+// rulesChanged reports whether an update changes what the state's value derives from: its filters, rules, initial
+// value, TTL or backfill settings (a description, name or visibility change does not).
+func rulesChanged(cur *State, in *Input) bool {
+	return !slices.Equal(cur.Filters, in.Filters) || cur.Set != in.Set || cur.Clear != in.Clear || cur.Value != in.Value ||
+		string(cur.Initial) != string(in.Initial) || cur.TTLSeconds != in.TTLSeconds || cur.Backfill != in.Backfill ||
+		cur.BackfillSeconds != in.BackfillSeconds
+}
+
+// Backfill re-derives a state's value from history on demand (an admin action, audited; §5.4, §7). It only records
+// the request: the engine runs it like a backfill after a definition change. A disabled state is refused (it is
+// frozen; enabling it backfills it anyway).
+func (s *Service) Backfill(ctx context.Context, id string, actor audit.Actor) (*State, error) {
+	err := s.db.Write(ctx, func(tx *sql.Tx) error {
+		var name string
+		var enabled int
+		if err := tx.QueryRowContext(ctx, "SELECT name, enabled FROM states WHERE id = ?", id).Scan(&name, &enabled); errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		} else if err != nil {
+			return err
+		}
+		if enabled != 1 {
+			return invalid("the state is disabled; enable it to backfill it")
+		}
+		if err := requestBackfill(ctx, tx, id, true, "admin", store.Ms(s.now())); err != nil {
+			return err
+		}
+		return audit.Insert(ctx, tx, actor, "state.backfill", id, audit.OK, map[string]any{"name": name})
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.definitionsChanged()
 	return s.Get(ctx, id)
 }
 

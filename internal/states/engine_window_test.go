@@ -110,6 +110,7 @@ func windowReference(t *testing.T, f *efx, last uint64, after func(r *running, s
 	for _, in := range windowDefs() {
 		f.create(t, svc, in)
 	}
+	settle(t, db)
 	startFrom(t, db, 0)
 	r := f.run(t, svc, EngineOptions{})
 	f.caughtUp(t, r, last)
@@ -137,6 +138,7 @@ func TestEngineWindowCrashReplaysIdentically(t *testing.T) {
 	for _, in := range windowDefs() {
 		f.create(t, f.svc, in)
 	}
+	settle(t, f.db)
 	startFrom(t, f.db, 0)
 	var armed atomic.Bool
 	r := f.run(t, f.svc, EngineOptions{CommitEvery: time.Hour, CommitMessages: 10_000, crash: crashAt("commit:events", &armed)})
@@ -173,6 +175,7 @@ func TestEngineCrashBeforeTickCommit(t *testing.T) {
 	for _, in := range windowDefs() {
 		f.create(t, f.svc, in)
 	}
+	settle(t, f.db)
 	startFrom(t, f.db, 0)
 	var armed atomic.Bool
 	r := f.run(t, f.svc, EngineOptions{CommitEvery: time.Hour, CommitMessages: 10_000, crash: crashAt("commit:tick", &armed)})
@@ -221,6 +224,8 @@ func TestEngineWindowRestartCatchUp(t *testing.T) {
 		f.create(t, liveSvc, in)
 	}
 	first := f.pub(t, "evt.noise.start.x", "")
+	settle(t, f.db)
+	settle(t, liveDB)
 	startFrom(t, f.db, first)
 	startFrom(t, liveDB, first)
 	live := f.run(t, liveSvc, EngineOptions{})

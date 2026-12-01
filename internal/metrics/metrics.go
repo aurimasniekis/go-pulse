@@ -72,6 +72,15 @@ var (
 		Help: "Window decay ticks the States engine committed (windows lost buckets or keys as time passed)."})
 	StateEvalAborted = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_state_eval_aborted_total",
 		Help: "State expression evaluations stopped by a limit, by reason (cost: the deterministic cost budget; deadline: the 40 ms backstop)."}, []string{"reason"})
+	StateBackfillMessages = f.NewCounter(prometheus.CounterOpts{Name: "pulse_state_backfill_messages_total",
+		Help: "Messages read from EVENTS by state backfills (the newest message per subject, and catch-up reads)."})
+	StateBackfillSeconds = f.NewHistogram(prometheus.HistogramOpts{Name: "pulse_state_backfill_seconds",
+		Help:    "Duration of a state backfill, from its start to the hand-over to the live engine.",
+		Buckets: []float64{0.01, 0.05, 0.1, 0.5, 1, 5, 15, 30, 60, 120, 300}})
+	StateBackfillPartial = f.NewCounter(prometheus.CounterOpts{Name: "pulse_state_backfill_partial_total",
+		Help: "State backfills committed with incomplete history (subject or message cap reached, history discarded from EVENTS)."})
+	StateBackfillFailures = f.NewCounter(prometheus.CounterOpts{Name: "pulse_state_backfill_failures_total",
+		Help: "State catch-ups that did not reach the live engine within 60 s after three restarts with a halved span."})
 )
 
 // Handler serves the registry.

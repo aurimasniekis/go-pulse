@@ -241,3 +241,75 @@ func TestMigrationStateCause(t *testing.T) {
 		t.Fatalf("cause %q revision %d: %v", cause, rev, err)
 	}
 }
+
+// TestMigrationStateBackfills: migration 0014 adds state_backfills (removed with its state) and the backfill outcome
+// columns of state_values, with defaults for existing rows.
+func TestMigrationStateBackfills(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "pulse.db")
+	ms, err := loadMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const before = 13 // schema version before 0014
+	if len(ms) <= before || ms[before].name != "state_backfills" {
+		t.Fatalf("migration 0014 not found: %d migrations", len(ms))
+	}
+	w, err := sql.Open("sqlite", dsn(path, false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.ExecContext(ctx, `CREATE TABLE schema_migrations (
+		version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at INTEGER NOT NULL) STRICT`); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range ms[:before] {
+		if _, err := w.ExecContext(ctx, m.sql); err != nil {
+			t.Fatalf("%04d: %v", m.version, err)
+		}
+		if _, err := w.ExecContext(ctx, "INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, 0)", m.version, m.name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, q := range []string{
+		`INSERT INTO states(id, name, filters, set_expr, created_at, updated_at) VALUES ('s1', 'car.driving', '["evt.car.>"]', 'true', 1, 1)`,
+		`INSERT INTO state_values(state_id, active, value, revision) VALUES ('s1', 1, 'true', 3)`,
+	} {
+		if _, err := w.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = w.Close()
+	db, err := Open(ctx, Options{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var note string
+	var at sql.NullInt64
+	if err := db.R().QueryRowContext(ctx, "SELECT backfill_note, backfill_at FROM state_values WHERE state_id = 's1'").Scan(&note, &at); err != nil || note != "" || at.Valid {
+		t.Fatalf("backfill_note %q backfill_at %v: %v", note, at, err)
+	}
+	if err := db.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "INSERT INTO state_backfills(state_id, gen, rederive, reason, requested_at) VALUES ('s1', 1, 1, 'create', 1)")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "INSERT INTO state_backfills(state_id, gen, rederive, reason, requested_at) VALUES ('nope', 1, 1, 'create', 1)")
+		return err
+	}); err == nil {
+		t.Error("backfill for an unknown state accepted")
+	}
+	if err := db.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "DELETE FROM states WHERE id = 's1'")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := db.R().QueryRowContext(ctx, "SELECT COUNT(*) FROM state_backfills").Scan(&n); err != nil || n != 0 {
+		t.Fatalf("state_backfills kept %d rows after the state was deleted (%v)", n, err)
+	}
+}
