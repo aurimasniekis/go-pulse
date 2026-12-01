@@ -176,7 +176,7 @@ func TestNeverExpiresScope(t *testing.T) {
 		"domain wildcard":   {[]natsauth.Grant{pub("evt.*.driving.started")}, 0, "literal evt.<domain>.<entity>"},
 		"entity wildcard":   {[]natsauth.Grant{pub("evt.car.*.started")}, 0, "literal evt.<domain>.<entity>"},
 		"all wildcards":     {[]natsauth.Grant{pub("evt.*.*.*")}, 0, "literal evt.<domain>.<entity>"},
-		"not under evt":     {[]natsauth.Grant{pub("_sys.alert.x.y")}, 0, "literal evt.<domain>.<entity>"},
+		"not under evt":     {[]natsauth.Grant{pub("svc.x.y.z")}, 0, "literal evt.<domain>.<entity>"},
 		"three tokens":      {[]natsauth.Grant{pub("evt.car.driving")}, 0, "at least 4 tokens"},
 		"both expiry kinds": {[]natsauth.Grant{pub("evt.car.driving.started")}, 24 * time.Hour, "mutually exclusive"},
 	} {

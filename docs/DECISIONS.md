@@ -622,7 +622,7 @@
   once they configure the signing keys (see the amendment below), other readers at once. The change events are accepted at the
   default because a state value derives only from `evt.>` events plus time (T-37). Ticks, TTL sweeps and resets
   flush the pending window with its checkpoint and wait until the engine is caught up, so exactly-once holds. The
-  `_sys.alert.` grant gap (every action allowed) is pre-existing and tracked separately.
+  `_sys.alert.` grant gap (every action allowed) is pre-existing; it is closed by making `_sys.alert.>` subscribe-only (see CHANGELOG, Unreleased).
 - **Amendment (2026-11-30) — change events are signed — security-relevant change (strengthening):**
   - Change events and `_sys.state` notifications are signed by pulsed with an Ed25519 key kept in the key set
     (`keys.enc`: created by `init`, added to an existing install at its next start, encrypted at rest and in backups

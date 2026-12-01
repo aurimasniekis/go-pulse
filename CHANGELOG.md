@@ -5,6 +5,15 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## [Unreleased]
 
+### Security
+- Grants under `_sys.alert.` are now subscribe-only. Before, a client or HTTP token could be given `publish`,
+  `request` or `reply` on `_sys.alert.>` and forge alert notifications. Creating or changing a client or token
+  with such a grant now fails with 422 ("alert subjects are subscribe-only"). Nothing breaks on upgrade: grants
+  already stored are kept and load as before, but they no longer do anything, because the NATS permissions of every
+  client now deny publishing to `_sys.alert.>` (applied at the next account push), and the HTTP publish and request
+  bridge refuse those subjects for every token. Review existing grants and remove any `publish`, `request` or
+  `reply` grant on `_sys.alert.` subjects; `subscribe` is unchanged.
+
 ### Added
 - Groundwork for States (not reachable yet): the evaluation engine now runs inside pulsed. With no states defined it
   reads nothing. It evaluates states from one ordered consumer on `EVENTS`, commits values with its checkpoint, and
