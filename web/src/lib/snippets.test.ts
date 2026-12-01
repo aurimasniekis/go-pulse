@@ -42,6 +42,7 @@ test('client snippets show only what the grants allow', () => {
 
 test('token snippets show only what the grants allow', () => {
   expect(Object.keys(tokenSnippets('', [{ action: 'publish', subject: 'evt.ci.>' }]))).toEqual(['Publish'])
+  expect(tokenSnippets('https://events.example', [{ action: 'state', subject: 'car.*' }])['Read state']).toContain('/api/v1/states/car.thing')
   expect(Object.keys(tokenSnippets('', [{ action: 'subscribe', subject: 'evt.ci.>' }]))).toEqual(['Replay', 'Tail'])
   expect(tokenSnippets('', [])).toEqual({})
 })

@@ -269,3 +269,24 @@ export function useObjects(bucket: string | null) {
 export function useConfig() {
   return useQuery({ queryKey: ['config'], queryFn: async () => unwrap(await admin.GET('/system/config')), staleTime: 60_000 })
 }
+
+/** States, ordered by name; the first page carries the configured limits and what is in use. */
+export function useStates(enabled = true) {
+  return useInfiniteQuery({
+    queryKey: ['states'] as const,
+    enabled,
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam }) => unwrap(await admin.GET('/states', { params: { query: { cursor: pageParam, limit: 100 } } })),
+    getNextPageParam: (last) => last.next || undefined,
+    refetchInterval: 10_000,
+  })
+}
+
+export function useStateDetail(id: string | null) {
+  return useQuery({
+    queryKey: ['states', 'detail', id] as const,
+    enabled: id !== null,
+    queryFn: async () => unwrap(await admin.GET('/states/{id}', { params: { path: { id: id ?? '' } } })),
+    refetchInterval: 5_000,
+  })
+}

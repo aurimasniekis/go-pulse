@@ -1,0 +1,69 @@
+import { bodyFromForm, emptyStateForm, formFromState, parseJSON, readCurl, stateWarnings, validateStateForm, valueText, validStateName, type AdminState } from './states'
+
+const ok = { ...emptyStateForm, name: 'car.driving', filters: ['evt.car.>'] }
+
+test('names follow the server grammar', () => {
+  expect(validStateName('car.driving')).toBeNull()
+  expect(validStateName('office-occupied')).toBeNull()
+  expect(validStateName('a.b.c.d')).toBeNull()
+  expect(validStateName('a.b.c.d.e')).not.toBeNull()
+  expect(validStateName('Car')).not.toBeNull()
+  expect(validStateName('pulse.x')).toMatch(/pulse/)
+  expect(validStateName('')).not.toBeNull()
+})
+
+test('a valid definition has no errors', () => {
+  expect(validateStateForm(ok, true)).toEqual({})
+})
+
+test('filters, initial, ttl and windows are checked', () => {
+  expect(validateStateForm({ ...ok, filters: [] }, true).filters).toBeDefined()
+  expect(validateStateForm({ ...ok, filters: ['foo.>'] }, true).filters).toMatch(/evt\./)
+  expect(validateStateForm({ ...ok, filters: ['evt.pulse.state.>'] }, true).filters).toBeDefined()
+  expect(validateStateForm({ ...ok, filters: Array(9).fill('evt.a.>') }, true).filters).toBeDefined()
+  expect(validateStateForm({ ...ok, initial: '{' }, true).initial).toBeDefined()
+  expect(validateStateForm({ ...ok, ttl_seconds: 5 }, true).ttl_seconds).toBeDefined()
+  expect(validateStateForm({ ...ok, ttl_seconds: 60 }, true).ttl_seconds).toBeUndefined()
+  const w = (name: string, d: number) => ({ name, duration_seconds: d, where: '', value: '', key: '' })
+  const e = validateStateForm({ ...ok, windows: [w('n', 600), w('n', 90), w('Bad', 600)] }, true)
+  expect(e['windows.1.name']).toBe('Duplicate name')
+  expect(e['windows.1.duration_seconds']).toBeDefined()
+  expect(e['windows.2.name']).toBeDefined()
+  expect(validateStateForm({ ...ok, windows: Array(5).fill(0).map((_, i) => w('w' + i, 60)) }, true).windows).toBeDefined()
+})
+
+test('the name is not validated when editing', () => {
+  expect(validateStateForm({ ...ok, name: 'pulse.x' }, false).name).toBeUndefined()
+})
+
+test('body round trips through the form', () => {
+  const s = {
+    id: '01', name: 'car.driving', description: 'd', filters: ['evt.car.>'], set: 'true', clear: 'false', value: '{driving: true}', initial: { driving: false },
+    ttl_seconds: 60, visibility: 'public', public_times: true, change_events: false, backfill: 'replay', backfill_seconds: 3600, enabled: false,
+    windows: [{ name: 'n', duration_seconds: 600, key: 'subject' }], version: 3,
+  } as unknown as AdminState
+  const body = bodyFromForm(formFromState(s))
+  expect(body).toMatchObject({ name: 'car.driving', initial: { driving: false }, visibility: 'public', change_events: false, backfill: 'replay', backfill_seconds: 3600, enabled: false })
+  expect(body.windows).toEqual([{ name: 'n', duration_seconds: 600, key: 'subject' }])
+})
+
+test('parseJSON and valueText', () => {
+  expect(parseJSON('')).toEqual({ ok: true, value: null })
+  expect(parseJSON('{"a":1}')).toEqual({ ok: true, value: { a: 1 } })
+  expect(parseJSON('nope').ok).toBe(false)
+  expect(valueText({ a: 'x'.repeat(100) }, 20)).toHaveLength(20)
+  expect(valueText(undefined)).toBe('null')
+})
+
+test('read curl uses a token placeholder unless the state is publicly served', () => {
+  expect(readCurl('https://events.example.com', 'car.driving', 'protected', true)).toContain('Authorization')
+  expect(readCurl('https://events.example.com', 'car.driving', 'public', false)).toContain('Authorization')
+  expect(readCurl('https://events.example.com', 'car.driving', 'public', true)).toBe('curl https://events.example.com/api/v1/states/car.driving')
+})
+
+test('warnings: public, protected with change events, replay', () => {
+  expect(stateWarnings({ visibility: 'public', change_events: true, backfill: 'last' })).toHaveLength(1)
+  expect(stateWarnings({ visibility: 'protected', change_events: true, backfill: 'last' })[0]).toMatch(/EVENTS/)
+  expect(stateWarnings({ visibility: 'protected', change_events: false, backfill: 'last' })).toEqual([])
+  expect(stateWarnings({ visibility: 'protected', change_events: false, backfill: 'replay' })).toHaveLength(1)
+})

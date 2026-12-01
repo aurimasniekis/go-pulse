@@ -11,7 +11,7 @@ const help: Record<Action, string> = {
   reply: 'Serve requests on a subject',
   durable: 'Named durable consumer <client-id>_<name> on the filter',
   blobs: 'Read and write the blobs object store',
-  state: 'Read the states whose names match (HTTP tokens only)',
+  state: 'State name or pattern (car.driving, car.*, home.>): read the states whose names match (HTTP tokens only)',
 }
 
 const allActions: Action[] = ['publish', 'subscribe', 'request', 'reply', 'durable', 'blobs']
@@ -40,11 +40,11 @@ export function GrantsEditor({ value, onChange, actions = allActions }: { value:
             <TextInput
               style={{ flex: 1 }}
               aria-label={`Grant ${i + 1} subject`}
-              placeholder={g.action === 'blobs' ? '(no subject)' : 'evt.home.>'}
+              placeholder={g.action === 'blobs' ? '(no subject)' : g.action === 'state' ? 'car.driving or car.*' : 'evt.home.>'}
               disabled={g.action === 'blobs'}
               value={g.subject ?? ''}
               onChange={(e) => set(i, { subject: e.currentTarget.value })}
-              error={g.action !== 'blobs' && g.subject && /^[$>*]|^_INBOX/.test(g.subject) ? 'Not grantable' : undefined}
+              error={g.action !== 'blobs' && g.subject && (g.action === 'state' ? /^[$]/.test(g.subject) : /^[$>*]|^_INBOX/.test(g.subject)) ? 'Not grantable' : undefined}
               ff="monospace"
             />
           </Tooltip>

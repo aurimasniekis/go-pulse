@@ -145,7 +145,7 @@ function Tokens() {
               <Text size="xs" fw={500} mb={4}>
                 Grants
               </Text>
-              <GrantsEditor value={form.values.grants} onChange={(g) => form.setFieldValue('grants', g)} actions={['publish', 'subscribe', 'request']} />
+              <GrantsEditor value={form.values.grants} onChange={(g) => form.setFieldValue('grants', g)} actions={['publish', 'subscribe', 'request', 'state']} />
             </div>
             <div>
               <Checkbox
