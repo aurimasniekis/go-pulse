@@ -12,10 +12,12 @@ import (
 )
 
 // evalBound is the time one evaluation may take: 50 ms (docs/design/states.md §5.3). The race detector slows
-// every operation by roughly an order of magnitude, so the bound is scaled under -race; CI's fuzz run is without it.
+// every operation by roughly an order of magnitude, and a loaded CI runner adds more, so under -race the bound is only a
+// generous backstop (2 s): the deterministic budget is what the tests assert, and the real 50 ms bound is checked by
+// the non-race make test-cost gate. CI's fuzz run is without -race.
 func evalBound() time.Duration {
 	if raceEnabled {
-		return 500 * time.Millisecond
+		return 2 * time.Second
 	}
 	return 50 * time.Millisecond
 }
