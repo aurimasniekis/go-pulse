@@ -903,12 +903,14 @@ Details the backfill settled while implementing §5.4 and §5.7.4; none relaxes 
   range in full (§5.4).
 - **Range and start.** The read starts at engine time − the longest of the rebuilt windows and, for `replay`, the
   replay range (`backfill_seconds`; 0 = the longest window, or 24 h). A short-lived probe consumer gives the first
-  sequence at that time (its info reports one less as delivered) and its `num_pending`. When events the live engine
-  skipped are older than the range (a long backlog), the read starts at `skip_from + 1` instead, if that stays
-  within the message cap.
+  sequence at that time (its info reports one less as delivered) and its `num_pending`. When the rules run only after
+  the skip point or a window is kept, and events the live engine skipped are older than the start (a long backlog, or
+  the message cap below moved the start past them), the read starts at `skip_from + 1` instead, without the cap:
+  the live engine would have read them anyway, and none of them may be lost. Rebuilt windows keep `complete_from` at
+  the (capped) start.
 - **Caps.** Message cap: over 200 000 pending, the start is bisected forward (to 1 s) until at most 200 000 remain;
-  `complete_from` is the new start and the note names the cap. Discarded history (the stream's first sequence is not
-  1 and its first message is later than the start): `complete_from` is that message's time. Subject cap: the newest
+  `complete_from` is the new start and the note names the cap (events skipped since the skip point are still read,
+  as above). Discarded history (the stream's first sequence is not 1 and its first message is later than the start): `complete_from` is that message's time. Subject cap: the newest
   messages are read in one batch of 1 000; 1 000 with more pending, or the server's "too many results" (over 1 024),
   leaves the state at its initial value with a note, as does a reply the server cuts short at its byte limit. Each
   of these counts in `pulse_state_backfill_partial_total`.

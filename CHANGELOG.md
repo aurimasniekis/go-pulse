@@ -20,9 +20,9 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   empty: `last` (the default) from the newest message of each matching subject (at most 1 000 subjects; beyond that
   the state starts from its initial value and says why), `replay` from every matching event of the last
   `backfill_seconds`, `none` from the initial value. New or changed windows are rebuilt from the stream (at most
-  200 000 messages or 60 s per catch-up, one at a time); when a cap moves the start forward or older events were
-  discarded, the window reads `partial` from where its data starts. Live events are applied exactly once around the
-  hand-over. The request is stored with the definition, so a restart resumes an unfinished backfill; meanwhile the
+  200 000 messages or 60 s per catch-up, one at a time; events published since the change always count); when a cap
+  moves the start forward or older events were discarded, the window reads `partial` from where its data starts.
+  Live events are applied exactly once around the hand-over. The request is stored with the definition, so a restart resumes an unfinished backfill; meanwhile the
   state keeps its previous value. When the engine finds its checkpoint ahead of `EVENTS` (a restored stream), every
   enabled state is backfilled and its windows rebuilt. Database migration 0014. New metrics:
   `pulse_state_backfill_messages_total`, `pulse_state_backfill_seconds`, `pulse_state_backfill_partial_total` and

@@ -54,7 +54,8 @@ const (
 	// and the backfill note says why.
 	MaxLastSubjects = 1000
 	// BackfillMaxMessages caps a catch-up: when more messages match from the start of the range, the start moves
-	// forward until at most this many remain, so the newest events stay complete.
+	// forward until at most this many remain, so the newest events stay complete. The events the live engine skipped
+	// since the request are read in any case (it would have read them itself).
 	BackfillMaxMessages = 200_000
 	// BackfillMaxTime caps one catch-up read; an overrun restarts it with the span halved, at most backfillRestarts
 	// times, after which the backfill fails (the windows then hold only the events since the request).
@@ -670,13 +671,13 @@ func (c *catchup) position(ctx context.Context, startMs int64) (position, error)
 		metrics.StateBackfillPartial.Inc()
 		p.notes = append(p.notes, fmt.Sprintf("more than %d messages in the range; the read starts at %s", limit,
 			store.FromMs(hi).UTC().Format(time.RFC3339)))
-	} else if c.needsSkipped() && c.job.skipFrom+1 < first {
-		// Events the live engine skipped are older than the range (a long backlog): read from the first of them.
-		if n, _, err := c.pending(ctx, 0, c.job.skipFrom+1); err != nil {
-			return p, err
-		} else if n <= limit {
-			first = c.job.skipFrom + 1
-		}
+	}
+	if c.needsSkipped() && c.job.skipFrom+1 < first {
+		// Events the live engine skipped since skip_from are older than the start (a long backlog, or the message cap
+		// moved the start past them): read from the first of them, without the cap. The rules after skip_from and the
+		// kept windows need every one of them, and the live engine would have read them anyway. Rebuilt windows keep
+		// complete_from at the start above: the older events they also take only make them more complete.
+		first = c.job.skipFrom + 1
 	}
 	p.bySeq = first
 	s, err := e.js.Stream(ctx, streams.Events)
@@ -838,6 +839,9 @@ func (c *catchup) read(ctx context.Context, deadline time.Time, note string) err
 		}
 		if !ready {
 			continue
+		}
+		if e.o.beforeHandOver != nil {
+			e.o.beforeHandOver()
 		}
 		err := e.do(ctx, false, func(lctx context.Context) error { return e.handOver(lctx, c, note) })
 		switch {

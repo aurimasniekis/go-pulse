@@ -76,6 +76,9 @@ type EngineOptions struct {
 	// backfillEvent, when set, is told about catch-ups: "start", "restart" (time cap), "cancel", "fallback" and
 	// "handover", with the state's ID.
 	backfillEvent func(kind, id string)
+	// beforeHandOver, when set, runs in the catch-up goroutine each time it is about to ask the loop for the
+	// hand-over (tests: let the live engine process events the hand-over must then read up to H).
+	beforeHandOver func()
 }
 
 // Status is the engine's state for the admin API and metrics.

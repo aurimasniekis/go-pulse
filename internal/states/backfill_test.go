@@ -778,3 +778,141 @@ func TestBackfillRequests(t *testing.T) {
 		t.Fatalf("enable: %+v %v", r, ok)
 	}
 }
+
+// The message cap never drops events the live engine skipped since the request: with a window-only change the rules
+// and the kept window take only events after the skip point, so the catch-up reads all of them even when the cap
+// moves the start past them (here a restart backlog of 60 events with a cap of 50). The rebuilt window is partial
+// from the capped start.
+func TestBackfillMessageCapKeepsSkipped(t *testing.T) {
+	f := setupEngine(t)
+	r := f.run(t, f.svc, EngineOptions{backfillMaxMsgs: 50})
+	st := f.create(t, f.svc, Input{Name: "seq.count", Filters: []string{"evt.seq.*"},
+		Windows: []Window{{Name: "a", DurationSeconds: 600}},
+		Value:   "{'n': (state.value?.n ?? 0) + (trigger == 'tick' ? 0 : 1), 'a': window.a.count, 'p': window.a.partial}",
+		Initial: json.RawMessage(`{"a":0,"n":0,"p":false}`), Backfill: BackfillReplay})
+	f.backfilled(t, r, f.svc, st.ID)
+	var s uint64
+	for range 20 {
+		s = f.pub(t, "evt.seq.a", "")
+	}
+	f.caughtUp(t, r, s)
+	if v := string(get(t, f.svc, st.ID).Value); v != `{"a":20,"n":20,"p":false}` {
+		t.Fatalf("before the change: %s", v)
+	}
+	a0 := windowStatus(t, f.svc, st.ID, "a")
+	if err := r.stop(); err != nil {
+		t.Fatal(err)
+	}
+	// A window-only change while the engine is down, then a backlog: 30 events, a pause, 30 more. The skip point is
+	// the checkpoint (sequence s); 60 events follow it, more than the cap.
+	updateState(t, f.svc, st.ID, func(in *Input) { in.Windows = append(in.Windows, Window{Name: "b", DurationSeconds: 600}) })
+	for range 30 {
+		f.pub(t, "evt.seq.a", "")
+	}
+	time.Sleep(2500 * time.Millisecond)
+	var newest []uint64
+	for range 30 {
+		newest = append(newest, f.pub(t, "evt.seq.a", ""))
+	}
+	firstNew, err := func() (*jetstream.RawStreamMsg, error) {
+		stream, err := f.js.Stream(context.Background(), streams.Events)
+		if err != nil {
+			return nil, err
+		}
+		return stream.GetMsg(context.Background(), newest[0])
+	}()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r = f.run(t, f.svc, EngineOptions{backfillMaxMsgs: 50})
+	cur := f.backfilled(t, r, f.svc, st.ID)
+	f.caughtUp(t, r, newest[len(newest)-1])
+	if v := string(get(t, f.svc, st.ID).Value); v != `{"a":80,"n":80,"p":false}` {
+		t.Fatalf("value %s, want every event counted once", v)
+	}
+	if a := windowStatus(t, f.svc, st.ID, "a"); a.CompleteFrom != a0.CompleteFrom {
+		t.Fatalf("kept window a: complete_from %d, was %d", a.CompleteFrom, a0.CompleteFrom)
+	}
+	b := windowStatus(t, f.svc, st.ID, "b")
+	if b.CompleteFrom <= a0.CompleteFrom || b.CompleteFrom > firstNew.Time.UnixMilli() {
+		t.Fatalf("rebuilt window b: complete_from %d, want the capped start (at most %d)", b.CompleteFrom, firstNew.Time.UnixMilli())
+	}
+	if !strings.Contains(cur.Current.BackfillNote, "more than 50 messages") {
+		t.Fatalf("note %q", cur.Current.BackfillNote)
+	}
+	bs, err := f.svc.Buckets(context.Background(), st.ID, "b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var nb int64
+	for _, x := range bs {
+		nb += x.Count
+	}
+	if nb != 60 {
+		t.Fatalf("window b: %d events, want the 60 since the skip point", nb)
+	}
+}
+
+// The hand-over reads the catch-up on to H: events the live engine processes after the catch-up asked for the
+// hand-over (so past the catch-up's position, up to H) reach the state through the staging copy, exactly once.
+func TestBackfillHandOverReadsToH(t *testing.T) {
+	f := setupEngine(t)
+	var all []uint64
+	for range 20 {
+		all = append(all, f.pub(t, "evt.seq.a", ""))
+	}
+	var (
+		r     *running
+		armed atomic.Bool
+		mu    sync.Mutex
+		burst []uint64
+		herr  error
+	)
+	var rec recorder
+	hook := func() {
+		if !armed.CompareAndSwap(true, false) {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		for range 15 {
+			ack, err := f.js.Publish(context.Background(), "evt.seq.a", nil)
+			if err != nil {
+				herr = err
+				return
+			}
+			burst = append(burst, ack.Sequence)
+		}
+		deadline := time.Now().Add(15 * time.Second)
+		for r.e.Status().Processed < burst[len(burst)-1] {
+			if time.Now().After(deadline) {
+				herr = errors.New("the live engine did not process the burst")
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	r = f.run(t, f.svc, EngineOptions{beforeHandOver: hook, backfillEvent: rec.add})
+	armed.Store(true)
+	st := f.create(t, f.svc, Input{Name: "seq.replay", Filters: []string{"evt.seq.*"}, Value: "concat(state.value ?? [], [seq])",
+		Initial: json.RawMessage("[]"), Backfill: BackfillReplay, BackfillSeconds: 600})
+	f.backfilled(t, r, f.svc, st.ID)
+	mu.Lock()
+	if herr != nil {
+		t.Fatal(herr)
+	}
+	if len(burst) == 0 {
+		t.Fatal("the hand-over hook did not run")
+	}
+	all = append(all, burst...)
+	mu.Unlock()
+	s := f.pub(t, "evt.seq.a", "")
+	all = append(all, s)
+	f.caughtUp(t, r, s)
+	if got := seqList(t, get(t, f.svc, st.ID).Value); !slices.Equal(got, all) {
+		t.Fatalf("got %v\nwant %v (no gap, no double)", got, all)
+	}
+	if !rec.has("handover") {
+		t.Fatalf("no catch-up hand-over: %v", rec.list())
+	}
+}
