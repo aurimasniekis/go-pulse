@@ -76,8 +76,8 @@ Administration: `/users`, `/users/{id}` (+ `/reset-link`, `/sessions`, `/identit
 | POST | `/tokens/{id}/revoke` | Revoke a token |
 | DELETE | `/tokens/{id}` | Delete a revoked or expired token so the name can be reused (412 while active) |
 | GET | `/states/keys` | Public keys that verify state change events and notifications (`states.read`; the same list is public at `/api/v1/state-keys`): `header`, `keys[]` (`id`, `algorithm` Ed25519, `public_key` base64url, `current`) |
-| GET/POST | `/states` | List states (`states.read`; `limit` default 100, at most 500, `cursor` from the previous page's `next`; the page carries the configured `limits` and what is in use) / create a state (`states.write`; making it public needs recent authentication; `PUT` on `/states/{id}` replaces the whole definition, so a body that omits `change_events` or `enabled` sets them back to their default, true, which for a protected state publishes its value into EVENTS again). Errors: 422 for an invalid definition (with the compiler's message, or a limit: `PULSE_STATES_MAX`, `PULSE_STATES_MAX_WINDOWS`, the expression budget, public while `PULSE_STATES_PUBLIC` is off), 409 when the name is taken |
-| GET/PUT/DELETE | `/states/{id}` | Read a state: definition, committed value with its source event and error counters, `backfilling` and `current.backfill_note`, and `window_status[]` (aggregates per window with `partial`, `complete_from`, `overflow`) / replace the definition with the `version` you read (412 when it changed; recent authentication when the result is public or the visibility changes) / delete (`?confirm=<name>`) |
+| GET/POST | `/states` | List states (`states.read`; `limit` default 100, at most 500, `cursor` from the previous page's `next`; the page carries the configured `limits` and what is in use) / create a state (`states.write`; creating or editing a public state, or changing its visibility, needs recent authentication; `PUT` on `/states/{id}` replaces the whole definition, so a body that omits `change_events` or `enabled` sets them back to their default, true, which for a protected state publishes its value into EVENTS again). Errors: 422 for an invalid definition (with the compiler's message, or a limit: `PULSE_STATES_MAX`, `PULSE_STATES_MAX_WINDOWS`, the expression budget, public while `PULSE_STATES_PUBLIC` is off), 409 when the name is taken |
+| GET/PUT/DELETE | `/states/{id}` | Read a state: definition, committed value with its source event and error counters, `backfilling` and `current.backfill_note`, and `window_status[]` (aggregates per window with `partial`, `complete_from`, `overflow`) / replace the definition with the `version` you read (412 when it changed; creating or editing a public state, or changing its visibility, needs recent authentication) / delete (`?confirm=<name>`) |
 | POST | `/states/{id}/reset` | Clear a state to its initial value now (409 while it is being backfilled) |
 | POST | `/states/{id}/backfill` | Re-derive a state from history (202; the engine runs it in the background, `backfilling` is true meanwhile; 422 for a disabled state) |
 | POST | `/states/test` | Dry-run an unsaved definition (`states.read`): against a sample `event`, or the newest events matching its filters (at most 20, read under the explorer's budgets, needs `events.read`). Returns per event the `clear`/`set` results, the outcome, the value and the windows after it, and a simulated tick when the newest event leaves each window. Nothing is stored, published or audited, and no metric counts it. Its compile is bounded: the regular expressions of a definition share one budget (also enforced on create and update), at most two dry runs run at once (429 with `Retry-After` otherwise) and the 3 s deadline covers the compile |
@@ -128,6 +128,28 @@ source networks. State reads differ (see below): no token and a token without a 
 | GET | `/api/v1/states/{name}/value` | state (or none for a served public state) | Only the value as JSON (`true`, `{"driving":true}`). |
 
 Payloads above ~1 MiB get 413: store them as blobs (NATS clients) and publish a reference.
+
+### State change events
+
+Each committed change of a state's `active` or `value` is announced as a stored event in `EVENTS` (states with
+`change_events` on, the default) and as a core NATS notification (every state, not stored). Both carry the same document
+and are signed by pulsed (`Pulse-State-Signature`).
+
+| | Stored event | Notification |
+|---|---|---|
+| Subject | `evt.pulse.state.changed.<name>` | `_sys.state.<name>` |
+| `ce-type` | `pulse.state.changed.v1` | `pulse.state.changed.v1` |
+| `ce-source` | `pulsed` | `pulsed` |
+| `Nats-Msg-Id` | `state-<state id>-<revision>` | the same |
+| Read with | a `subscribe` grant covering the subject (`evt.pulse.state.>`, `evt.>`, …), replay, tail, hooks | a `subscribe` grant on `_sys.state.>` or one name |
+
+Data: `{name, active, value, since, changed_at, expires_at, cause, seq, revision}`. `cause` is `event`, `tick`, `ttl`, `reset` or
+`backfill`; `seq` (the `EVENTS` sequence of the causing event) only for `event`; `expires_at` is absent without a TTL or
+while cleared; `revision` grows with every committed change. The payload never contains the source event. At most one stored event per state per second in normal operation (later changes are coalesced into the latest value; the limit does not apply while pulsed drains at shutdown, and the `_sys.state.<name>` notification is not rate limited: it is sent after each commit with the latest value, so several changes in one commit batch produce one notification); the latest change is re-published
+after a crash. Only pulsed publishes under `evt.pulse.state.>` (HTTP publish and the request bridge answer 403) and
+`_sys.state.>` grants are subscribe-only. Visibility does not apply: whoever may subscribe to a state's change subject
+reads its value, so a state that must stay behind its `state` grant sets `change_events: false`. A breaking payload
+change would be `pulse.state.changed.v2`.
 
 ### State reads
 

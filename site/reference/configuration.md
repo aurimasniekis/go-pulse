@@ -105,6 +105,23 @@ Let's Encrypt for the raw NATS hostname ([TLS](/operators/tls#let-s-encrypt-for-
 The certificate and key are written to `<PULSE_NATS_DIR>/tls/acme.crt` and `acme.key`, so pulsed needs the NATS volume
 mounted read-write.
 
+## States
+
+See [States](/operators/states) for what these limit. Creating something beyond a limit is refused with 422 and a message
+naming the setting. Lowering a limit below what is in use deletes nothing: it blocks creating (and, for the program
+budget, updates that make expressions larger) and logs a warning when pulsed starts. Values outside the ranges stop
+pulsed at start.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PULSE_STATES_PUBLIC` | `false` | Allow public states (served without a token). With it off, a state marked public is served as protected and the admin API refuses to make one public. |
+| `PULSE_STATES_MAX` | `4096` | States in total (1 … 16384). |
+| `PULSE_STATES_MAX_WINDOWS` | `min(1024, 4 × PULSE_STATES_MAX)` | Windows in total (0 … 4 × `PULSE_STATES_MAX`, at most 16384). |
+| `PULSE_STATES_MAX_PROGRAM_BYTES` | `64MiB` | Budget for the estimated size of all compiled state expressions (`1MiB` … `4GiB`). The estimate is deterministic: 512 bytes + 640 bytes per syntax-tree node + 3 bytes per byte of string literal for each expression, plus an upper bound for every `matches` pattern. A typical state needs 10–20 KiB; the default holds thousands. The live estimate is `pulse_state_memory_bytes`; raise the budget together with pulsed's memory. |
+
+At the defaults the engine's worst-case memory is about 124 MiB. The [full contract](https://github.com/aurimasniekis/go-pulse/blob/main/docs/operator/configuration.md#states)
+lists the estimate's figures and the regular-expression limits.
+
 ## Alerts and notifiers
 
 | Variable | Default | Meaning |

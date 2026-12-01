@@ -35,7 +35,21 @@ The public listener has its own liveness routes, `GET /healthz` and `GET /api/v1
 | `pulse_notifications_total` | counter | `notifier`, `result`: `sent`, `failed`, `suppressed` |
 | `pulse_certificate_not_after_timestamp_seconds` | gauge | `certificate` |
 | `pulse_acme_attempts_total` | counter | `result`: `ok`, `error` |
+| `pulse_states` | gauge | `visibility`: `protected`, `public` (states defined) |
+| `pulse_state_events_total` | counter | — (events the engine evaluated: those matching at least one state's filters) |
+| `pulse_state_changes_total` | counter | `cause`: `event`, `tick`, `ttl`, `reset`, `backfill` (committed changes of a state's active or value) |
+| `pulse_state_eval_errors_total` | counter | — (evaluations that failed; the state is left unchanged) |
 | `pulse_state_eval_slow_total` | counter | — (state expression evaluations that took longer than 25 ms) |
+| `pulse_state_lag_messages` | gauge | — (messages matching the engine's filters it has not processed yet) |
+| `pulse_state_memory_bytes`, `pulse_state_window_memory_bytes` | gauge | — (estimated memory for definitions, compiled expressions and values; for window buckets and distinct keys) |
+| `pulse_state_ticks_total` | counter | — (window decay ticks committed) |
+| `pulse_state_reads_total` | counter | `result`: `ok`, `not_modified`, `not_found`, `unauthorized`, `rate_limited` (reads on the public API) |
+| `pulse_state_change_events_total` | counter | `result`: `published`, `duplicate`, `error` (change events stored in `EVENTS`) |
+| `pulse_state_change_events_coalesced_total` | counter | — (changes not published on their own because a newer change of the same state replaced them within a second) |
+| `pulse_state_backfill_messages_total` | counter | — (messages read from `EVENTS` by backfills) |
+| `pulse_state_backfill_seconds` | histogram | — (duration of a backfill, start to hand-over) |
+| `pulse_state_backfill_partial_total` | counter | — (backfills committed with incomplete history) |
+| `pulse_state_backfill_failures_total` | counter | — (catch-ups that did not reach the live engine within 60 s after three restarts with a halved span) |
 | `pulse_state_events_unverified_total` | counter | `via`: `monitor` (pulsed's own watch of the state change subjects), `hook` (an outbound webhook skipped it) — messages on the state change subjects whose signature did not verify |
 | `pulse_state_eval_aborted_total` | counter | `reason`: `cost` (the evaluation's cost budget ran out), `deadline` (the 40 ms time limit) |
 | `pulse_backups_total` | counter | `result`: `ok`, `failed` |

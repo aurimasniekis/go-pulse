@@ -126,7 +126,7 @@ more get 429.
 | POST | `/clients/{id}/revoke` | Permanent revoke |
 | POST | `/clients/{id}/kick` | Disconnect live connections |
 | GET | `/clients/{id}/connections` | Live connections |
-| GET, POST | `/tokens` | List HTTP tokens; create one (the secret is returned once). `expires_in_days` (default 365, at most 3650) or `never_expires: true`, not both. `never_expires` needs publish grants only, and every subject must start with the literal tokens `evt.<domain>.<entity>`, have at least 4 tokens and contain no `>` (a `*` is allowed only from the 4th token on, as in `evt.phone.shortcut.*`); otherwise 422. A never-expiring token has `never_expires: true` and no `expires_at` |
+| GET, POST | `/tokens` | List HTTP tokens; create one (the secret is returned once). `expires_in_days` (default 365, at most 3650) or `never_expires: true`, not both. `never_expires` needs narrow grants only, in any mix of publish grants (every subject must start with the literal tokens `evt.<domain>.<entity>`, have at least 4 tokens and contain no `>`; a `*` is allowed only from the 4th token on, as in `evt.phone.shortcut.*`) and `state` read grants (one state name, or a pattern without `>` whose first token is a literal other than `pulse`, as in `car.driving` or `car.*`); otherwise 422. A never-expiring token has `never_expires: true` and no `expires_at` |
 | POST | `/tokens/{id}/revoke` | Revoke a token |
 | DELETE | `/tokens/{id}` | Delete a revoked or expired token so its name can be reused |
 | GET | `/audit` | Audit log, newest first: `action` (exact, or a prefix ending in `.`), `actor`, `target`, `result`, `since`, `until`, `before_id`, `limit` |
@@ -166,9 +166,16 @@ more get 429.
 
 ### States
 
+Reading needs `states.read` (every role); writing needs `states.write` (administrators and operators). Every definition change, reset and backfill is audited. See [States](/operators/states).
+
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/states/keys` | Public keys that verify the `Pulse-State-Signature` header of state change events and notifications |
+| GET | `/states/keys` | Public keys that verify the `Pulse-State-Signature` header of state change events and notifications (also public at `/api/v1/state-keys`) |
+| GET, POST | `/states` | List states (`limit` default 100, at most 500; `cursor` from the previous page's `next`; the page carries the configured `limits` and what is in use) / create one. 422 for an invalid definition (with the compiler's message) or a limit (`PULSE_STATES_MAX`, `PULSE_STATES_MAX_WINDOWS`, `PULSE_STATES_MAX_PROGRAM_BYTES`, public while `PULSE_STATES_PUBLIC` is off); 409 when the name is taken. Creating a public state, editing one that is or stays public, or changing a state's visibility, needs recent authentication |
+| GET, PUT, DELETE | `/states/{id}` | Read a state: definition, committed value with its source event and error counters, `backfilling` and `window_status[]` (`partial`, `complete_from`, `overflow`) / replace the whole definition with the `version` you read (412 when it changed; omitted `change_events` and `enabled` return to `true`; recent authentication is required when the state is or stays public, or when its visibility changes) / delete (`?confirm=<name>`) |
+| POST | `/states/{id}/reset` | Clear a state to its initial value now (409 while it is being backfilled) |
+| POST | `/states/{id}/backfill` | Re-derive a state from history (202; runs in the background; 422 for a disabled state) |
+| POST | `/states/test` | Dry run of an unsaved definition (`states.read`) against a sample `event` or the newest matching events (at most 20; needs `events.read`): per event the results, the value and the windows after it, and a simulated tick at the end of each window. Stores, publishes, audits and counts nothing. At most two run at once (429 with `Retry-After` otherwise); a 3 s deadline covers the compile |
 
 ### Backups
 

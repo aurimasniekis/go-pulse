@@ -20,6 +20,21 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   publish and request bridge refuse those subjects with 403 for every token.
 
 ### Added
+- **States** (see [States](https://aurimasniekis.github.io/go-pulse/operators/states/)): a state is a current value that
+  pulsed derives from events (for example "is the car moving?"), kept by an engine that reads `EVENTS` in order,
+  served over HTTP and rebuilt from history when needed. The entries below describe its parts: the engine, the
+  expression sandbox, windows, backfill, the admin API, the dashboard page, HTTP reads and signed change messages.
+  Settings: `PULSE_STATES_MAX` (default 4096, 1 to 16384), `PULSE_STATES_MAX_WINDOWS` (default
+  `min(1024, 4 × PULSE_STATES_MAX)`), `PULSE_STATES_MAX_PROGRAM_BYTES` and `PULSE_STATES_PUBLIC` (default `false`: public
+  states are served as protected until it is on).
+- **Change events in `EVENTS`.** Every committed change of a state is also stored as an ordinary event
+  `evt.pulse.state.changed.<name>` (type `pulse.state.changed.v1`, source `pulsed`, signed; at most one per state per second in normal operation, not limited while draining at shutdown) for states with `change_events` on, the default. Ordinary `subscribe` grants, outbound webhooks, replay and
+  the explorer see them, and **whoever may subscribe to a state's change subject reads its value, whatever the state's
+  visibility**: set `change_events` to false for a state whose value must stay behind its `state` grant. **On upgrade, a
+  subscriber, durable consumer or outbound webhook whose filter covers `evt.pulse.state.changed.*` (for example
+  `evt.>`) starts receiving these events once a state publishes them**; narrow the filter or turn the state's change
+  events off to avoid it. Go SDK subscribers receive them only once given the signing keys. Nobody but pulsed can publish
+  under `evt.pulse.state.>`. The core notification `_sys.state.<name>` is not rate limited either: it is sent after each commit with the latest value (several changes in one commit batch produce one notification).
 - Dashboard: a **States** page under Events (permissions `states.read` and `states.write`). It lists states with
   their value, visibility and error counters and shows the configured limits. A detail view shows the current value,
   the source event, per-window aggregates with partial, overflow and backfilling badges and a copyable `curl` for the
@@ -30,15 +45,14 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 - States admin API: `GET/POST /api/admin/v1/states` (paged list, create), `GET/PUT/DELETE /states/{id}` (the state with
   its value, `backfilling` and per-window aggregates; replace with the `version` you read; delete with
   `?confirm=<name>`), `POST /states/{id}/reset`, `POST /states/{id}/backfill` and `POST /states/test`, a dry run of an
-  unsaved definition against a sample event or the newest matching events (at most 20), with the windows after each event
+  unsaved definition against the newest matching events (at most 20; the API also takes a sample `event`), with the windows after each event
   and a simulated tick at the end of each window. New permission `states.write` (administrators and operators);
-  `states.read` stays with every role. Making a state public needs recent authentication. Invalid expressions are
+  `states.read` stays with every role. Creating a public state, editing one that is or stays public, or changing a state's visibility, needs recent authentication. Invalid expressions are
   refused with 422 and the compiler's message. Every definition change, reset and backfill is audited. The regular
-  expressions of one definition share a compile budget (at most 2 097 152 units of one-pass work and 1 048 576 table
-  runes over all its expressions, enforced on create, update and the dry run), the dry run answers 429 with
+  expressions of one definition share a compile budget that refuses expensive ones at create time (enforced on create, update and the dry run). The dry run answers 429 with
   `Retry-After` while two dry runs are in progress, and it does not count `pulse_state_eval_errors_total`. A `PUT`
   replaces the whole definition: omitting `change_events` or `enabled` sets them back to true.
-- State reads over HTTP (groundwork: states can be created once the admin API lands): `GET /api/v1/states/{name}`
+- State reads over HTTP: `GET /api/v1/states/{name}`
   returns `{name, active, value, since, changed_at, expires_at, enabled}` and `GET /api/v1/states/{name}/value` only
   the value. HTTP tokens get a new grant action `state` whose subject is one state name or a pattern (`car.driving`,
   `car.*`, `home.>`); clients refuse it. A protected state needs a token with a matching `state` grant; a state
@@ -49,11 +63,10 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   Authorization`), carry an `ETag` and answer `If-None-Match` with 304. Timestamps appear on public reads only for
   states with `public_times`. New metric `pulse_state_reads_total{result}`.
 - Never-expiring HTTP tokens may now also carry narrow `state` grants: one state name, or a pattern without `>`
-  whose first token is literal and not `pulse` (`car.driving`, `car.*`, `home.*.open`). A token with only such
-  grants qualifies (a widget that only reads). Broad patterns (`>`, `*`, `car.>`, `*.driving`) and every action other
+  whose first token is literal and not `pulse` (`car.driving`, `car.*`, `home.*.open`). Any mix of narrow publish grants and such `state` grants qualifies, including a token with only `state` grants (a widget that only reads). Broad patterns (`>`, `*`, `car.>`, `*.driving`) and every action other
   than publish and state are still refused with 422 naming the grant; the publish rule is unchanged. Expiring tokens
   may hold any state pattern, `pulse.*` included.
-- States backfill (groundwork, not reachable until the admin API): creating or enabling a state, or changing its
+- States backfill: creating or enabling a state, or changing its
   filters, rules, initial value, TTL or backfill settings, now re-derives its value from `EVENTS` instead of starting
   empty: `last` (the default) from the newest message of each matching subject (at most 1 000 subjects; beyond that
   the state starts from its initial value and says why), `replay` from every matching event of the last
@@ -65,14 +78,11 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   enabled state is backfilled and its windows rebuilt. Database migration 0014. New metrics:
   `pulse_state_backfill_messages_total`, `pulse_state_backfill_seconds`, `pulse_state_backfill_partial_total` and
   `pulse_state_backfill_failures_total`.
-- New setting `PULSE_STATES_MAX_PROGRAM_BYTES` (default `64MiB`, 1MiB to 4GiB): a global budget for the estimated size
-  of all compiled state expressions. Creating a state, or updating one so its expressions grow, beyond the budget is
-  refused with 422. The estimate is deterministic (512 bytes + 640 bytes per expression node + 3 bytes per string literal byte, plus for every `matches` pattern an upper bound of the compiled regular expression computed from its compiled program, including the one-pass copy Go keeps for patterns anchored with `^`; at most about 18.6 MiB for one expression; the metric `pulse_state_memory_bytes` uses it too). Regular expressions get a second limit besides 1 000 instructions per pattern: the patterns of one expression may hold at most 524 288 runes of character-class tables together (one-pass copies included), so a pattern such as `^(?i)[\pL\pN\pS]{990}$` is refused with 422. Lowering the budget deletes
-  nothing; it logs a warning at start. The estimate of each state is kept with it (database migration 0013, refilled at start).
-- Groundwork for States (not reachable yet): the evaluation engine now runs inside pulsed. With no states defined it
+- New setting `PULSE_STATES_MAX_PROGRAM_BYTES` (default `64MiB`, 1MiB to 4GiB): a global budget for the estimated size of all compiled state expressions. Creating a state, or updating one so its expressions grow, beyond the budget is refused with 422. The estimate is deterministic and covers the expression tree, string literals and, for regular expressions, an upper bound of the compiled program; regular expressions also have hard limits beyond their instruction count, so expensive ones are refused at create time. Lowering the budget deletes nothing; it logs a warning at start. The estimate of each state is kept with it (database migration 0013, refilled at start).
+- States engine: the evaluation engine now runs inside pulsed. With no states defined it
   reads nothing. It evaluates states from one ordered consumer on `EVENTS`, commits values with its checkpoint, and
   applies TTLs. Each change is announced on `_sys.state.<name>` and, for states with change events on, stored as an
-  event `evt.pulse.state.changed.<name>` (type `pulse.state.changed.v1`, at most one per state per second). Database
+  event `evt.pulse.state.changed.<name>` (type `pulse.state.changed.v1`, at most one per state per second in normal operation). Database
   migration 0012 adds the cause of a state's last change. New metrics: `pulse_states`, `pulse_state_events_total`,
   `pulse_state_changes_total{cause}`, `pulse_state_eval_errors_total`, `pulse_state_lag_messages`,
   `pulse_state_change_events_total{result}` and `pulse_state_change_events_coalesced_total`.
@@ -95,7 +105,7 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   (which also matches `ErrStateUnverified`), so a
   lasting key fetch outage cannot fill the server's `MaxAckPending` and stall the ordinary events of a
   durable.
-- Groundwork for States (not reachable yet): windowed aggregates. A state can keep up to 4 sliding windows (1 minute
+- States windows: windowed aggregates. A state can keep up to 4 sliding windows (1 minute
   to 7 days) with count, sum, min, max, average and distinct keys, stored as 60 buckets per window and committed with
   the state values. As time passes and events leave a window, the state's value is re-evaluated (a decay tick, about
   1 s after the bucket boundary) so counts fall back without new events; no tick runs while the engine is catching up
@@ -106,8 +116,7 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 - A client can now hold up to 256 grants (was 64), in the API and the OpenAPI document, so a client with one durable
   consumer per subscription fits. HTTP tokens keep their limit of 64 grants. All clients share one account size limit
   (roughly 1,400 durable grants in total); a change over it is refused with 422.
-- Subjects under `evt.pulse.state.>` are reserved for pulsed, which will publish state change events there once
-  States ship. Every client's NATS permissions now deny publishing there, even with an `evt.>` publish grant
+- Subjects under `evt.pulse.state.>` are reserved for pulsed, which publishes state change events there. Every client's NATS permissions now deny publishing there, even with an `evt.>` publish grant
   (existing clients get this with the next account push, at start and every minute after). HTTP publish (single and
   batch), the request bridge and the dashboard's publish answer 403 for these subjects. New publish, request or reply
   grants (tokens and clients) and inbound webhooks under them are refused with 422; a webhook stored earlier with such
@@ -115,9 +124,7 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   ordinary `subscribe` grant.
 
 ### Fixed
-- States: bound the compile cost of regular expressions anchored with `^`. A pattern whose one-pass
-  analysis would merge more than 1 048 576 runes (for instance `^` followed by 78 or more distinct optional runes) is
-  refused with 422 before it is compiled; before, such a pattern could allocate hundreds of megabytes transiently.
+- States: bound the compile cost of regular expressions anchored with `^`. Patterns whose one-pass analysis would be too expensive are refused with 422 before they are compiled; before, such a pattern could allocate hundreds of megabytes transiently.
   Ordinary patterns are not affected.
 
 ## [0.1.8] - 2026-11-30
@@ -130,19 +137,18 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   tokens. Existing tokens and the defaults (365 days, at most 3650) are unchanged. The database migration makes
   `http_tokens.expires_at` nullable. The dashboard's token form has a **Never expires** option (enabled only when the
   grants qualify, with the reason when not) and the list shows **Never**; the website documents the rule.
-- Groundwork for States (not reachable yet): the sandbox that will evaluate state expressions, built on the new
+- States expressions: the sandbox that evaluates state expressions, built on the new
   dependency `github.com/expr-lang/expr` v1.18.1. Expressions are limited in size (2 KiB, 256 nodes), memory and
   work (a deterministic cost budget per evaluation, with a 40 ms time limit as a backstop), and cannot read the clock
   or use regular expressions built from event data. Only an allowlist of expression functions is available, and
   the ones that could be slow or order-dependent (`uniq`, `keys`, `values`, `toPairs`, `toJSON`, `fromJSON`, `replace`,
-  `trim`) are bounded, sorted or capped. New metrics (0 until states ship): `pulse_state_eval_slow_total`
+  `trim`) are bounded, sorted or capped. New metrics: `pulse_state_eval_slow_total`
   (evaluations slower than 25 ms) and `pulse_state_eval_aborted_total{reason}` (evaluations stopped by the cost
   budget or the time limit).
-- Groundwork for States (not reachable yet): database migration 0011 (states, current values, window buckets and
+- States storage: database migration 0011 (states, current values, window buckets and
   distinct keys) and the store behind it, with validation (names, filters, windows, size limits), audit entries
   (`state.create`, `state.update`, `state.delete`, `state.reset`) and optimistic concurrency. New settings:
-  `PULSE_STATES_MAX` (maximum number of states, default 4096, 1 to 16384), `PULSE_STATES_MAX_WINDOWS` (windows in
-  total, default 1024, at most 4 per state) and `PULSE_STATES_PUBLIC` (allow public states, default false). Lowering a
+  `PULSE_STATES_MAX` (maximum number of states, default 4096, 1 to 16384), `PULSE_STATES_MAX_WINDOWS` (windows in total, default `min(1024, 4 × PULSE_STATES_MAX)`, from 0 to `4 × PULSE_STATES_MAX` and at most 16384) and `PULSE_STATES_PUBLIC` (allow public states, default false). Lowering a
   limit never deletes anything; it only blocks creating more.
 
 ### Security

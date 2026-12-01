@@ -1158,7 +1158,7 @@ resource "pulse_state" "x" {
   unique, duration multiple of 60). `window` is a list nested block; reordering is a diff but not a rebuild (the server
   matches windows by name and `def_hash`). The data source also returns per-window aggregates. Expressions are
   validated by the server at apply; the provider does not embed expr-lang.
-- Making a state public needs recent authentication; personal access tokens count as recently authenticated
+- Making a state public, or editing one that stays public, needs recent authentication; personal access tokens count as recently authenticated
   (ADR-0038), so the provider can do it. The resource docs call a public state an exposure decision.
 - An optional `pulse_state` **data source** (by name) returns the definition and current value.
 - `pulse_http_token` grants accept the `state` action (one name or a pattern) and its `never_expires` accepts narrow

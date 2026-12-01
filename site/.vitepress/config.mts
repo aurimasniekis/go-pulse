@@ -60,6 +60,7 @@ export default defineConfig({
           { text: 'Users and single sign-on', link: '/operators/users' },
           { text: 'Clients and grants', link: '/operators/clients' },
           { text: 'Streams, KV and objects', link: '/operators/streams' },
+          { text: 'States', link: '/operators/states' },
           { text: 'Cloudflare and TLS', link: '/operators/tls' },
           { text: 'Firewall and bans', link: '/operators/bans' },
           { text: 'Keys and credentials', link: '/operators/keys' },
