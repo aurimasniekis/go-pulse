@@ -988,6 +988,32 @@ func TestBackfillHandOverReadsToH(t *testing.T) {
 	}
 }
 
+// partialClears checks a backfilled "[count, partial]" state: the count is deterministic and must be right at once;
+// partial may still be true for up to one bucket width (10s for a 600s window). The window's complete_from is
+// anchored to the catch-up's engine time (backfill.go:593) while the committed value is evaluated at the last
+// event's stream time, so when a bucket boundary falls between the two, partialAt (windows.go:123) reads true until
+// the partial-ends timer re-evaluates it. It must clear within a bucket plus margin.
+func (f *efx) partialClears(t *testing.T, svc *Service, st *State, count int, what string) *State {
+	t.Helper()
+	pre := fmt.Sprintf("[%d,", count)
+	if v := string(st.Current.Value); !strings.HasPrefix(v, pre) {
+		t.Fatalf("%s: %s, want %s...] (every event of the range)", what, v, pre)
+	}
+	want := fmt.Sprintf("[%d,false]", count)
+	deadline := time.Now().Add(12 * time.Second)
+	for string(st.Current.Value) != want {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s: %s, want %s within one bucket", what, st.Current.Value, want)
+		}
+		time.Sleep(50 * time.Millisecond)
+		var err error
+		if st, err = svc.Get(context.Background(), st.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return st
+}
+
 // Enabling a state rebuilds its windows from the range (§5.7.4), even unchanged ones: the events published while it
 // was disabled must be in the window, and it is complete only from the rebuild.
 func TestBackfillEnableRebuildsWindows(t *testing.T) {
@@ -999,9 +1025,7 @@ func TestBackfillEnableRebuildsWindows(t *testing.T) {
 	st := f.create(t, f.svc, Input{Name: "door.off", Filters: []string{"evt.door.*"}, Windows: []Window{{Name: "w", DurationSeconds: 600}},
 		Value: "[window.w.count, window.w.partial]", Backfill: BackfillReplay})
 	st = f.backfilled(t, r, f.svc, st.ID)
-	if v := string(st.Current.Value); v != "[10,false]" {
-		t.Fatalf("after create: %s", v)
-	}
+	st = f.partialClears(t, f.svc, st, 10, "after create")
 	updateState(t, f.svc, st.ID, func(in *Input) { in.Enabled = false })
 	var s uint64
 	for range 4 {
@@ -1012,9 +1036,7 @@ func TestBackfillEnableRebuildsWindows(t *testing.T) {
 	w0 := windowStatus(t, f.svc, st.ID, "w")
 	updateState(t, f.svc, st.ID, func(in *Input) { in.Enabled = true })
 	st = f.backfilled(t, r, f.svc, st.ID)
-	if v := string(st.Current.Value); v != "[14,false]" {
-		t.Fatalf("after enabling: %s, want every event of the range", v)
-	}
+	st = f.partialClears(t, f.svc, st, 14, "after enabling")
 	if w := windowStatus(t, f.svc, st.ID, "w"); w.CompleteFrom == w0.CompleteFrom {
 		t.Fatalf("the window was kept: complete_from %d", w.CompleteFrom)
 	}
