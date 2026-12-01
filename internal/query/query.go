@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"strconv"
 	"strings"
 	"time"
 
@@ -172,7 +173,39 @@ func StoredSubject(fallback string, h nats.Header) string {
 	return fallback
 }
 
-const directGetSubject = "Nats-Subject"
+const (
+	directGetSubject  = "Nats-Subject"
+	directGetSequence = "Nats-Sequence"
+	directGetTime     = "Nats-Time-Stamp"
+)
+
+// StoredSequence is the stream sequence of a message read through direct get. Like StoredSubject it takes the last
+// header value, the one the server appended; without a parsable header it returns fallback.
+func StoredSequence(fallback uint64, h nats.Header) uint64 {
+	if vs := h[directGetSequence]; len(vs) > 0 {
+		if n, err := strconv.ParseUint(vs[len(vs)-1], 10, 64); err == nil {
+			return n
+		}
+	}
+	return fallback
+}
+
+// StoredTime is the store time of a message read through direct get (last header value wins); without a parsable
+// header it returns fallback.
+func StoredTime(fallback time.Time, h nats.Header) time.Time {
+	if vs := h[directGetTime]; len(vs) > 0 {
+		if t, err := time.Parse(time.RFC3339Nano, vs[len(vs)-1]); err == nil {
+			return t
+		}
+	}
+	return fallback
+}
+
+// StoredMeta returns the subject, sequence and time of a direct-get message from the server-appended header values.
+// Call it before StripReadHeaders.
+func StoredMeta(m *jetstream.RawStreamMsg) (subject string, seq uint64, t time.Time) {
+	return StoredSubject(m.Subject, m.Header), StoredSequence(m.Sequence, m.Header), StoredTime(m.Time, m.Header)
+}
 
 // StripReadHeaders removes direct-get metadata headers in place.
 func StripReadHeaders(h nats.Header) {
@@ -385,8 +418,9 @@ func (x *run) drain(msgs iter.Seq2[*jetstream.RawStreamMsg, error], stop func() 
 			return n, last, err
 		}
 		n++
-		last = m.Sequence
-		x.consider(x.r.Stream, m.Sequence, StoredSubject(m.Subject, m.Header), m.Time, m.Header, m.Data)
+		subject, seq, t := StoredMeta(m)
+		last = seq
+		x.consider(x.r.Stream, seq, subject, t, m.Header, m.Data)
 		if stop() {
 			break
 		}
@@ -471,10 +505,11 @@ func (x *run) backward(st jetstream.StreamState) (uint64, error) {
 			if err != nil {
 				return 0, err
 			}
-			if m.Sequence > hi {
+			subject, seq, t := StoredMeta(m)
+			if seq > hi {
 				break // a sparse subject filter can jump past the window
 			}
-			x.consider(x.r.Stream, m.Sequence, StoredSubject(m.Subject, m.Header), m.Time, m.Header, m.Data)
+			x.consider(x.r.Stream, seq, subject, t, m.Header, m.Data)
 		}
 		page = x.res.Messages
 		x.res.Messages = saved
