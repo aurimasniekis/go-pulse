@@ -24,6 +24,7 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 - States are read from `EVENTS` only (one ordered consumer, no user streams), a state cannot read another state's
   value, and a decay tick does not re-run `set` or `clear`. The SSE watch, a NATS read path with SDK helpers, `pulse
   state get` in the CLI and a history chart on the state page are not in this release.
+- Right after a state is created, enabled or backfilled, a window's partial flag can read true for up to one bucket width before it clears; counts are correct.
 - The prod-profile refusals do not yet cover every unsafe combination, and the refusal to put the database on a network filesystem is implemented but untested.
 
 ### Security
