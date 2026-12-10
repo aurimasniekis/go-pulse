@@ -1,7 +1,7 @@
 import {
   Alert, Badge, Button, Card, Code, Group, Modal, NumberInput, PasswordInput, Select, SimpleGrid, Stack, Table, TagsInput, Text, TextInput, Title,
 } from '@mantine/core'
-import { IconKey, IconLink, IconLogout, IconPlus, IconShieldCheck, IconTrash } from '@tabler/icons-react'
+import { IconKey, IconLink, IconLogout, IconPlus, IconShieldCheck, IconTrash, IconUserCircle } from '@tabler/icons-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
@@ -28,7 +28,7 @@ function Account() {
   const u = me.user
   return (
     <>
-      <PageHeader title="Account" description="Your profile, sign-in methods, sessions and personal access tokens." />
+      <PageHeader title="Account" description="Your profile, sign-in methods, sessions and personal access tokens." icon={IconUserCircle} />
       <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="sm" mb="sm">
         <Card>
           <CardHeader title="Profile" />

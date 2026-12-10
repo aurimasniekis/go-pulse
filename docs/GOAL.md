@@ -357,7 +357,7 @@ Requirement IDs are stable: `PL-<AREA>-NNN`. They are never reused or renumbered
 | ID | Requirement |
 |---|---|
 | PL-UI-001 | **Stack.** React 19.3, Vite 8, Mantine v8, TanStack Router/Query/Store/Table/Virtual, ECharts, embedded in the binary via `go:embed`. |
-| PL-UI-002 | **Look.** Dense observability style: radius 4px, compact rows, Inter + JetBrains Mono, gray + indigo palette, light/dark toggle. |
+| PL-UI-002 | **Look.** Dense observability style: radius scale 4–12 px with a 6 px default (ADR-0047), compact rows, Inter + JetBrains Mono, gray + indigo palette, light/dark toggle. |
 | PL-UI-003 | **Shell.** Collapsible sidebar, Cmd-K command palette, breadcrumbs, connection status indicator. |
 | PL-UI-004 | **Pages.** Overview, Explorer, Live tail, Subjects, Streams & consumers, Clients, HTTP tokens, Webhooks (in/out), Security, KV/Object browser, Backups, Alerts, Audit, System, Settings. |
 | PL-UI-005 | **Typed API.** The UI uses `openapi-fetch` with generated types only. No hand-written API types. |

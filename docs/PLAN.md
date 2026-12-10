@@ -367,7 +367,7 @@ E browser E2E · C CI/static check · S spike/perf · R restore drill · X exter
 #### PL-UI — Dashboard
 
 - [x] `PL-UI-001` Stack — M0 — ✅ implemented: Vite 8 + Mantine 8 + TanStack Router/Query/Virtual + ECharts, embedded with go:embed; typecheck, vitest and Playwright in CI
-- [ ] `PL-UI-002` Look — M0 — ◐ implemented: theme (4px radius, compact inputs, Inter/JetBrains Mono, indigo, light/dark), checked by screenshots; no visual regression test
+- [ ] `PL-UI-002` Look — M0 — ◐ implemented: theme (radius scale 4–12 px, 6 px default per ADR-0047; compact inputs, Inter/JetBrains Mono, indigo, light/dark), checked by screenshots; no visual regression test
 - [x] `PL-UI-003` Shell — M4 — ✅ tested: e2e shell (status indicator, theme toggle, Cmd-K navigation); collapsible sidebar
 - [x] `PL-UI-004` Pages — M12 — ✅ tested: all 15 pages exist and render without errors (e2e pages.spec); functional e2e for every page with actions (smoke, data, access, webhooks, security, alerts, backups, kv)
 - [x] `PL-UI-005` Typed API — M4 — ✅ tested: web/src/api/client.ts (openapi-fetch + generated types), typecheck in CI

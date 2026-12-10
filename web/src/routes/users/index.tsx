@@ -78,7 +78,7 @@ function Users() {
               {(users.data ?? []).map((u) => (
                 <Table.Tr key={u.id}>
                   <Table.Td>
-                    <Link to="/users/$id" params={{ id: u.id }}>
+                    <Link to="/users/$id" params={{ id: u.id }} style={{ color: 'var(--mantine-color-anchor)' }}>
                       {u.display_name}
                     </Link>
                   </Table.Td>

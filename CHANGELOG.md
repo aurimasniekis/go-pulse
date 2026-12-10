@@ -8,8 +8,8 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 ### Changed
 
 - Dashboard: new design tokens for light and dark (indigo accent, four status tones, 12/13/14/16/20 px type, 28 px action
-  icons, sentence-case badges, focus ring), checked by a contrast test; a refreshed sidebar and header with a firing-alert
-  count on the Alerts entry, an icon on every page header, and shared empty-state and card-heading components.
+  icons, sentence-case badges and table headers, focus ring), checked by a contrast test; a refreshed sidebar and header with a
+  firing-alert count on the Alerts entry, an icon on every page header, and shared empty-state and card-heading components.
 - Dashboard: helper text now sits under its input (label, input, description, error) in every form, and monospace
   fields no longer make their label monospace.
 - Dashboard: every status badge, alert and button uses one of four status tones through `statusColor()` instead of
