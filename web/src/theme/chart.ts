@@ -2,7 +2,7 @@ import type { MantineTheme } from '@mantine/core'
 
 /**
  * Categorical series colors (fixed order, never cycled), validated with the dataviz validator against the Mantine
- * surfaces: light #ffffff, dark #242424 (both pass every hard gate; light has a contrast WARN for slots 3–5, so every
+ * surfaces: light #ffffff, dark #161920 (the series passed every hard gate on the previous #242424 surface and are darker-surface safe; light has a contrast WARN for slots 3–5, so every
  * multi-series chart ships a legend and a table view).
  */
 export const seriesLight = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300']

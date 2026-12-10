@@ -18,7 +18,7 @@ export const Route = createFileRoute('/streams/$name')({ component: StreamDetail
 function Stat({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div>
-      <Text size="xs" c="dimmed" tt="uppercase" fw={600}>
+      <Text size="xs" c="dimmed" fw={600}>
         {label}
       </Text>
       <Text size="lg" fw={600}>

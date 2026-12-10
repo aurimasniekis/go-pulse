@@ -15,7 +15,7 @@ export const Route = createFileRoute('/')({ component: Overview })
 function Kpi({ label, value, sub, children, testId }: { label: string; value: ReactNode; sub?: ReactNode; children?: ReactNode; testId?: string }) {
   return (
     <Card data-testid={testId}>
-      <Text size="xs" c="dimmed" tt="uppercase" fw={600}>
+      <Text size="xs" c="dimmed" fw={600}>
         {label}
       </Text>
       <Text fz={22} fw={650} lh={1.3}>
