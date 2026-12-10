@@ -8,31 +8,10 @@ import { formatBytes, formatTime, preview, shellQuote } from '@/lib/format'
 import { notifyOk } from '@/lib/notify'
 import { VirtualTable, type Column } from './VirtualTable'
 
-/**
- * The Explorer's event grid: the shared event columns plus a row-actions menu (open, copy, filter by this subject or type),
- * a density (compact or comfortable rows) and an ARIA grid with keyboard navigation from VirtualTable.
- */
-export function EventTable({
-  rows,
-  selected,
-  onSelect,
-  onFilter,
-  density,
-  height,
-  empty,
-  footer,
-}: {
-  rows: EventDTO[]
-  selected?: string
-  onSelect: (e: EventDTO) => void
-  onFilter: (field: FilterField, value: string) => void
-  density: Density
-  height: string
-  empty: ReactNode
-  footer?: ReactNode
-}) {
+/** The event columns with the row-actions menu, shared by the Explorer and the Live tail. */
+export function useEventColumns(onSelect: (e: EventDTO) => void, onFilter: (field: FilterField, value: string) => void): Column<EventDTO>[] {
   const clip = useClipboard()
-  const columns = useMemo<Column<EventDTO>[]>(() => {
+  return useMemo<Column<EventDTO>[]>(() => {
     const copy = (v: string, what: string) => {
       clip.copy(v)
       notifyOk(`Copied ${what}`)
@@ -94,6 +73,32 @@ export function EventTable({
     ]
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [onSelect, onFilter])
+}
+
+/**
+ * The Explorer's event grid: the shared event columns plus a row-actions menu (open, copy, filter by this subject or type),
+ * a density (compact or comfortable rows) and an ARIA grid with keyboard navigation from VirtualTable.
+ */
+export function EventTable({
+  rows,
+  selected,
+  onSelect,
+  onFilter,
+  density,
+  height,
+  empty,
+  footer,
+}: {
+  rows: EventDTO[]
+  selected?: string
+  onSelect: (e: EventDTO) => void
+  onFilter: (field: FilterField, value: string) => void
+  density: Density
+  height: string
+  empty: ReactNode
+  footer?: ReactNode
+}) {
+  const columns = useEventColumns(onSelect, onFilter)
   return (
     <VirtualTable
       testId="events-table"

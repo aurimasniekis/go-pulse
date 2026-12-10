@@ -68,7 +68,7 @@ test('live tail: starts and stops', async ({ page }) => {
   await page.getByRole('button', { name: 'Start' }).click()
   await expect(page.getByTestId('tail-status')).toHaveText('live')
   await page.getByRole('button', { name: 'Stop' }).click()
-  await expect(page.getByTestId('tail-status')).toHaveText('idle')
+  await expect(page.getByTestId('tail-status')).toHaveText('stopped')
 })
 
 test('system: server status and certificates', async ({ page }) => {
