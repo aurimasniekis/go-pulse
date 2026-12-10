@@ -1384,6 +1384,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/states/engine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * States engine health
+         * @description Lag, progress, evaluation counters (since pulsed started) and memory estimates of the States engine: what the pulse_state_* metrics already report.
+         */
+        get: operations["get-states-engine"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/states/keys": {
         parameters: {
             query?: never;
@@ -2885,6 +2905,11 @@ export interface components {
             scanned: number;
             /** Format: int64 */
             scanned_bytes: number;
+            /**
+             * Format: int64
+             * @description The last sequence the scan covered, in scan direction (highest going forward, lowest newest first); 0 when nothing was scanned. On a partial page it shows how far the scan got
+             */
+            scanned_seq: number;
         };
         Failure: {
             detail?: string;
@@ -3213,6 +3238,14 @@ export interface components {
             readonly $schema?: string;
             provider_id: string;
             subject: string;
+        };
+        ListenerStats: {
+            /** @description Cluster name */
+            name?: string;
+            /** Format: int64 */
+            port: number;
+            tls_required: boolean;
+            tls_verify: boolean;
         };
         LoginOut: {
             /**
@@ -3859,6 +3892,8 @@ export interface components {
             to: number;
         };
         ServerStats: {
+            /** @description The cluster listener; absent when clustering is off */
+            cluster?: components["schemas"]["ListenerStats"];
             /** Format: date-time */
             config_load_time: string;
             /** Format: int64 */
@@ -3872,6 +3907,20 @@ export interface components {
             in_bytes: number;
             /** Format: int64 */
             in_msgs: number;
+            /** @description JetStream domain; empty when none is set */
+            jetstream_domain?: string;
+            /** @description The leaf node listener; absent when it is off */
+            leaf?: components["schemas"]["ListenerStats"];
+            /**
+             * Format: int64
+             * @description Connected leaf nodes
+             */
+            leafnodes: number;
+            /**
+             * Format: int64
+             * @description Connection limit of the server
+             */
+            max_connections: number;
             /** Format: int64 */
             max_payload: number;
             /** Format: int64 */
@@ -3880,12 +3929,21 @@ export interface components {
             out_bytes: number;
             /** Format: int64 */
             out_msgs: number;
+            /**
+             * Format: int64
+             * @description Connected cluster routes
+             */
+            routes: number;
             /** Format: int64 */
             slow_consumers: number;
             /** Format: date-time */
             start: string;
             /** Format: int32 */
             subscriptions: number;
+            /** @description Client connections must use TLS */
+            tls_required: boolean;
+            /** @description Client certificates are verified */
+            tls_verify: boolean;
             /** Format: int64 */
             total_connections: number;
             uptime: string;
@@ -4101,6 +4159,80 @@ export interface components {
             visibility?: "protected" | "public";
             /** @description Up to 4 sliding aggregates the expressions can read */
             windows?: components["schemas"]["Window"][];
+        };
+        StatesEngineHealth: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/StatesEngineHealth.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: int64
+             * @description Backfills pending or running
+             */
+            backfills: number;
+            /** @description The engine has processed everything up to the stream's end */
+            caught_up: boolean;
+            /**
+             * Format: int64
+             * @description Last committed stream sequence
+             */
+            checkpoint_seq: number;
+            /** @description Subject filters of the engine's consumer */
+            cover: string[];
+            /**
+             * Format: date-time
+             * @description The engine's clock: stream time of the newest processed event while it lags
+             */
+            engine_time?: string;
+            /** @description Evaluations stopped by a limit, by reason (cost, deadline) */
+            eval_aborted_total: {
+                [key: string]: number;
+            };
+            /**
+             * Format: int64
+             * @description Evaluations that failed (pulse_state_eval_errors_total)
+             */
+            eval_errors_total: number;
+            /**
+             * Format: int64
+             * @description Evaluations slower than 25 ms (pulse_state_eval_slow_total)
+             */
+            eval_slow_total: number;
+            /**
+             * Format: int64
+             * @description Events evaluated (pulse_state_events_total)
+             */
+            evaluated_total: number;
+            /**
+             * Format: int64
+             * @description Messages matching the engine's filters that it has not processed yet (pulse_state_lag_messages)
+             */
+            lag_messages: number;
+            /**
+             * Format: int64
+             * @description Estimated bytes of definitions, programs and values
+             */
+            memory_bytes: number;
+            /**
+             * Format: int64
+             * @description Last processed stream sequence (committed or pending)
+             */
+            processed_seq: number;
+            /** @description The engine's loop is running */
+            running: boolean;
+            /** @description States by visibility (protected, public) */
+            states: {
+                [key: string]: number;
+            };
+            /** @description The engine reads every event (its filters degenerated to evt.>) */
+            wide_cover: boolean;
+            /**
+             * Format: int64
+             * @description Estimated bytes of window buckets and distinct keys
+             */
+            window_memory_bytes: number;
         };
         StatesPage: {
             /**
@@ -5973,8 +6105,12 @@ export interface operations {
                 dir?: "forward" | "backward";
                 /** @description forward: first sequence; backward: last sequence (inclusive) */
                 start_seq?: number;
-                /** @description forward only (RFC 3339) */
+                /** @description Stream time (RFC 3339), inclusive: forward, where to start (not with start_seq); newest first, the oldest event wanted. Not the ce-time header */
                 start_time?: string;
+                /** @description Stream time (RFC 3339), inclusive: nothing newer is read, in either direction. Not the ce-time header */
+                end_time?: string;
+                /** @description Last sequence to read, inclusive, in either direction */
+                to_seq?: number;
                 limit?: number;
                 /** @description Exact ce-type, or (untyped) */
                 type?: string;
@@ -7767,6 +7903,35 @@ export interface operations {
             };
         };
     };
+    "get-states-engine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatesEngineHealth"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "list-state-keys": {
         parameters: {
             query?: never;
@@ -8468,11 +8633,22 @@ export interface operations {
             query?: {
                 stream?: string;
                 subject?: string[];
-                /** @description Replay from this time before going live */
+                /** @description Replay from this stream time before going live (not with from_seq) */
                 since?: string;
+                /** @description Replay from this stream sequence before going live (not with since) */
+                from_seq?: number;
+                /** @description Exact ce-type, or (untyped) */
+                type?: string;
+                /** @description key=value, repeatable */
+                header?: string[];
+                /** @description Payload substring */
+                contains?: string;
+                /** @description Dot path into a JSON payload */
+                json_path?: string;
+                json_value?: string;
             };
             header?: {
-                /** @description Resume after this stream sequence */
+                /** @description Resume after this stream sequence (wins over from_seq and since) */
                 "Last-Event-ID"?: number;
             };
             path?: never;

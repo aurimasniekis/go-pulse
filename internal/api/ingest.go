@@ -239,24 +239,23 @@ func registerIngest(api huma.API, d *Deps) {
 			Subject       string    `query:"subject" required:"true" maxLength:"256"`
 			Since         time.Time `query:"since"`
 			Seq           uint64    `query:"seq"`
+			Until         time.Time `query:"until" doc:"Stop at this time (RFC 3339, inclusive). Times are the stream's storage time, not the ce-time header"`
 			Limit         int       `query:"limit" default:"100" minimum:"1" maximum:"500"`
 			Cursor        string    `query:"cursor" maxLength:"512"`
 		}) (*struct{ Body EventsPage }, error) {
 			if _, err := d.authorize(ctx, in.Authorization, natsauth.ActSubscribe, in.Subject); err != nil {
 				return nil, err
 			}
+			if !in.Since.IsZero() && !in.Until.IsZero() && in.Since.After(in.Until) {
+				return nil, huma.Error422UnprocessableEntity("since is after until")
+			}
 			r := query.Request{Stream: streams.Events, Subjects: []string{in.Subject}, Dir: query.Forward, StartSeq: in.Seq,
-				StartTime: in.Since, Limit: in.Limit, Cursor: in.Cursor}
+				StartTime: in.Since, EndTime: in.Until, Limit: in.Limit, Cursor: in.Cursor}
 			res, err := d.Query.Run(ctx, r)
 			if err != nil {
 				return nil, mapQueryErr(d, "replay", err)
 			}
-			p := EventsPage{Events: make([]EventDTO, 0, len(res.Messages)), Next: res.Next, Scanned: res.Scanned,
-				ScannedBytes: res.ScannedBytes, Partial: res.Partial, Reason: res.Reason, FirstSeq: res.FirstSeq, LastSeq: res.LastSeq}
-			for _, m := range res.Messages {
-				p.Events = append(p.Events, d.eventDTO(m))
-			}
-			return &struct{ Body EventsPage }{p}, nil
+			return &struct{ Body EventsPage }{d.eventsPage(res)}, nil
 		})
 
 	// The SSE handler commits a 200 before its body runs, so authentication happens in an operation middleware that can

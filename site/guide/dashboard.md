@@ -53,7 +53,8 @@ domain or type to open it in the Explorer.
 ### Explorer
 
 Browse stored events in any stream, newest or oldest first, by subject filters, type (or `(untyped)`), headers,
-payload text or a JSON path and value, from a sequence or a time. Filters on type, headers and payload run in `pulsed`
+payload text or a JSON path and value, from a sequence or a time, up to an end sequence or an end time. Times are stream
+time (when NATS stored the event), not the event's own `ce-time`. Filters on type, headers and payload run in `pulsed`
 within a scan budget (50,000 messages, 64 MB or 3 seconds per page); when the budget runs out, **Continue scan** picks
 up where it stopped. The URL holds the filters, so a view can be bookmarked. **Publish event** sends one event as the
 operator.
@@ -68,7 +69,7 @@ Click a row for the event's envelope, headers and payload.
 
 ### Live tail
 
-New events as they arrive, filtered by subject. Each session is limited to 200 events per second; excess events are
+New events as they arrive, filtered by subject and, as in the Explorer, by type, headers and payload (the server applies the filters, so events that do not match never count against the rate limit); a session can also start from a stream sequence. Each session is limited to 200 events per second; excess events are
 sampled out and counted, and the Explorer still has every stored event. At most 10 tail sessions run at once.
 
 <Shot name="tail" alt="Live tail of incoming events" caption="Live tail" />
@@ -180,7 +181,7 @@ tab invites people by email with preset roles and lists pending invitations. See
 
 ### System
 
-The `pulsed` version and runtime, the NATS server and JetStream usage, connections across accounts, and every
+The `pulsed` version and runtime, the NATS server (TLS, connection limit, cluster and leaf listeners, JetStream domain) and JetStream usage, connections across accounts, and every
 certificate (internal CA, NATS leaf, Let's Encrypt, origin, AOP CA) with its expiry and the ACME status. **Connect**
 shows the URLs tools use and the internal CA to copy.
 

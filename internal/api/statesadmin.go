@@ -11,6 +11,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/nats-io/nats.go"
 
+	"github.com/aurimasniekis/go-pulse/internal/metrics"
 	"github.com/aurimasniekis/go-pulse/internal/query"
 	"github.com/aurimasniekis/go-pulse/internal/rbac"
 	"github.com/aurimasniekis/go-pulse/internal/states"
@@ -109,6 +110,33 @@ const (
 	statesDeadline = 3 * time.Second // the explorer's time budget
 )
 
+// StatesEngineHealth is what the States engine and its Prometheus metrics already measure. Counters count since
+// pulsed started.
+type StatesEngineHealth struct {
+	Running           bool              `json:"running" doc:"The engine's loop is running"`
+	CaughtUp          bool              `json:"caught_up" doc:"The engine has processed everything up to the stream's end"`
+	Lag               uint64            `json:"lag_messages" doc:"Messages matching the engine's filters that it has not processed yet (pulse_state_lag_messages)"`
+	Checkpoint        uint64            `json:"checkpoint_seq" doc:"Last committed stream sequence"`
+	Processed         uint64            `json:"processed_seq" doc:"Last processed stream sequence (committed or pending)"`
+	EngineTime        time.Time         `json:"engine_time,omitzero" doc:"The engine's clock: stream time of the newest processed event while it lags"`
+	Backfills         int               `json:"backfills" doc:"Backfills pending or running"`
+	WideCover         bool              `json:"wide_cover" doc:"The engine reads every event (its filters degenerated to evt.>)"`
+	Cover             []string          `json:"cover" doc:"Subject filters of the engine's consumer"`
+	States            map[string]int    `json:"states" doc:"States by visibility (protected, public)"`
+	Evaluated         uint64            `json:"evaluated_total" doc:"Events evaluated (pulse_state_events_total)"`
+	EvalErrors        uint64            `json:"eval_errors_total" doc:"Evaluations that failed (pulse_state_eval_errors_total)"`
+	EvalSlow          uint64            `json:"eval_slow_total" doc:"Evaluations slower than 25 ms (pulse_state_eval_slow_total)"`
+	EvalAborted       map[string]uint64 `json:"eval_aborted_total" doc:"Evaluations stopped by a limit, by reason (cost, deadline)"`
+	MemoryBytes       int64             `json:"memory_bytes" doc:"Estimated bytes of definitions, programs and values"`
+	WindowMemoryBytes int64             `json:"window_memory_bytes" doc:"Estimated bytes of window buckets and distinct keys"`
+}
+
+// engineStatus is what the health endpoint needs from the engine (*states.Engine).
+type engineStatus interface {
+	Status() states.Status
+	Gauges() metrics.StatesGauges
+}
+
 var errNoStates = huma.Error503ServiceUnavailable("the states service is not running")
 
 // dryGate bounds the dry runs in progress (their compile cost is the largest an unprivileged role can ask for).
@@ -206,6 +234,30 @@ func registerStateAdmin(api huma.API, d *Deps) {
 				page.States = append(page.States, AdminState{State: *st})
 			}
 			return &struct{ Body StatesPage }{page}, nil
+		})
+
+	huma.Register(api, huma.Operation{OperationID: "get-states-engine", Method: http.MethodGet, Path: "/states/engine",
+		Summary: "States engine health", Tags: tags,
+		Description: "Lag, progress, evaluation counters (since pulsed started) and memory estimates of the States engine: what the " +
+			"pulse_state_* metrics already report."},
+		func(context.Context, *struct{}) (*struct{ Body StatesEngineHealth }, error) {
+			e, ok := d.States.(engineStatus)
+			if !ok || e == nil {
+				return nil, errNoStates
+			}
+			st, g := e.Status(), e.Gauges()
+			cover := st.Cover
+			if cover == nil {
+				cover = []string{}
+			}
+			return &struct{ Body StatesEngineHealth }{StatesEngineHealth{
+				Running: st.Running, CaughtUp: st.CaughtUp, Lag: st.Lag, Checkpoint: st.Checkpoint, Processed: st.Processed,
+				EngineTime: st.EngineTime, Backfills: st.Backfills, WideCover: st.Wide, Cover: cover, States: g.ByVisibility,
+				Evaluated: uint64(metrics.Value(metrics.StateEvents)), EvalErrors: uint64(metrics.Value(metrics.StateEvalErrors)),
+				EvalSlow: uint64(metrics.Value(metrics.StateEvalSlow)),
+				EvalAborted: map[string]uint64{"cost": uint64(metrics.Value(metrics.StateEvalAborted.WithLabelValues("cost"))),
+					"deadline": uint64(metrics.Value(metrics.StateEvalAborted.WithLabelValues("deadline")))},
+				MemoryBytes: g.Memory, WindowMemoryBytes: g.WindowMemory}}, nil
 		})
 
 	huma.Register(api, huma.Operation{OperationID: "create-state", Method: http.MethodPost, Path: "/states", Summary: "Create a state", Tags: tags,

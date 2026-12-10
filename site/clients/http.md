@@ -93,8 +93,11 @@ curl -fsS -X POST "https://events.example.com/api/v1/request/svc.weather.now?tim
 
 ## Replay
 
-`GET /api/v1/events?subject=<filter>&since=<RFC 3339>&seq=<n>&limit=<1-500>&cursor=<next>` returns stored events oldest
-first. Needs a `subscribe` grant covering `subject`. Page with the `next` cursor until it is absent.
+`GET /api/v1/events?subject=<filter>&since=<RFC 3339>&until=<RFC 3339>&seq=<n>&limit=<1-500>&cursor=<next>` returns stored
+events oldest first. Needs a `subscribe` grant covering `subject`. Page with the `next` cursor until it is absent.
+
+`since` and `until` bound the range by **stream time** (when NATS stored the event), both inclusive, not by the `ce-time`
+header. `since` after `until` answers 422.
 
 ```sh
 curl -fsS -G https://events.example.com/api/v1/events \
@@ -115,12 +118,12 @@ curl -fsS -G https://events.example.com/api/v1/events \
       "untyped": false, "subject_valid": true
     }
   ],
-  "next": "…", "scanned": 1, "scanned_bytes": 198, "partial": false, "first_seq": 1, "last_seq": 2210
+  "next": "…", "scanned": 1, "scanned_bytes": 198, "scanned_seq": 1042, "partial": false, "first_seq": 1, "last_seq": 2210
 }
 ```
 
 `data` is the payload as UTF-8 text, or base64 when `encoding` is `base64`. When `partial` is true the scan budget ran
-out before the page filled; continue with `next`.
+out before the page filled; continue with `next`. `scanned_seq` is the last sequence the scan covered.
 
 ## Live tail (SSE)
 

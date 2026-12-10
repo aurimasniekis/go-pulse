@@ -65,6 +65,9 @@ type Request struct {
 	Subjects []string
 	FromSeq  uint64    // resume (Last-Event-ID + 1); 0 means new messages only
 	Since    time.Time // optional replay start
+	// Filter holds the content filters (type, headers, payload) with the Explorer's semantics; only those fields are
+	// read. Messages that do not pass are skipped before the rate limit, so they never count as dropped.
+	Filter query.Request
 }
 
 // Session is an open tail.
@@ -74,6 +77,7 @@ type Session struct {
 	release func()
 	once    sync.Once
 
+	filter  query.Request
 	rate    int
 	mu      sync.Mutex
 	window  time.Time
@@ -94,6 +98,9 @@ func (s *Session) Close() {
 
 // Open starts a session. The caller must Close it.
 func (m *Manager) Open(ctx context.Context, r Request) (*Session, error) {
+	if err := r.Filter.ValidateFilters(); err != nil {
+		return nil, err
+	}
 	if n := m.active.Add(1); int(n) > m.max {
 		m.active.Add(-1)
 		return nil, ErrTooMany
@@ -112,10 +119,13 @@ func (m *Manager) Open(ctx context.Context, r Request) (*Session, error) {
 		release()
 		return nil, err
 	}
-	s := &Session{items: make(chan Item, 256), release: release, dropped: map[string]int{}, rate: m.rate}
+	s := &Session{items: make(chan Item, 256), release: release, dropped: map[string]int{}, rate: m.rate, filter: r.Filter}
 	s.cc, err = cons.Consume(func(msg jetstream.Msg) {
 		md, err := msg.Metadata()
 		if err != nil {
+			return
+		}
+		if !s.filter.Matches(msg.Headers(), msg.Data()) {
 			return
 		}
 		s.deliver(query.Message{Stream: md.Stream, Seq: md.Sequence.Stream, Subject: msg.Subject(), Time: md.Timestamp.UTC(),
