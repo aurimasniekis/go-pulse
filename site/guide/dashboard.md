@@ -69,8 +69,10 @@ Click a row for the event's envelope, headers and payload.
 
 ### Live tail
 
-New events as they arrive, filtered by subject and, as in the Explorer, by type, headers and payload (the server applies the filters, so events that do not match never count against the rate limit); a session can also start from a stream sequence. Each session is limited to 200 events per second; excess events are
-sampled out and counted, and the Explorer still has every stored event. At most 10 tail sessions run at once.
+New events as they arrive, filtered by subject and, as in the Explorer, by type, headers and payload (the server applies
+the filters, so events that do not match never count against the rate limit); a session can also start from a stream
+sequence. Each session is limited to 200 events per second; excess events are sampled out and counted, and the Explorer
+still has every stored event. At most 10 tail sessions run at once.
 
 <Shot name="tail" alt="Live tail of incoming events" caption="Live tail" />
 
@@ -181,9 +183,9 @@ tab invites people by email with preset roles and lists pending invitations. See
 
 ### System
 
-The `pulsed` version and runtime, the NATS server (TLS, connection limit, cluster and leaf listeners, JetStream domain) and JetStream usage, connections across accounts, and every
-certificate (internal CA, NATS leaf, Let's Encrypt, origin, AOP CA) with its expiry and the ACME status. **Connect**
-shows the URLs tools use and the internal CA to copy.
+The `pulsed` version and runtime, the NATS server (TLS, connection limit, cluster and leaf listeners, JetStream domain)
+and JetStream usage, connections across accounts, and every certificate (internal CA, NATS leaf, Let's Encrypt, origin,
+AOP CA) with its expiry and the ACME status. **Connect** shows the URLs tools use and the internal CA to copy.
 
 <Shot name="system" themed alt="System page with server, NATS, JetStream and certificates" caption="System" />
 
