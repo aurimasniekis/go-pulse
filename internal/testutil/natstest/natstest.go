@@ -3,15 +3,18 @@ package natstest
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
+	"errors"
 	"fmt"
-	"math/rand/v2"
+	"math/big"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -61,7 +64,11 @@ func FreePort(t testing.TB) int {
 	portMu.Lock()
 	defer portMu.Unlock()
 	for range 200 {
-		p := lo + rand.IntN(hi-lo) //nolint:gosec // test port, not a secret
+		r, err := rand.Int(rand.Reader, big.NewInt(hi-lo))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := lo + int(r.Int64())
 		if portUsed[p] {
 			continue
 		}
@@ -154,9 +161,36 @@ func (e *Env) boot() {
 	}
 	go s.Start()
 	if !s.ReadyForConnections(10 * time.Second) {
-		e.T.Fatal("nats server not ready")
+		s.Shutdown()
+		e.T.Fatalf("nats server not ready: %s", e.probePorts())
 	}
 	e.Server = s
+}
+
+// probePorts says which of the server's ports another socket holds (EADDRINUSE), to tell a port collision from a slow
+// start when the server does not become ready.
+func (e *Env) probePorts() string {
+	var lc net.ListenConfig
+	var out []string
+	for _, p := range []struct {
+		name string
+		port int
+	}{{"client", e.port}, {"monitor", e.monPort}, {"websocket", e.wsPort}} {
+		if p.port == 0 {
+			continue
+		}
+		l, err := lc.Listen(context.Background(), "tcp", fmt.Sprintf("127.0.0.1:%d", p.port))
+		switch {
+		case err == nil:
+			_ = l.Close()
+			out = append(out, fmt.Sprintf("%s port %d free", p.name, p.port))
+		case errors.Is(err, syscall.EADDRINUSE):
+			out = append(out, fmt.Sprintf("%s port %d in use (EADDRINUSE)", p.name, p.port))
+		default:
+			out = append(out, fmt.Sprintf("%s port %d: %v", p.name, p.port, err))
+		}
+	}
+	return strings.Join(out, ", ")
 }
 
 var (

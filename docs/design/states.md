@@ -854,7 +854,8 @@ Details the windows settled while implementing §5.7.1–§5.7.3; none relaxes a
 - **Busy windows rarely tick:** a window that gets an event in every bucket is pruned by those events. The benchmark
   forces the worst case of §5.7.5 instead (1 024 one-minute windows, each losing a non-empty bucket every second, 256
   values re-evaluated per tick): tick plus commit p99 47–58 ms on the reference node (`BenchmarkTickLatency`;
-  `TestTickLatency` runs the same check in CI's timing gate, `make test-cost`, without the race detector).
+  `TestTickLatency` runs the same check in CI's timing gate, `make test-cost`, without the race detector, with its
+  database on a memory filesystem so the runner's disk flush stays out of it: ADR-0048).
 - **Program memory (open, R-07).** `pulse_state_memory_bytes` estimates compiled programs from their source length,
   calibrated on expr-lang v1.18.1: about 1.6 KiB for `window.opens.count`, 8.7 KiB for the reducer of §4.3 (b), and
   97 KiB for an expression at the 256-node cap. §5.5's "≤ ~16 KiB per state" holds for typical definitions but not for

@@ -39,7 +39,13 @@ const base = int64(20833) * 86_400_000
 
 func newWfx(t testing.TB, defs ...Input) *wfx {
 	t.Helper()
-	db, err := store.Open(context.Background(), store.Options{Path: filepath.Join(t.TempDir(), "w.db")})
+	return newWfxAt(t, t.TempDir(), defs...)
+}
+
+// newWfxAt is newWfx with the database in dir.
+func newWfxAt(t testing.TB, dir string, defs ...Input) *wfx {
+	t.Helper()
+	db, err := store.Open(context.Background(), store.Options{Path: filepath.Join(dir, "w.db")})
 	if err != nil {
 		t.Fatal(err)
 	}
