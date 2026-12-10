@@ -741,6 +741,8 @@ bound (100 ms, 2.6x the baseline p99) does not catch it either. The median bound
 provisional: revisit it once the CI medians are visible in the green logs, and move it to the CI baseline if the runners
 are slower than this machine. This is not a relaxation of a security requirement.
 Cost: a failing gate takes up to twice as long.
+Refined by ADR-0048: the gate's database is on a memory filesystem and its median is judged against a reference
+operation run on the same machine.
 
 ### ADR-0047 — v0.2.0 dashboard design system: tokens, field order, status tones, drawer-vs-route, Settings split
 
@@ -764,6 +766,50 @@ Status: accepted (operator approved the mock-ups on 2026-12-10). Refines ADR-001
 - **Settings split.** Settings has three tabs: *Preferences* (stored in this browser only: time zone, colour scheme),
   *Server configuration* (read-only effective configuration of pulsed) and *Single sign-on* (server, administrators).
   `/settings?tab=server` and `?tab=sso` select the latter two.
+
+### ADR-0048 — The tick latency gate measures the engine on a memory filesystem, against a reference operation
+
+Status: accepted (proposed by the implementor in the CI de-flake work; refines ADR-0046). Not a security-relevant change:
+production code and its durability settings are unchanged.
+
+ADR-0046's two attempts did not stop `TestTickLatency` failing on CI: run 48609403373 failed both attempts (median 36 ms,
+p99 213 ms and 144 ms, max 242 ms), as did 46704815304 (median 36 ms, p99 139 ms and 151 ms). Green runs show medians of
+23–30 ms and p99 of 26–42 ms. The failing runs' medians rose only about 20%, yet each attempt took twice as long, so the
+extra time sat in a few very slow operations, not in the engine's work.
+
+Splitting each tick at the start of its commit showed where the time goes. On the reference node's disk a tick is 24 ms
+median: 1.8 ms of in-memory work (pruning 1 024 windows, evaluating 256 values) and 22 ms of commit, almost all of it
+the device flush that `synchronous=FULL` waits for. The commit also held the whole tail (max 146 ms, work max 5 ms). On
+tmpfs the same commit takes 9 ms and the tick 11 ms (p99 13 ms). A runner's disk that stalls for 100–300 ms puts those
+stalls into the tick's p99, and a second attempt on the same disk stalls again. The gate was measuring the runner's
+disk, not the engine.
+
+Decision: the gate's database lives on a memory filesystem (`/dev/shm`, checked to be tmpfs; on other systems it falls back
+to disk and says so in the log). Every SQLite statement, page write and fsync call still runs. Only the device's flush
+latency is left out, and that is a property of the host's storage, not of the code. Two checks keep the gate from going
+blind where the flush used to show a regression:
+
+- **One commit per tick.** `tickLatencies` counts the commits of each tick (the engine's `commit:*` crash points) and
+  fails on anything but one. A change that splits a tick into several transactions (several durable syncs in
+  production) fails at once, whatever the disk. It is a count, so noise cannot affect it.
+- **The median is judged against the machine, not in milliseconds.** The first attempt at this ADR moved the median
+  bound to the tmpfs baseline (20 ms, then 25 ms). CI then showed that runners differ by 1.7× in speed: tick medians of
+  15.3, 16.7 and 25.9 ms, each with a tight tail (p99 17, 21 and 31 ms; run 48640790422 attempt 2 failed 25 ms on a
+  runner that was uniformly slower, not noisy). An absolute median bound cannot tell a slow runner from a regression.
+  ADR-0046's 50 ms on disk had the same flaw, and did not catch an engine slowdown either: the in-memory work it was
+  meant to guard was 2 ms of a 24 ms tick. So before each tick the gate now runs a reference operation (`tickRef`): in
+  one transaction on its own tmpfs database, the same SQL shape as a tick's commit (prune and append a bucket in 1 024
+  windows' rows, rewrite 256 values) plus JSON encoding of 256 values, with no engine code. The bound is on the ratio of
+  the medians: tick ÷ reference < 4. On the reference node the ratio is 2.47–2.50 idle, 2.27–2.30 with the CPU
+  shared 2× and 2.74–2.84 at 3×, while the medians themselves range from 11 to 31 ms. Injected CPU work in the engine's
+  tick: about 1.7× (median 19.3 ms) gives 4.25 idle (fails) and 3.84 under 2× sharing (passes, just under). 2× (22.6 ms)
+  gives 5.0 idle and 4.5 under 2× sharing (both fail). The p99 bound stays §5.7.5's absolute 100 ms (CI p99 on tmpfs:
+  17–31 ms).
+
+The gate keeps ADR-0046's two attempts. It still logs median, p99 and max of every attempt, now with the part before
+the commit, the reference median and the ratio, so CI shows them on green runs too. The ratio bound of 4 is provisional:
+revisit it if CI ratios turn out to differ from the reference node's. Cost: about 9 s per attempt on the reference node
+(it was 12–28 s on disk).
 
 ## 2. Open review items
 

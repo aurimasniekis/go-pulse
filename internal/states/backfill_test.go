@@ -491,6 +491,21 @@ func TestBackfillWindowOnlyChangeExactlyOnce(t *testing.T) {
 			events := func(kind, id string) { rec.add(kind, id); p.event(kind) }
 			o := EngineOptions{backfillMsg: func() { p.applied(); time.Sleep(time.Millisecond) }, backfillEvent: events,
 				crash: crashAt("commit:events", &armed)}
+			// The crash must hit while the catch-up runs: it may not hand over (and delete the request) before the crash
+			// is armed, however fast the runner reads the range.
+			release := make(chan struct{})
+			var hold atomic.Bool // set for the update's catch-up only
+			if crash {
+				o.beforeHandOver = func() {
+					if !hold.Load() {
+						return
+					}
+					select {
+					case <-release:
+					case <-time.After(30 * time.Second):
+					}
+				}
+			}
 			r := f.run(t, f.svc, o)
 			st := f.create(t, f.svc, Input{Name: "seq.count", Filters: []string{"evt.seq.*"},
 				Windows: []Window{{Name: "w", DurationSeconds: 600}},
@@ -506,11 +521,13 @@ func TestBackfillWindowOnlyChangeExactlyOnce(t *testing.T) {
 			}
 			stop := f.background(t, "evt.seq.a", 5*time.Millisecond, &p)
 			n0 := len(rec.list())
+			hold.Store(true)
 			updateState(t, f.svc, st.ID, func(in *Input) { in.Windows[0].Where = "true" })
 			if crash {
 				f.waitFor(t, "catch-up started", func() bool { return len(rec.list()) > n0 })
 				time.Sleep(100 * time.Millisecond) // the live engine commits past the skip point meanwhile
 				armed.Store(true)
+				close(release)
 				if err := r.wait(t); !errors.Is(err, errCrashed) {
 					t.Fatalf("run: %v", err)
 				}

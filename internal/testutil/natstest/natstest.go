@@ -3,14 +3,18 @@ package natstest
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
+	"errors"
 	"fmt"
+	"math/big"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -45,16 +49,39 @@ type Env struct {
 // RawHost is the public NATS hostname the environment is initialised with.
 const RawHost = "r.pulse.test"
 
-// FreePort returns an unused TCP port on 127.0.0.1.
+var (
+	portMu   sync.Mutex
+	portUsed = map[int]bool{}
+)
+
+// FreePort returns an unused TCP port on 127.0.0.1. It never returns the same port twice in a process and picks below
+// the OS ephemeral range (32768 and up on Linux): a port the kernel just gave back from ":0" is a likely source port for
+// a client connection of a parallel test, which then makes the server fail to listen ("nats server not ready").
 func FreePort(t testing.TB) int {
 	t.Helper()
+	const lo, hi = 12000, 30000
 	var lc net.ListenConfig
-	l, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	portMu.Lock()
+	defer portMu.Unlock()
+	for range 200 {
+		r, err := rand.Int(rand.Reader, big.NewInt(hi-lo))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := lo + int(r.Int64())
+		if portUsed[p] {
+			continue
+		}
+		l, err := lc.Listen(context.Background(), "tcp", fmt.Sprintf("127.0.0.1:%d", p))
+		if err != nil {
+			continue
+		}
+		_ = l.Close()
+		portUsed[p] = true
+		return p
 	}
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port
+	t.Fatal("no free port found")
+	return 0
 }
 
 // Options tweak Start.
@@ -134,9 +161,36 @@ func (e *Env) boot() {
 	}
 	go s.Start()
 	if !s.ReadyForConnections(10 * time.Second) {
-		e.T.Fatal("nats server not ready")
+		s.Shutdown()
+		e.T.Fatalf("nats server not ready: %s", e.probePorts())
 	}
 	e.Server = s
+}
+
+// probePorts says which of the server's ports another socket holds (EADDRINUSE), to tell a port collision from a slow
+// start when the server does not become ready.
+func (e *Env) probePorts() string {
+	var lc net.ListenConfig
+	var out []string
+	for _, p := range []struct {
+		name string
+		port int
+	}{{"client", e.port}, {"monitor", e.monPort}, {"websocket", e.wsPort}} {
+		if p.port == 0 {
+			continue
+		}
+		l, err := lc.Listen(context.Background(), "tcp", fmt.Sprintf("127.0.0.1:%d", p.port))
+		switch {
+		case err == nil:
+			_ = l.Close()
+			out = append(out, fmt.Sprintf("%s port %d free", p.name, p.port))
+		case errors.Is(err, syscall.EADDRINUSE):
+			out = append(out, fmt.Sprintf("%s port %d in use (EADDRINUSE)", p.name, p.port))
+		default:
+			out = append(out, fmt.Sprintf("%s port %d: %v", p.name, p.port, err))
+		}
+	}
+	return strings.Join(out, ", ")
 }
 
 var (
