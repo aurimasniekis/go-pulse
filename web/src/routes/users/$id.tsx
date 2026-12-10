@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react'
 import { useCan, useMe } from '@/api/auth'
 import type { OneTimeLink } from '@/api/client'
 import { useSSOProviders, useUser, useUserIdentities, useUserMutations, useUserSessions, useUserTokens } from '@/api/users'
+import { CardHeader } from '@/components/CardHeader'
 import { ConfirmModal } from '@/components/ConfirmModal'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { OneTimeLinkModal } from '@/components/OneTimeLinkModal'
@@ -60,9 +61,7 @@ function UserPage() {
       />
       <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="sm" mb="sm">
         <Card>
-          <Title order={5} mb="xs">
-            Access
-          </Title>
+          <CardHeader title="Access" />
           <form
             onSubmit={(e) => {
               e.preventDefault()
@@ -95,15 +94,13 @@ function UserPage() {
           </form>
         </Card>
         <Card>
-          <Title order={5} mb="xs">
-            Sign-in
-          </Title>
+          <CardHeader title="Sign-in" />
           <Stack gap="xs">
             <Group gap="xs">
               <Badge variant="light" color={u.has_password ? 'indigo' : 'gray'}>
                 {u.has_password ? 'password set' : 'no password'}
               </Badge>
-              <Badge variant="light" color={u.mfa_enrolled ? 'teal' : 'gray'}>
+              <Badge variant="light" color={u.mfa_enrolled ? 'ok' : 'gray'}>
                 {u.mfa_enrolled ? 'authenticator' : 'no authenticator'}
               </Badge>
               <Badge variant="light" color="gray">
@@ -133,7 +130,7 @@ function UserPage() {
                   Clear sign-in throttling
                 </Button>
                 {!self && (
-                  <Button size="xs" variant="subtle" color="red" leftSection={<IconTrash size={14} />} onClick={() => setDeleting(true)}>
+                  <Button size="xs" variant="subtle" color="danger" leftSection={<IconTrash size={14} />} onClick={() => setDeleting(true)}>
                     Delete
                   </Button>
                 )}
@@ -172,9 +169,7 @@ function UserSessions({ id }: { id: string }) {
   const sessions = useUserSessions(id)
   return (
     <Card mb="sm">
-      <Title order={5} mb="xs">
-        Active sessions
-      </Title>
+      <CardHeader title="Active sessions" />
       <ErrorAlert error={sessions.error} />
       {(sessions.data ?? []).length === 0 ? (
         <Text size="sm" c="dimmed">
@@ -265,7 +260,7 @@ function UserIdentities({ id, canManage, onLink }: { id: string; canManage: bool
                 <Table.Td>{i.last_login_at ? timeAgo(i.last_login_at) : 'never'}</Table.Td>
                 <Table.Td>
                   {canManage && (
-                    <Button size="compact-xs" variant="subtle" color="red"
+                    <Button size="compact-xs" variant="subtle" color="danger"
                       onClick={() =>
                         m.unlinkIdentity.mutate(
                           { id, issuer: i.issuer, subject: i.subject },
@@ -324,9 +319,7 @@ function UserTokens({ id, canManage }: { id: string; canManage: boolean }) {
   if ((tokens.data ?? []).length === 0) return null
   return (
     <Card mb="sm">
-      <Title order={5} mb="xs">
-        Personal access tokens
-      </Title>
+      <CardHeader title="Personal access tokens" />
       <Table striped>
         <Table.Thead>
           <Table.Tr>
@@ -357,7 +350,7 @@ function UserTokens({ id, canManage }: { id: string; canManage: boolean }) {
                   </Badge>
                 ) : (
                   canManage && (
-                    <Button size="compact-xs" variant="subtle" color="red"
+                    <Button size="compact-xs" variant="subtle" color="danger"
                       onClick={() => m.revokeToken.mutate({ id, token: t.id }, { onSuccess: () => { notifyOk('Token revoked'); void tokens.refetch() }, onError: notifyErr })}>
                       Revoke
                     </Button>

@@ -54,7 +54,7 @@ function AuthGate({ children }: { children: ReactNode }) {
   if (me.isError) {
     return (
       <Center h="100vh" p="md">
-        <Alert color="red" title="Pulse is unreachable" maw={480}>
+        <Alert color="danger" title="Pulse is unreachable" maw={480}>
           <Stack gap="xs" align="flex-start">
             <Text size="sm">{errorMessage(me.error)}</Text>
             <Button size="xs" onClick={() => void me.refetch()}>

@@ -79,9 +79,10 @@ test('audit: time filter and settings time zone', async ({ page }) => {
   await expect(page).toHaveURL(/since=/)
   await expect(page.getByTestId('audit-table')).toBeVisible()
 
-  await page.goto('/settings')
+  await page.goto('/settings?tab=server')
   await expect(page.getByTestId('config')).toContainText('PULSE_BACKUP_ENABLED')
   await expect(page.getByTestId('config')).not.toContainText('pulse-dev-not-a-secret')
+  await page.goto('/settings')
   await page.getByTestId('tz').getByText('UTC').click()
   await expect(page.getByTestId('tz-example')).toContainText(/\d{2}:\d{2}:\d{2}\.\d{3}Z/)
   await page.reload()

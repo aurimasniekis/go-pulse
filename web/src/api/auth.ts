@@ -81,8 +81,8 @@ export const ROLES = ['administrator', 'operator', 'auditor', 'viewer'] as const
 export type Role = (typeof ROLES)[number]
 
 export const roleInfo: Record<Role, { color: string; description: string }> = {
-  administrator: { color: 'red', description: 'Everything, including users, single sign-on and restores' },
+  administrator: { color: 'danger', description: 'Everything, including users, single sign-on and restores' },
   operator: { color: 'indigo', description: 'Runs the bus: clients, tokens, webhooks, streams, bans, alerts, backups' },
-  auditor: { color: 'grape', description: 'Reads everything, including the audit log and users' },
+  auditor: { color: 'info', description: 'Reads everything, including the audit log and users' },
   viewer: { color: 'gray', description: 'Reads dashboards, events and status' },
 }

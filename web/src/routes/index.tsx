@@ -3,6 +3,7 @@ import { IconAlertTriangle } from '@tabler/icons-react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import { useOverview } from '@/api/queries'
+import { CardHeader } from '@/components/CardHeader'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { PageHeader } from '@/components/PageHeader'
 import { RankList } from '@/components/RankList'
@@ -14,7 +15,7 @@ export const Route = createFileRoute('/')({ component: Overview })
 function Kpi({ label, value, sub, children, testId }: { label: string; value: ReactNode; sub?: ReactNode; children?: ReactNode; testId?: string }) {
   return (
     <Card data-testid={testId}>
-      <Text size="xs" c="dimmed" tt="uppercase" fw={600}>
+      <Text size="xs" c="dimmed" fw={600}>
         {label}
       </Text>
       <Text fz={22} fw={650} lh={1.3}>
@@ -48,7 +49,7 @@ function Overview() {
       <PageHeader title="Overview" description="EVENTS at a glance. Counts come from rollups updated every 10 seconds." />
       <ErrorAlert error={error} />
       {f?.discarding_old && (
-        <Alert color="orange" icon={<IconAlertTriangle size={16} />} mb="sm" title="The stream is full">
+        <Alert color="warn" icon={<IconAlertTriangle size={16} />} mb="sm" title="The stream is full">
           EVENTS reached its size limit and is dropping its oldest events to make room. Raise PULSE_EVENTS_MAX_BYTES or
           free disk to keep more history.
         </Alert>
@@ -58,7 +59,7 @@ function Overview() {
           <Kpi label="Stored events" value={formatNumber(o?.msgs)} sub={o?.msgs ? `oldest ${timeAgo(o.first_time)}` : 'empty'} testId="kpi-events" />
           <Kpi label="Stream size" value={formatBytes(o?.bytes)} sub={f ? `of ${formatBytes(f.max_bytes)} limit` : undefined}>
             <Tooltip label={`${used.toFixed(1)}% used`}>
-              <Progress value={used} size={4} mt={6} color={used > 85 ? 'orange' : 'indigo'} />
+              <Progress value={used} size={4} mt={6} color={used > 85 ? 'warn' : 'indigo'} />
             </Tooltip>
           </Kpi>
           <Kpi label="Last 24 hours" value={formatNumber(o?.last_24h.msgs)} sub={o ? formatBytes(o.last_24h.bytes) : undefined} testId="kpi-24h" />
@@ -84,16 +85,12 @@ function Overview() {
           />
         </SimpleGrid>
         <Card>
-          <Title order={5} mb="xs">
-            Throughput
-          </Title>
+          <CardHeader title="Throughput" />
           <ThroughputChart />
         </Card>
         <SimpleGrid cols={{ base: 1, lg: 3 }} spacing="md">
           <Card>
-            <Title order={5} mb="xs">
-              Top domains · 24h
-            </Title>
+            <CardHeader title="Top domains · 24h" />
             <RankList
               items={o?.top_prefixes_24h ?? []}
               onPick={(k) => void navigate({ to: '/explorer', search: { subject: [`${k}.>`] } })}
@@ -101,15 +98,11 @@ function Overview() {
             />
           </Card>
           <Card>
-            <Title order={5} mb="xs">
-              Top types · 24h
-            </Title>
+            <CardHeader title="Top types · 24h" />
             <RankList items={o?.top_types_24h ?? []} onPick={(k) => void navigate({ to: '/explorer', search: { type: k } })} />
           </Card>
           <Card>
-            <Title order={5} mb="xs">
-              Top subjects · 7d
-            </Title>
+            <CardHeader title="Top subjects · 7d" />
             <RankList
               items={o?.top_subjects_7d ?? []}
               onPick={(k) => void navigate({ to: '/explorer', search: { subject: [k, `${k}.>`] } })}

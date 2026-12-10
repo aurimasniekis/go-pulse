@@ -27,7 +27,7 @@ export function SecretModal({ secret, title, filename, onClose, children }: Prop
   return (
     <Modal opened={secret !== null} onClose={onClose} title={title} size="xl" closeOnClickOutside={false}>
       <Stack gap="sm">
-        <Alert color="yellow" icon={<IconAlertTriangle size={16} />}>
+        <Alert color="warn" icon={<IconAlertTriangle size={16} />}>
           This is the only time the secret is shown. Pulse keeps only what it needs to verify it.
         </Alert>
         <ScrollArea.Autosize mah={260}>

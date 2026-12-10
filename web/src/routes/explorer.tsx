@@ -4,6 +4,7 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import type { EventDTO } from '@/api/client'
 import { useEvents, useStreams, type EventsQuery } from '@/api/queries'
+import { EmptyState } from '@/components/EmptyState'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { EventDrawer } from '@/components/EventDrawer'
 import { eventColumns } from '@/components/eventColumns'
@@ -185,9 +186,7 @@ function Explorer() {
         onRowClick={setSelected}
         height="calc(100vh - 430px)"
         empty={
-          <Text c="dimmed" size="sm">
-            {events.isLoading ? 'Loading…' : 'No events match these filters'}
-          </Text>
+          <EmptyState title={events.isLoading ? 'Loading…' : 'No events match these filters'} py="md" />
         }
         footer={
           <Group justify="space-between">
@@ -198,7 +197,7 @@ function Explorer() {
               </Text>
               {last?.partial && (
                 <Tooltip label="The scan budget ran out before the page filled. Continue to scan further.">
-                  <Badge color="yellow" variant="light">
+                  <Badge color="warn" variant="light">
                     budget: {last.reason}
                   </Badge>
                 </Tooltip>

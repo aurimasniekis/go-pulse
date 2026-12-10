@@ -43,13 +43,13 @@ export function RecoverPage({ initialToken, onDone, onResetPassword }: {
       {step === 'token' ? (
         <form aria-label="Redeem recovery login" onSubmit={(e) => { e.preventDefault(); void redeem() }}>
           <Stack gap="sm">
-            <Alert color="yellow" title="This signs you in with a break-glass session">
+            <Alert color="warn" title="This signs you in with a break-glass session">
               Other sessions of this account end, and its authenticator and recovery codes are removed. Issuing and using the
               login are written to the audit log.
             </Alert>
             <PasswordInput label="Recovery token" autoComplete="off" required value={token} onChange={(e) => setToken(e.currentTarget.value)}
               description={<>Printed by <Code>pulsed admin recover</Code>. Valid once, for 30 minutes.</>} />
-            {error !== null && <Alert color="red">{errorMessage(error)}</Alert>}
+            {error !== null && <Alert color="danger">{errorMessage(error)}</Alert>}
             <Button type="submit" loading={pending} fullWidth>
               Use recovery login
             </Button>
@@ -57,18 +57,18 @@ export function RecoverPage({ initialToken, onDone, onResetPassword }: {
         </form>
       ) : step === 'enroll' ? (
         <Stack gap="sm">
-          <Alert color="blue" title="Set up a new authenticator">
+          <Alert color="info" title="Set up a new authenticator">
             This account requires two-factor authentication. Enroll a new authenticator to continue.
           </Alert>
           <TotpEnrollment onDone={() => setStep('done')} />
         </Stack>
       ) : (
         <Stack gap="sm">
-          <Alert color="teal" title="Signed in for recovery">
+          <Alert color="ok" title="Signed in for recovery">
             Review the audit log and rotate credentials as needed.
           </Alert>
           {resetPath && (
-            <Alert color="yellow" title="Set a new password">
+            <Alert color="warn" title="Set a new password">
               <Stack gap="xs" align="flex-start">
                 Use the one-time link (valid for 1 hour) to set a password you know. It signs you out of every session,
                 including this one, so finish urgent recovery work first.

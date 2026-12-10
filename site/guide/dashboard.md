@@ -209,9 +209,9 @@ exists now. Existing streams are skipped unless you choose **Replace** and type 
 
 ### Settings
 
-Display preferences for this browser (time zone for timestamps) and the server's effective configuration. Secrets
-appear only as set or not set. `pulsed` is configured with `PULSE_*` environment variables; change them in the
-deployment and restart.
+The **Preferences** tab sets display options for this browser only (the time zone for timestamps). The **Server
+configuration** tab shows pulsed's effective configuration, read-only. Secrets appear only as set or not set.
+`pulsed` is configured with `PULSE_*` environment variables; change them in the deployment and restart.
 
 The **Single sign-on** tab (administrators) adds OpenID Connect providers, maps provider groups to roles, runs a test
 login, and turns password sign-in off once SSO works.

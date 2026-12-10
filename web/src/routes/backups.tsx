@@ -5,9 +5,12 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useState, type ReactNode } from 'react'
 import { admin, unwrap, type Schemas } from '@/api/client'
 import { useBackups } from '@/api/queries'
+import { CardHeader } from '@/components/CardHeader'
+import { EmptyState } from '@/components/EmptyState'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { PageHeader } from '@/components/PageHeader'
 import { Can } from '@/components/Can'
+import { statusColor } from '@/lib/status'
 import { formatBytes, formatDuration, formatNumber, formatTime, timeAgo } from '@/lib/format'
 import { notifyErr, notifyOk } from '@/lib/notify'
 
@@ -16,11 +19,10 @@ export const Route = createFileRoute('/backups')({ component: Backups })
 type BackupRecord = Schemas['BackupRecord']
 type StreamPlan = Schemas['StreamPlan']
 
-const statusColor: Record<string, string> = { ok: 'teal', failed: 'red', running: 'blue' }
 
 function StatusBadge({ status }: { status: string }) {
   return (
-    <Badge variant="light" color={statusColor[status] ?? 'gray'} leftSection={status === 'failed' ? <IconAlertTriangle size={12} /> : undefined}>
+    <Badge variant="light" color={statusColor(status)} leftSection={status === 'failed' ? <IconAlertTriangle size={12} /> : undefined}>
       {status}
     </Badge>
   )
@@ -79,7 +81,7 @@ function RestoreModal({ backup, onClose }: { backup: BackupRecord; onClose: () =
           description="AGE-SECRET-KEY-1… (or the whole identity file). Used for this request only; never stored or logged."
           autosize
           minRows={2}
-          styles={{ input: { fontFamily: 'var(--mantine-font-family-monospace)' } }}
+          className="mono"
           value={identity}
           onChange={(e) => setIdentity(e.currentTarget.value)}
           data-testid="identity"
@@ -129,7 +131,7 @@ function RestoreModal({ backup, onClose }: { backup: BackupRecord; onClose: () =
                     </Table.Td>
                     <Table.Td>
                       {s.exists ? (
-                        <Badge color="orange" variant="light">
+                        <Badge color="warn" variant="light">
                           exists
                         </Badge>
                       ) : (
@@ -149,7 +151,7 @@ function RestoreModal({ backup, onClose }: { backup: BackupRecord; onClose: () =
             />
             {replace && <TextInput label={`Type ${backup.id} to confirm`} aria-label="confirmation" value={confirm} onChange={(e) => setConfirm(e.currentTarget.value)} />}
             {blocked && (
-              <Text size="xs" c="orange">
+              <Text size="xs" c="warn">
                 A selected stream exists; enable replace or deselect it.
               </Text>
             )}
@@ -158,7 +160,7 @@ function RestoreModal({ backup, onClose }: { backup: BackupRecord; onClose: () =
                 Cancel
               </Button>
               <Button
-                color={replace ? 'red' : undefined}
+                color={replace ? 'danger' : undefined}
                 leftSection={<IconRestore size={14} />}
                 disabled={selected.length === 0 || blocked || (replace && confirm !== backup.id)}
                 loading={restore.isPending}
@@ -232,9 +234,7 @@ function Backups() {
       {d?.enabled && st && (
         <SimpleGrid cols={{ base: 1, md: 2 }} mb="sm">
           <Card>
-            <Title order={5} mb="xs">
-              Schedule
-            </Title>
+            <CardHeader title="Schedule" />
             <Stack gap={6}>
               <Row label="Daily at">{st.at} UTC</Row>
               <Row label="Next run">{formatTime(st.next_run)}</Row>
@@ -243,7 +243,7 @@ function Backups() {
               </Row>
               <Row label="Now">
                 {st.running ? (
-                  <Badge color="blue" variant="dot" data-testid="backup-running">
+                  <Badge color="info" variant="dot" data-testid="backup-running">
                     {st.running} running
                   </Badge>
                 ) : (
@@ -255,9 +255,7 @@ function Backups() {
             </Stack>
           </Card>
           <Card>
-            <Title order={5} mb="xs">
-              Destination
-            </Title>
+            <CardHeader title="Destination" />
             <Stack gap={6}>
               <Row label="S3 endpoint">
                 <Code>{d.store.endpoint}</Code>
@@ -285,7 +283,7 @@ function Backups() {
             <StatusBadge status={lr.status} />
           </Group>
           {lr.error && (
-            <Text size="sm" c="red" mb="xs">
+            <Text size="sm" c="danger" mb="xs">
               {lr.error}
             </Text>
           )}
@@ -302,9 +300,7 @@ function Backups() {
       )}
       {d?.enabled && (
         <Card>
-          <Title order={5} mb="xs">
-            Catalog
-          </Title>
+          <CardHeader title="Catalog" />
           <Table.ScrollContainer minWidth={860}>
             <Table data-testid="backups-table" verticalSpacing={6} highlightOnHover>
               <Table.Thead>
@@ -323,9 +319,7 @@ function Backups() {
                 {d.records.length === 0 && (
                   <Table.Tr>
                     <Table.Td colSpan={8}>
-                      <Text size="sm" c="dimmed">
-                        No backup has run on this server yet.
-                      </Text>
+                      <EmptyState title="No backup has run on this server yet." py="md" />
                     </Table.Td>
                   </Table.Tr>
                 )}
@@ -354,12 +348,12 @@ function Backups() {
                     <Table.Td>
                       {r.status === 'ok' &&
                         (r.verified ? (
-                          <Badge color="teal" variant="light" leftSection={<IconCircleCheck size={12} />}>
+                          <Badge color="ok" variant="light" leftSection={<IconCircleCheck size={12} />}>
                             verified
                           </Badge>
                         ) : (
                           <Tooltip label={r.verify_error}>
-                            <Badge color="red" variant="light">
+                            <Badge color="danger" variant="light">
                               missing objects
                             </Badge>
                           </Tooltip>
@@ -396,7 +390,7 @@ function Backups() {
           <Stack gap="xs">
             <StatusBadge status={detail.status} />
             {detail.error && (
-              <Alert color="red" title="Failed">
+              <Alert color="danger" title="Failed">
                 {detail.error}
               </Alert>
             )}

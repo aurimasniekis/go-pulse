@@ -1,21 +1,22 @@
-import { Badge, Card, Code, Group, SegmentedControl, SimpleGrid, Stack, Table, Tabs, Text, Title, useMantineColorScheme } from '@mantine/core'
+import { Badge, Card, Code, Group, SegmentedControl, SimpleGrid, Stack, Table, Tabs, Text, useMantineColorScheme } from '@mantine/core'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useCan } from '@/api/auth'
 import { SSOSettings } from '@/features/sso/SSOSettings'
 import { useState } from 'react'
 import { useConfig } from '@/api/queries'
+import { CardHeader } from '@/components/CardHeader'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { PageHeader } from '@/components/PageHeader'
 import { formatTime, getTimeZone, setTimeZone, type TimeZonePref } from '@/lib/format'
 
 interface SettingsSearch {
-  tab?: 'sso'
+  tab?: 'server' | 'sso'
   test_login?: string
 }
 
 export const Route = createFileRoute('/settings')({
   validateSearch: (s: Record<string, unknown>): SettingsSearch => ({
-    tab: s.tab === 'sso' ? 'sso' : undefined,
+    tab: s.tab === 'sso' || s.tab === 'server' ? s.tab : undefined,
     test_login: typeof s.test_login === 'string' ? s.test_login : undefined,
   }),
   component: Settings,
@@ -25,7 +26,7 @@ function Settings() {
   const { tab, test_login } = Route.useSearch()
   const navigate = useNavigate({ from: Route.fullPath })
   const canSSO = useCan('auth.settings')
-  const active = tab === 'sso' && canSSO ? 'sso' : 'general'
+  const active = tab === 'sso' && canSSO ? 'sso' : tab === 'server' ? 'server' : 'preferences'
   const cfg = useConfig()
   const { colorScheme, setColorScheme } = useMantineColorScheme()
   const [tz, setTz] = useState<TimeZonePref>(getTimeZone())
@@ -33,18 +34,17 @@ function Settings() {
     <>
       <PageHeader
         title="Settings"
-        description="Display preferences for this browser, and the server's effective configuration. pulsed is configured with PULSE_* environment variables (docs/operator/configuration.md); restart to change them."
+        description="Preferences are stored in this browser only. Server configuration and single sign-on apply to everyone and are managed on the server."
       />
-      <Tabs value={active} onChange={(v) => void navigate({ search: v === 'sso' ? { tab: 'sso' } : {} })} keepMounted={false}>
+      <Tabs value={active} onChange={(v) => void navigate({ search: v === 'sso' || v === 'server' ? { tab: v } : {} })} keepMounted={false}>
         <Tabs.List mb="sm">
-          <Tabs.Tab value="general">General</Tabs.Tab>
+          <Tabs.Tab value="preferences">Preferences</Tabs.Tab>
+          <Tabs.Tab value="server">Server configuration</Tabs.Tab>
           {canSSO && <Tabs.Tab value="sso">Single sign-on</Tabs.Tab>}
         </Tabs.List>
-        <Tabs.Panel value="general">
+        <Tabs.Panel value="preferences">
       <Card mb="sm">
-        <Title order={5} mb="xs">
-          Display (this browser)
-        </Title>
+        <CardHeader title="Display" description="Saved in this browser only; other browsers and users are not affected." />
         <SimpleGrid cols={{ base: 1, md: 2 }}>
           <Stack gap={4}>
             <Text size="sm" fw={500}>
@@ -82,13 +82,16 @@ function Settings() {
           </Stack>
         </SimpleGrid>
       </Card>
+        </Tabs.Panel>
+        <Tabs.Panel value="server">
+      <Text size="sm" c="dimmed" mb="sm">
+        The effective configuration of the running pulsed. It is set with PULSE_* environment variables (docs/operator/configuration.md) and read-only here; restart pulsed to change it.
+      </Text>
       <ErrorAlert error={cfg.error} />
       <SimpleGrid cols={{ base: 1, lg: 2 }} data-testid="config">
         {(cfg.data ?? []).map((s) => (
           <Card key={s.title}>
-            <Title order={5} mb="xs">
-              {s.title}
-            </Title>
+            <CardHeader title={s.title} />
             <Table verticalSpacing={3}>
               <Table.Tbody>
                 {s.items.map((i) => (
@@ -98,7 +101,7 @@ function Settings() {
                     </Table.Td>
                     <Table.Td ta="right">
                       {i.secret ? (
-                        <Badge size="sm" variant="light" color={i.value === 'set' ? 'teal' : 'gray'}>
+                        <Badge size="sm" variant="light" color={i.value === 'set' ? 'ok' : 'gray'}>
                           {i.value}
                         </Badge>
                       ) : (

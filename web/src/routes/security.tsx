@@ -1,4 +1,4 @@
-import { ActionIcon, Badge, Button, Card, Group, Modal, NumberInput, SimpleGrid, Stack, Table, Tabs, Text, TextInput, Title, Tooltip } from '@mantine/core'
+import { ActionIcon, Badge, Button, Card, Group, Modal, NumberInput, SimpleGrid, Stack, Table, Tabs, Text, TextInput, Tooltip } from '@mantine/core'
 import { useForm } from '@mantine/form'
 import { IconBan, IconLockOpen, IconPlus, IconShieldCheck, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
@@ -6,6 +6,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useState, type ReactNode } from 'react'
 import { admin, unwrap } from '@/api/client'
 import { useSecurity } from '@/api/queries'
+import { CardHeader } from '@/components/CardHeader'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { PageHeader } from '@/components/PageHeader'
 import { Can } from '@/components/Can'
@@ -26,7 +27,7 @@ function Flag({ label, on, hint }: { label: string; on: boolean; hint: string })
   return (
     <Tooltip label={hint} multiline maw={320}>
       <Group gap={6} wrap="nowrap">
-        <Badge variant="dot" color={on ? 'teal' : 'gray'}>
+        <Badge variant="dot" color={on ? 'ok' : 'gray'}>
           {label}
         </Badge>
       </Group>
@@ -37,10 +38,7 @@ function Flag({ label, on, hint }: { label: string; on: boolean; hint: string })
 function Section({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
   return (
     <Card>
-      <Group justify="space-between" mb="xs">
-        <Title order={5}>{title}</Title>
-        {action}
-      </Group>
+      <CardHeader title={title} actions={action} />
       {children}
     </Card>
   )
@@ -109,7 +107,7 @@ function Security() {
             <Button variant="default" leftSection={<IconShieldCheck size={14} />} onClick={() => setAllowing(true)}>
               Allow network
             </Button>
-            <Button color="red" variant="light" leftSection={<IconBan size={14} />} onClick={() => setBanning(true)}>
+            <Button color="danger" variant="light" leftSection={<IconBan size={14} />} onClick={() => setBanning(true)}>
               Ban network
             </Button>
           </Can>
@@ -158,7 +156,7 @@ function Security() {
                     <Table.Tr key={b.network}>
                       <Table.Td ff="monospace">{b.network}</Table.Td>
                       <Table.Td>
-                        <Badge variant="light" color={b.manual ? 'grape' : 'orange'}>
+                        <Badge variant="light" color={b.manual ? 'info' : 'warn'}>
                           {b.source}
                         </Badge>
                       </Table.Td>
@@ -259,7 +257,7 @@ function Security() {
                       </Table.Td>
                       <Table.Td>
                         <Can perm="security.write">
-                          <ActionIcon color="red" aria-label={`Remove ${a.network} from the allowlist`} onClick={() => disallow.mutate(a.network)}>
+                          <ActionIcon color="danger" aria-label={`Remove ${a.network} from the allowlist`} onClick={() => disallow.mutate(a.network)}>
                             <IconTrash size={14} />
                           </ActionIcon>
                         </Can>
@@ -321,7 +319,7 @@ function Security() {
               <Button variant="default" onClick={() => setBanning(false)}>
                 Cancel
               </Button>
-              <Button type="submit" color="red" loading={ban.isPending}>
+              <Button type="submit" color="danger" loading={ban.isPending}>
                 Ban
               </Button>
             </Group>

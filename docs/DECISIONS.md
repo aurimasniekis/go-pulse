@@ -742,6 +742,29 @@ provisional: revisit it once the CI medians are visible in the green logs, and m
 are slower than this machine. This is not a relaxation of a security requirement.
 Cost: a failing gate takes up to twice as long.
 
+### ADR-0047 — v0.2.0 dashboard design system: tokens, field order, status tones, drawer-vs-route, Settings split
+
+Status: accepted (operator approved the mock-ups on 2026-12-10). Refines ADR-0014; not a security-relevant change.
+
+- **Tokens.** Colours live in `web/src/theme/tokens.ts` and reach Mantine through `cssVariablesResolver`. Dark follows the
+  sibling projects' ladder (canvas, sidebar, surface, hover, elevated); light is a matching ladder. Accent is indigo; four
+  status tones (ok, warn, danger, info) replace the former seven ad-hoc hues. Font sizes 12/13/14/16/20, radii 4/6/8/10/12,
+  action icons 28 px, sentence-case badges. `theme/contrast.test.ts` checks every text token against its surfaces (WCAG AA,
+  4.5:1), including text over its own tint. Deviation from the mock-up: the light "ok" text is #036648 (the mock-up's
+  #047857 is 4.4:1 on its own tint over the canvas); the filled solid stays #047857.
+- **Field order.** The theme sets `inputWrapperOrder` to label, input, description, error, so helper text sits under the
+  box and inputs in a row line up. A monospace field uses `className="mono"` on the field (the wrapper rule makes only the
+  input mono); `ff="monospace"` stays valid on plain text but not on inputs.
+- **Status colour.** Components name a tone (`ok`, `warn`, `danger`, `info`, `gray`), never a hue; `statusColor()` in
+  `web/src/lib/status.ts` maps status words to tones.
+- **Drawer or route.** A detail view is a *drawer* when it is a read-mostly peek at a row of a list the user keeps in view
+  (a delivery log, a KV entry, a subject, a backup, a state). It is a *route* when the entity has its own sections or tabs,
+  its own destructive or credential actions, or is something people link to (a client, a user, a stream). Forms that create
+  or edit are modals. A drawer is never nested in another drawer; if it needs to grow tabs it becomes a route.
+- **Settings split.** Settings has three tabs: *Preferences* (stored in this browser only: time zone, colour scheme),
+  *Server configuration* (read-only effective configuration of pulsed) and *Single sign-on* (server, administrators).
+  `/settings?tab=server` and `?tab=sso` select the latter two.
+
 ## 2. Open review items
 
 | ID | Item | Default until decided |

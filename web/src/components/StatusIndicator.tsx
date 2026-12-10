@@ -1,19 +1,20 @@
 import { Badge, Group, Tooltip } from '@mantine/core'
 import { useCan } from '@/api/auth'
 import { useSystemInfo } from '@/api/queries'
+import type { StatusTone } from '@/theme/tokens'
 
 /** Header badge: pulsed API reachable + NATS connection (PL-UI-003). */
 export function StatusIndicator() {
   const can = useCan('dashboard.read')
   const { data, isError } = useSystemInfo(can)
-  let color = 'gray'
+  let color: StatusTone = 'gray'
   let label = 'connecting'
   if (!can) return null
   if (isError) {
-    color = 'red'
+    color = 'danger'
     label = 'API unreachable'
   } else if (data) {
-    color = data.nats.connected ? (data.ready ? 'teal' : 'yellow') : 'red'
+    color = data.nats.connected ? (data.ready ? 'ok' : 'warn') : 'danger'
     label = data.nats.connected ? `NATS ${data.nats.version}` : 'NATS down'
   }
   return (

@@ -14,7 +14,7 @@ export function OneTimeLinkModal({ link, title, children, onClose }: {
   return (
     <Modal opened={link !== null} onClose={onClose} title={title} size="lg" closeOnClickOutside={false}>
       <Stack gap="sm">
-        <Alert color="yellow" icon={<IconAlertTriangle size={16} />}>
+        <Alert color="warn" icon={<IconAlertTriangle size={16} />}>
           This link is shown once and works once{link ? `, until ${formatTime(link.expires_at)}` : ''}. Send it over a channel you trust.
         </Alert>
         {children}

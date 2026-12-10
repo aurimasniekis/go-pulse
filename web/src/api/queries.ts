@@ -210,6 +210,12 @@ export function useAlerts() {
   return useQuery({ queryKey: ['alerts'], queryFn: async () => unwrap(await admin.GET('/alerts')), refetchInterval: 10_000 })
 }
 
+/** Firing alert instances, for the sidebar count; 0 until loaded or when the user cannot read alerts. */
+export function useFiringAlerts(enabled = true): number {
+  const { data } = useQuery({ queryKey: ['alerts'], queryFn: async () => unwrap(await admin.GET('/alerts')), refetchInterval: 10_000, enabled })
+  return data?.firing ?? 0
+}
+
 export function useAlertHistory(rule?: string) {
   return useInfiniteQuery({
     queryKey: ['alerts', 'history', rule ?? ''],

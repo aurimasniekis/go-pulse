@@ -1,10 +1,11 @@
-import { ActionIcon, AppShell, Group, Kbd, NavLink, ScrollArea, Stack, Text, Tooltip, UnstyledButton, useComputedColorScheme, useMantineColorScheme } from '@mantine/core'
+import { ActionIcon, AppShell, Badge, Group, Indicator, Kbd, NavLink, ScrollArea, Stack, Text, Tooltip, UnstyledButton, useComputedColorScheme, useMantineColorScheme } from '@mantine/core'
 import { useDisclosure, useLocalStorage } from '@mantine/hooks'
 import { spotlight } from '@mantine/spotlight'
 import { IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconMoon, IconSearch, IconSun } from '@tabler/icons-react'
 import { Link, useRouterState } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import { useMe } from '@/api/auth'
+import { useFiringAlerts } from '@/api/queries'
 import { brandIcon as Brand, nav, visibleNav } from '@/lib/nav'
 import { CommandPalette } from './CommandPalette'
 import { NoAccess } from './NoAccess'
@@ -20,6 +21,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
   const me = useMe().data
   const perms = me?.permissions ?? []
   const items = visibleNav(perms)
+  const firing = useFiringAlerts(perms.includes('alerts.read'))
   const page = nav.find((n) => (n.to === '/' ? path === '/' : path.startsWith(n.to)))
   const allowed = !page || perms.includes(page.perm)
   const width = collapsed ? 52 : 210
@@ -31,7 +33,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
       navbar={{ width, breakpoint: 'sm', collapsed: { mobile: !mobileOpen } }}
       padding="md"
     >
-      <AppShell.Header px="sm">
+      <AppShell.Header px="sm" style={{ backgroundColor: 'var(--mantine-color-body)' }}>
         <Group h="100%" justify="space-between" wrap="nowrap">
           <Group gap="xs" wrap="nowrap">
             <ActionIcon hiddenFrom="sm" onClick={toggleMobile} aria-label="Toggle navigation">
@@ -64,9 +66,11 @@ export function AppLayout({ children }: { children: ReactNode }) {
           <Stack gap={8}>
             {groups.map((g) => (
               <Stack key={g} gap={1}>
-                {!collapsed && items.some((n) => n.group === g) && <Text size="xs" c="dimmed" fw={600} tt="uppercase" px={8} pt={4}>{g}</Text>}
+                {!collapsed && items.some((n) => n.group === g) && <Text size="xs" c="dimmed" fw={600} px={8} pt={4}>{g}</Text>}
                 {items.filter((n) => n.group === g).map((n) => {
                   const active = n.to === '/' ? path === '/' : path.startsWith(n.to)
+                  const count = n.to === '/alerts' ? firing : 0
+                  const icon = <n.icon size={16} stroke={1.6} />
                   const link = (
                     <NavLink
                       key={n.to}
@@ -74,8 +78,15 @@ export function AppLayout({ children }: { children: ReactNode }) {
                       to={n.to}
                       active={active}
                       label={collapsed ? undefined : n.label}
-                      leftSection={<n.icon size={16} stroke={1.6} />}
-                      aria-label={n.label}
+                      leftSection={count > 0 && collapsed ? <Indicator color="danger" size={8} offset={2}>{icon}</Indicator> : icon}
+                      rightSection={
+                        count > 0 && !collapsed ? (
+                          <Badge color="danger" variant="filled" size="sm" circle={count < 10} data-testid="nav-alert-count" aria-label={`${count} firing`}>
+                            {count}
+                          </Badge>
+                        ) : undefined
+                      }
+                      aria-label={count > 0 ? `${n.label}, ${count} firing` : n.label}
                     />
                   )
                   return collapsed ? <Tooltip key={n.to} label={n.label} position="right">{link}</Tooltip> : link

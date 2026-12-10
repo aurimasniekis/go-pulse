@@ -4,9 +4,11 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import type { AuditEntry } from '@/api/client'
 import { useAudit, type AuditQuery } from '@/api/queries'
+import { EmptyState } from '@/components/EmptyState'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { PageHeader } from '@/components/PageHeader'
 import { VirtualTable, type Column } from '@/components/VirtualTable'
+import { statusColor } from '@/lib/status'
 import { formatTime } from '@/lib/format'
 
 export const Route = createFileRoute('/audit')({
@@ -37,7 +39,7 @@ const columns: Column<AuditEntry>[] = [
     header: 'Result',
     width: '80px',
     render: (e) => (
-      <Badge size="sm" color={e.result === 'ok' ? 'teal' : e.result === 'denied' ? 'orange' : 'red'} variant="light">
+      <Badge size="sm" color={e.result === 'ok' || e.result === 'denied' ? statusColor(e.result) : 'danger'} variant="light">
         {e.result}
       </Badge>
     ),
@@ -154,7 +156,7 @@ function Audit() {
         columns={columns}
         rowKey={(e) => e.id}
         height="calc(100vh - 300px)"
-        empty={<Text size="sm" c="dimmed">{audit.isLoading ? 'Loading…' : 'No audit entries match'}</Text>}
+        empty={<EmptyState title={audit.isLoading ? 'Loading…' : 'No audit entries match'} py="md" />}
         footer={
           <Group justify="space-between">
             <Text size="xs" c="dimmed">

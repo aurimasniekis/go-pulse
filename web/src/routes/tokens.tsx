@@ -6,6 +6,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
 import { admin, unwrap, type Grant, type TokenDTO } from '@/api/client'
 import { useSystemInfo, useTokens } from '@/api/queries'
+import { EmptyState } from '@/components/EmptyState'
 import { ConfirmModal } from '@/components/ConfirmModal'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { cleanGrants, GrantsEditor } from '@/components/GrantsEditor'
@@ -13,6 +14,7 @@ import { PageHeader } from '@/components/PageHeader'
 import { Can } from '@/components/Can'
 import { SecretModal } from '@/components/SecretModal'
 import { Snippets } from '@/components/Snippets'
+import { statusColor } from '@/lib/status'
 import { timeAgo } from '@/lib/format'
 import { notifyErr, notifyOk } from '@/lib/notify'
 import { neverExpiresProblem } from '@/lib/tokens'
@@ -93,9 +95,7 @@ function Tokens() {
             {tokens.data?.length === 0 && (
               <Table.Tr>
                 <Table.Td colSpan={8}>
-                  <Text size="sm" c="dimmed">
-                    No tokens yet.
-                  </Text>
+                  <EmptyState title="No tokens yet." py="md" />
                 </Table.Td>
               </Table.Tr>
             )}
@@ -104,7 +104,7 @@ function Tokens() {
                 <Table.Td fw={500}>{t.name}</Table.Td>
                 <Table.Td ff="monospace">pulse_{t.prefix}_…</Table.Td>
                 <Table.Td>
-                  <Badge color={t.status === 'active' ? 'teal' : t.status === 'revoked' ? 'red' : 'gray'} variant="light">
+                  <Badge color={statusColor(t.status)} variant="light">
                     {t.status}
                   </Badge>
                 </Table.Td>
@@ -115,12 +115,12 @@ function Tokens() {
                 </Table.Td>
                 <Table.Td ff="monospace">{t.cidrs.join(', ') || 'any'}</Table.Td>
                 <Table.Td>{t.last_used_at ? `${timeAgo(t.last_used_at)} from ${t.last_used_ip}` : 'never'}</Table.Td>
-                <Table.Td>{t.never_expires || !t.expires_at ? <Badge variant="light" color="orange">Never</Badge> : new Date(t.expires_at).toLocaleDateString()}</Table.Td>
+                <Table.Td>{t.never_expires || !t.expires_at ? <Badge variant="light" color="warn">Never</Badge> : new Date(t.expires_at).toLocaleDateString()}</Table.Td>
                 <Table.Td>
                   {t.status === 'active' && (
                     <Can perm="clients.write">
                     <Tooltip label="Revoke">
-                      <ActionIcon color="red" aria-label={`Revoke ${t.name}`} onClick={() => setRevoking(t)}>
+                      <ActionIcon color="danger" aria-label={`Revoke ${t.name}`} onClick={() => setRevoking(t)}>
                         <IconBan size={14} />
                       </ActionIcon>
                     </Tooltip>

@@ -45,13 +45,13 @@ export function GrantsEditor({ value, onChange, actions = allActions }: { value:
               value={g.subject ?? ''}
               onChange={(e) => set(i, { subject: e.currentTarget.value })}
               error={g.action !== 'blobs' && g.subject && (g.action === 'state' ? /^[$]/.test(g.subject) : /^[$>*]|^_INBOX/.test(g.subject)) ? 'Not grantable' : undefined}
-              ff="monospace"
+              className="mono"
             />
           </Tooltip>
           {g.action === 'durable' && (
             <TextInput w={140} aria-label={`Grant ${i + 1} durable name`} placeholder="name" value={g.name ?? ''} onChange={(e) => set(i, { name: e.currentTarget.value })} />
           )}
-          <ActionIcon mt={4} color="red" aria-label={`Remove grant ${i + 1}`} onClick={() => onChange(value.filter((_, j) => j !== i))}>
+          <ActionIcon mt={4} color="danger" aria-label={`Remove grant ${i + 1}`} onClick={() => onChange(value.filter((_, j) => j !== i))}>
             <IconTrash size={14} />
           </ActionIcon>
         </Group>
