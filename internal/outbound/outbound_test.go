@@ -106,6 +106,26 @@ func setup(t *testing.T, allow []string) *fx {
 	return &fx{js: js, db: db, svc: svc}
 }
 
+// waitDeliveries polls until the delivery log of the hook has n rows. The sink answers before the service writes the log
+// row for that attempt, so a request seen by the sink does not mean its row exists yet.
+func (f *fx) waitDeliveries(t *testing.T, hookID string, n int) []Delivery {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		ds, err := f.svc.Deliveries(context.Background(), hookID, 0, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(ds) >= n {
+			return ds
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("delivery log has %d rows, want %d: %+v", len(ds), n, ds)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func (f *fx) pub(t *testing.T, subject, data string) {
 	t.Helper()
 	m := nats.NewMsg(subject)
@@ -153,8 +173,7 @@ func TestDeliveryOrderSignatureAndRetry(t *testing.T) {
 	if want := Sign([]byte(secret), []byte(r.body), time.Unix(atoi(ts), 0)); want != sig {
 		t.Fatalf("signature %s want %s", sig, want)
 	}
-	time.Sleep(100 * time.Millisecond)
-	ds, _ := f.svc.Deliveries(ctx, h.ID, 0, 10)
+	ds := f.waitDeliveries(t, h.ID, 3)
 	if len(ds) != 3 || ds[2].Outcome != "retry" || ds[2].StatusCode != 500 || ds[1].Outcome != "delivered" || ds[0].Seq != 2 {
 		t.Fatalf("log %+v", ds)
 	}
@@ -188,8 +207,7 @@ func TestDeadLetterThenNext(t *testing.T) {
 	if reqs[3].body != "2" {
 		t.Fatalf("after dead letter: %q", reqs[3].body)
 	}
-	time.Sleep(100 * time.Millisecond)
-	ds, _ := f.svc.Deliveries(ctx, h.ID, 0, 10)
+	ds := f.waitDeliveries(t, h.ID, 4)
 	outcomes := []string{}
 	for i := len(ds) - 1; i >= 0; i-- {
 		outcomes = append(outcomes, ds[i].Outcome)

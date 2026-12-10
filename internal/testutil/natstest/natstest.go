@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"math/rand/v2"
 	"net"
 	"os"
 	"os/exec"
@@ -45,16 +46,35 @@ type Env struct {
 // RawHost is the public NATS hostname the environment is initialised with.
 const RawHost = "r.pulse.test"
 
-// FreePort returns an unused TCP port on 127.0.0.1.
+var (
+	portMu   sync.Mutex
+	portUsed = map[int]bool{}
+)
+
+// FreePort returns an unused TCP port on 127.0.0.1. It never returns the same port twice in a process and picks below
+// the OS ephemeral range (32768 and up on Linux): a port the kernel just gave back from ":0" is a likely source port for
+// a client connection of a parallel test, which then makes the server fail to listen ("nats server not ready").
 func FreePort(t testing.TB) int {
 	t.Helper()
+	const lo, hi = 12000, 30000
 	var lc net.ListenConfig
-	l, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	portMu.Lock()
+	defer portMu.Unlock()
+	for range 200 {
+		p := lo + rand.IntN(hi-lo) //nolint:gosec // test port, not a secret
+		if portUsed[p] {
+			continue
+		}
+		l, err := lc.Listen(context.Background(), "tcp", fmt.Sprintf("127.0.0.1:%d", p))
+		if err != nil {
+			continue
+		}
+		_ = l.Close()
+		portUsed[p] = true
+		return p
 	}
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port
+	t.Fatal("no free port found")
+	return 0
 }
 
 // Options tweak Start.

@@ -94,7 +94,8 @@ func TestStatesCarDrivingEndToEnd(t *testing.T) {
 			if time.Now().After(deadline) {
 				t.Fatalf("%s: want %s within %s, last read %d %q", name, want, within, code, body)
 			}
-			time.Sleep(10 * time.Millisecond)
+			// The public listener allows 20 requests/s per address (burst 40): poll below that or the polling itself gets 429.
+			time.Sleep(100 * time.Millisecond)
 		}
 	}
 
