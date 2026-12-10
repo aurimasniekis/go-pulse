@@ -42,7 +42,7 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   navigation, a compact or comfortable density, a row-actions menu and a client-side NDJSON export of the loaded rows. The
   detail opens in a docked pane (JSON / Text / Hex payload, previous and next, copy as curl with a placeholder token, JSON,
   payload, replay command or link, and filter by a value); the focused event is the `focus` URL parameter. Filters can be saved
-  as views in the browser's storage. Shortcuts: `/` subject filter, `j` `k` or `[` `]` step, `Esc` close.
+  as views in the browser's storage. Shortcuts: `f` subject filter, `j` `k` or `[` `]` step, `Esc` close.
 - Dashboard: the States page shows an engine strip (health and lag, definitions in use, memory, errors since start) and a
   status pill per state (active, cleared, backfilling, disabled); the create button is now "New state".
 

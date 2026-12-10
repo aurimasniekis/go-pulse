@@ -8,7 +8,7 @@ const keys: [string[], string][] = [
   [['j', 'k'], 'Next / previous event'],
   [[']', '['], 'Next / previous event'],
   [['Esc'], 'Close the detail pane'],
-  [['/'], 'Focus the subject filter'],
+  [['f'], 'Focus the subject filter'],
 ]
 
 /** A popover listing the Explorer's keyboard shortcuts around its trigger. */

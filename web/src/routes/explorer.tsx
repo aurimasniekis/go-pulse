@@ -75,7 +75,16 @@ function toSearch(d: Draft, focus?: number): EventsQuery {
 
 /** The server refuses an oldest-first read that starts at both a sequence and a time. */
 function draftClash(d: Draft): string | null {
-  return d.dir === 'forward' && d.start_seq !== '' && d.range.start ? 'Oldest first starts at From seq or at the range start, not both.' : null
+  if (d.dir === 'forward' && d.start_seq !== '' && d.range.start) return 'Oldest first starts at From seq or at the range start, not both.'
+  return null
+}
+
+/** The sequence bounds point the wrong way for the order (the server answers 422). */
+function seqClash(d: Draft): string | null {
+  if (d.start_seq === '' || d.to_seq === '') return null
+  if (d.dir === 'forward' && d.start_seq > d.to_seq) return 'From seq is above Up to seq.'
+  if (d.dir === 'backward' && d.start_seq < d.to_seq) return 'Up to seq is below Down to seq.'
+  return null
 }
 
 const tableHeight = 'clamp(340px, calc(100vh - 520px), 1000px)'
@@ -137,7 +146,7 @@ function Explorer() {
 
   const subjects = useRef<HTMLInputElement>(null)
   useHotkeys([
-    ['/', (e) => { e.preventDefault(); subjects.current?.focus() }],
+    ['f', (e) => { e.preventDefault(); subjects.current?.focus() }],
     ['j', () => step(1)],
     ['k', () => step(-1)],
     [']', () => step(1)],
@@ -151,13 +160,15 @@ function Explorer() {
     document.body.append(a)
     a.click()
     a.remove()
-    URL.revokeObjectURL(url)
+    setTimeout(() => URL.revokeObjectURL(url), 0)
   }
 
-  const apply = () => void navigate({ search: toSearch(draft, focus) })
+  // The focused sequence belongs to one stream: another stream drops it.
+  const apply = () => void navigate({ search: toSearch(draft, draft.stream === stream ? focus : undefined) })
   const state = stripState({ fetching: events.isFetching, partial: !!last?.partial, hasNext: !!events.hasNextPage })
   const progress = scanProgress(last, applied)
   const clash = draftClash(draft)
+  const seqError = seqClash(draft)
   const docked = focus !== undefined
 
   return (
@@ -182,7 +193,7 @@ function Explorer() {
         testId="filter-bar"
         onApply={apply}
         onReset={() => void navigate({ search: applied.stream ? { stream: applied.stream } : {} })}
-        applyDisabled={!!clash || (!!draft.range.start && !!draft.range.end && Date.parse(draft.range.start) > Date.parse(draft.range.end))}
+        applyDisabled={!!clash || !!seqError || (!!draft.range.start && !!draft.range.end && Date.parse(draft.range.start) > Date.parse(draft.range.end))}
         activeCount={activeFilterCount(applied)}
         extra={
           <SavedViewsMenu
@@ -219,7 +230,7 @@ function Explorer() {
             ]}
           />
         </Field>
-        <NumberInput label={draft.dir === 'forward' ? 'From seq' : 'Up to seq'} min={1} value={draft.start_seq} onChange={(v) => set('start_seq', typeof v === 'number' ? v : '')} allowDecimal={false} />
+        <NumberInput label={draft.dir === 'forward' ? 'From seq' : 'Up to seq'} error={seqError} min={1} value={draft.start_seq} onChange={(v) => set('start_seq', typeof v === 'number' ? v : '')} allowDecimal={false} />
         <NumberInput label={draft.dir === 'forward' ? 'Up to seq' : 'Down to seq'} min={1} value={draft.to_seq} onChange={(v) => set('to_seq', typeof v === 'number' ? v : '')} allowDecimal={false} />
         <RangePicker value={draft.range} onChange={(r) => set('range', r)} label="Stored time" error={clash} />
       </FilterBar>
@@ -277,6 +288,8 @@ function Explorer() {
                 }
                 py="md"
               />
+            ) : events.isError ? (
+              <EmptyState title="Events could not be loaded" description="See the error above, then Refresh to try again." py="md" />
             ) : (
               <EmptyState title="No events match these filters" description="The whole range was scanned." py="md" />
             )
@@ -285,7 +298,7 @@ function Explorer() {
         {docked && (
           <EventPane
             event={event}
-            loading={fetched.isLoading}
+            loading={events.isLoading || fetched.isLoading}
             position={index >= 0 ? index + 1 : undefined}
             count={rows.length}
             onPrev={index > 0 ? () => step(-1) : undefined}

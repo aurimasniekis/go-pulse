@@ -46,6 +46,9 @@ export function ScanStrip({
   onStop: () => void
 }) {
   const tone = state === 'partial' ? 'warn' : state === 'scanning' ? 'info' : state === 'end' ? 'ok' : 'gray'
+  // A finished scan is 100 %, whatever the last scanned sequence says (the far end may hold no event); and the strip
+  // never says "Reached the end" beside a lower share.
+  const percent = progress?.percent === undefined ? undefined : state === 'end' ? 100 : Math.min(progress.percent, 99)
   const headline =
     state === 'scanning'
       ? 'Scanning…'
@@ -65,11 +68,11 @@ export function ScanStrip({
             {formatNumber(matches)} {matches === 1 ? 'event' : 'events'} loaded · scanned {formatNumber(scanned)} messages
             {progress ? ` · last scanned seq ${formatNumber(progress.scannedSeq)}` : ''} · {seconds.toFixed(1)} s
           </Text>
-          {progress?.percent !== undefined && (
+          {percent !== undefined && (
             <Group gap={6} wrap="nowrap">
-              <Progress value={progress.percent} w={120} size="sm" color={tone} aria-label="Share of the stream scanned" />
+              <Progress value={percent} w={120} size="sm" color={tone} aria-label="Share of the stream scanned" />
               <Text size="xs" c="dimmed">
-                {progress.percent}% of the stream
+                {percent}% of the stream
               </Text>
             </Group>
           )}

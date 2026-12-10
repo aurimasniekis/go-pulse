@@ -52,6 +52,9 @@ export function VirtualTable<T>({ rows, columns, rowKey, onRowClick, selectedKey
   }, [selectedIndex])
   const activeIndex = Math.min(active, rows.length - 1)
 
+  // A row the virtualizer has unmounted has no element to point at.
+  const activeMounted = activeIndex >= 0 && virt.getVirtualItems().some((vi) => vi.index === activeIndex)
+
   const move = (to: number) => {
     const i = Math.min(rows.length - 1, Math.max(0, to))
     setActive(i)
@@ -85,7 +88,7 @@ export function VirtualTable<T>({ rows, columns, rowKey, onRowClick, selectedKey
         aria-rowcount={rows.length + 1}
         aria-colcount={columns.length}
         tabIndex={rows.length > 0 ? 0 : -1}
-        aria-activedescendant={activeIndex >= 0 ? `${uid}-r${activeIndex}` : undefined}
+        aria-activedescendant={activeMounted ? `${uid}-r${activeIndex}` : undefined}
         className={classes.grid}
         onKeyDown={onKeyDown}
       >

@@ -136,11 +136,11 @@ test('detail pane: dock, step, copy as curl with a placeholder token, filter by 
 
 test('a focus link to an event outside the loaded rows still shows it', async ({ page }) => {
   await page.goto(`/explorer?subject=evt.nothing.matches.this.>&focus=${early[0].seq}`)
-  await expect(page.getByTestId('event-pane')).toContainText(`EVENTS #${early[0].seq}`)
+  await expect(page.getByTestId('event-pane')).toContainText(`EVENTS #${early[0].seq.toLocaleString('en-US')}`)
   await expect(page.getByTestId('event-pane').getByTestId('payload')).toContainText('"tag": "early"')
 })
 
-test('keyboard: the table is a grid, arrows move, Enter opens, j and k step, / focuses the subjects', async ({ page }) => {
+test('keyboard: the table is a grid, arrows move, Enter opens, j and k step, f focuses the subjects', async ({ page }) => {
   await page.goto(`/explorer?subject=${subject}`)
   const grid = page.getByRole('grid', { name: 'Events' })
   await expect(grid.getByRole('row')).toHaveCount(7)
@@ -154,7 +154,7 @@ test('keyboard: the table is a grid, arrows move, Enter opens, j and k step, / f
   await expect(pane).toContainText('3 of 6')
   await page.keyboard.press('k')
   await expect(pane).toContainText('2 of 6')
-  await page.keyboard.press('/')
+  await page.keyboard.press('f')
   await expect(page.getByRole('textbox', { name: 'Subjects' })).toBeFocused()
 })
 
@@ -197,5 +197,5 @@ test('audit and alerts history use the range picker', async ({ page }) => {
   const hist = page.getByTestId('history-range')
   await expect(hist.getByLabel('Start')).toBeVisible()
   await hist.getByLabel('End').fill('2020-01-02T00:00')
-  await expect(page.getByTestId('alert-history')).toContainText(/No alert in this range|Loading older history/)
+  await expect(page.getByTestId('alert-history')).toContainText(/No alert in this range|No alert in the loaded history yet|Loading older history/)
 })

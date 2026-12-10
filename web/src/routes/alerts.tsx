@@ -233,11 +233,16 @@ function Alerts() {
   const [range, setRange] = useState<TimeRange>({})
   const hist = useMemo(() => loaded.filter((h) => inRange(h.time, range)), [loaded, range])
   const oldest = loaded.at(-1)?.time
-  const needMore = !!range.start && !!history.hasNextPage && !!oldest && Date.parse(oldest) >= Date.parse(range.start)
+  // Older pages load until the oldest loaded entry reaches the Start, or, with only an End, until it is older than it.
+  const needMore =
+    !!history.hasNextPage &&
+    !!oldest &&
+    (range.start ? Date.parse(oldest) >= Date.parse(range.start) : !!range.end && Date.parse(oldest) > Date.parse(range.end))
   useEffect(() => {
     if (needMore && !history.isFetching) void history.fetchNextPage()
   }, [needMore, history.isFetching, loaded.length]) // eslint-disable-line react-hooks/exhaustive-deps
   const filtered = !!range.start || !!range.end
+  const partial = filtered && !!history.hasNextPage
   const notifiers = alerts.data?.notifiers ?? []
 
   return (
@@ -473,7 +478,7 @@ function Alerts() {
             {hist.length === 0 && (
               <Table.Tr>
                 <Table.Td colSpan={4}>
-                  <EmptyState title={filtered ? (needMore || history.isFetching ? 'Loading older history…' : 'No alert in this range') : 'No alert has fired yet.'} py="md" />
+                  <EmptyState title={filtered ? (needMore || history.isFetching ? 'Loading older history…' : partial ? 'No alert in the loaded history yet' : 'No alert in this range') : 'No alert has fired yet.'} py="md" />
                 </Table.Td>
               </Table.Tr>
             )}
@@ -508,6 +513,11 @@ function Alerts() {
             ))}
           </Table.Tbody>
         </Table>
+        {partial && (
+          <Text size="xs" c="dimmed" mt="xs" data-testid="history-partial">
+            Only the loaded history is searched so far; older entries may match. Load more to look further back.
+          </Text>
+        )}
         {history.hasNextPage && (
           <Group justify="center" mt="xs">
             <Button size="xs" variant="default" loading={history.isFetchingNextPage} onClick={() => void history.fetchNextPage()}>

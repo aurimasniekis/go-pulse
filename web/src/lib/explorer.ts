@@ -18,15 +18,21 @@ export interface ScanProgress {
 
 /**
  * How far the scan got along the stream's sequence span, from the last page's scanned_seq: highest going forward,
- * lowest newest first. The start is the start_seq (or the stream end the scan begins at); a time range only narrows
- * what matches, so the share is the share of the stream, not of the range.
+ * lowest newest first. The span runs from start_seq (or the stream end the scan begins at) to to_seq (or the other
+ * stream end). A time bound moves the scan's real start or end by an unknown number of sequences, so with one the
+ * share is unknown (no percent), but the last scanned sequence still is.
  */
-export function scanProgress(last: Pick<EventsPage, 'first_seq' | 'last_seq' | 'scanned_seq'> | undefined, q: Pick<EventsQuery, 'dir' | 'start_seq'>): ScanProgress | undefined {
+export function scanProgress(
+  last: Pick<EventsPage, 'first_seq' | 'last_seq' | 'scanned_seq'> | undefined,
+  q: Pick<EventsQuery, 'dir' | 'start_seq' | 'to_seq' | 'start_time' | 'end_time'>,
+): ScanProgress | undefined {
   if (!last || last.scanned_seq <= 0 || last.last_seq <= 0) return undefined
   const forward = q.dir === 'forward'
   const first = Math.max(1, last.first_seq)
+  if (q.start_time || q.end_time) return { covered: 0, total: 0, scannedSeq: last.scanned_seq }
   const begin = forward ? Math.min(Math.max(q.start_seq ?? first, first), last.last_seq) : Math.max(Math.min(q.start_seq ?? last.last_seq, last.last_seq), first)
-  const total = Math.max(1, forward ? last.last_seq - begin + 1 : begin - first + 1)
+  const far = forward ? Math.min(q.to_seq ?? last.last_seq, last.last_seq) : Math.max(q.to_seq ?? first, first)
+  const total = Math.max(1, forward ? far - begin + 1 : begin - far + 1)
   const covered = Math.min(total, Math.max(0, forward ? last.scanned_seq - begin + 1 : begin - last.scanned_seq + 1))
   return { covered, total, percent: Math.round((covered / total) * 100), scannedSeq: last.scanned_seq }
 }
@@ -40,9 +46,9 @@ export function eventsNDJSON(rows: EventDTO[]): string {
  * A curl command that reads the event back through the public HTTP API. The token is always a placeholder
  * ($PULSE_TOKEN): the dashboard session cookie never leaves the browser.
  */
-export function eventCurl(e: Pick<EventDTO, 'subject' | 'stream_time'>, publicUrl: string): string {
+export function eventCurl(e: Pick<EventDTO, 'subject' | 'seq'>, publicUrl: string): string {
   const base = (publicUrl || 'https://events.example.com').replace(/\/+$/, '') + '/api/v1'
-  return `curl -G ${base}/events -H "Authorization: Bearer $PULSE_TOKEN" \\\n  --data-urlencode ${shellQuote(`subject=${e.subject}`)} --data-urlencode ${shellQuote(`since=${e.stream_time}`)}`
+  return `curl -G ${base}/events -H "Authorization: Bearer $PULSE_TOKEN" \\\n  --data-urlencode ${shellQuote(`subject=${e.subject}`)} --data-urlencode ${shellQuote(`seq=${e.seq}`)} --data-urlencode limit=1`
 }
 
 export type FilterField = 'subject' | 'type' | 'header' | 'payload'

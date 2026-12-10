@@ -19,6 +19,14 @@ describe('scanProgress', () => {
     expect(scanProgress({ first_seq: 0, last_seq: 0, scanned_seq: 0 }, {})).toBeUndefined()
     expect(scanProgress(undefined, {})).toBeUndefined()
   })
+  it('ends at to_seq', () => {
+    expect(scanProgress({ ...page, scanned_seq: 400 }, { to_seq: 400 })).toMatchObject({ total: 601, percent: 100 })
+    expect(scanProgress({ ...page, scanned_seq: 600 }, { dir: 'forward', to_seq: 600 })).toMatchObject({ total: 600, percent: 100 })
+  })
+  it('has no share under a time bound, only the last scanned sequence', () => {
+    expect(scanProgress({ ...page, scanned_seq: 750 }, { start_time: '2026-03-01T00:00:00Z' })).toEqual({ covered: 0, total: 0, scannedSeq: 750 })
+    expect(scanProgress({ ...page, scanned_seq: 750 }, { dir: 'forward', end_time: '2026-03-01T00:00:00Z' })?.percent).toBeUndefined()
+  })
   it('never exceeds 100 %', () => {
     expect(scanProgress({ ...page, scanned_seq: 1 }, { start_seq: 5000 })?.percent).toBe(100)
   })
@@ -37,6 +45,8 @@ describe('exports', () => {
     expect(c).toContain('https://pulse.example.com/api/v1/events')
     expect(c).toContain('Bearer $PULSE_TOKEN')
     expect(c).toContain('subject=evt.a.b.c')
+    expect(c).toContain('seq=3')
+    expect(c).toContain('limit=1')
     expect(c).not.toMatch(/cookie|session/i)
     expect(eventCurl(e, '')).toContain('https://events.example.com/api/v1/events')
   })
