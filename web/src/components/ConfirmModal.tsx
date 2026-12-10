@@ -39,7 +39,7 @@ export function ConfirmModal({ opened, onClose, onConfirm, title, confirmText, c
           <Button variant="default" onClick={close}>
             Cancel
           </Button>
-          <Button color="red" disabled={typed !== confirmText} loading={loading} onClick={onConfirm}>
+          <Button color="danger" disabled={typed !== confirmText} loading={loading} onClick={onConfirm}>
             {action}
           </Button>
         </Group>

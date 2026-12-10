@@ -67,7 +67,7 @@ export function SetupPage({ initialToken, onDone }: { initialToken: string; onDo
               onChange={(e) => setEmail(e.currentTarget.value)} />
             <TextInput label="Display name" autoComplete="name" value={name} onChange={(e) => setName(e.currentTarget.value)} />
             <NewPasswordFields password={pw.password} confirm={pw.confirm} onChange={(password, confirm) => setPw({ password, confirm })} />
-            {error !== null && <Alert color="red">{errorMessage(error)}</Alert>}
+            {error !== null && <Alert color="danger">{errorMessage(error)}</Alert>}
             <Button type="submit" loading={pending} fullWidth>
               Create administrator
             </Button>

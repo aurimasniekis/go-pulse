@@ -59,7 +59,7 @@ export function TotpEnrollment({ onDone, onCancel }: { onDone: () => void; onCan
     <Stack gap="sm">
       {enrollment === null ? (
         error !== null ? (
-          <Alert color="red" title="Could not start enrollment">
+          <Alert color="danger" title="Could not start enrollment">
             <Stack gap="xs">
               <Text size="sm">{errorMessage(error)}</Text>
               <Group>
@@ -113,7 +113,7 @@ export function TotpEnrollment({ onDone, onCancel }: { onDone: () => void; onCan
               value={code}
               onChange={(e) => setCode(e.currentTarget.value)}
             />
-            {error !== null && <Alert color="red">{errorMessage(error)}</Alert>}
+            {error !== null && <Alert color="danger">{errorMessage(error)}</Alert>}
             <Group justify="flex-end">
               {onCancel && (
                 <Button variant="default" onClick={onCancel} disabled={pending}>

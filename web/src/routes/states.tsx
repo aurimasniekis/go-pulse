@@ -6,6 +6,7 @@ import { createFileRoute, Link } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { admin, check, unwrap, type Schemas } from '@/api/client'
 import { useStateDetail, useStates, useSystemInfo } from '@/api/queries'
+import { EmptyState } from '@/components/EmptyState'
 import { Can } from '@/components/Can'
 import { ConfirmModal } from '@/components/ConfirmModal'
 import { ErrorAlert } from '@/components/ErrorAlert'
@@ -29,7 +30,7 @@ function Warnings({ values }: { values: Pick<StateFormValues, 'visibility' | 'ch
   return (
     <Stack gap={6} data-testid="state-warnings">
       {w.map((t) => (
-        <Alert key={t} color="yellow" variant="light" icon={<IconAlertTriangle size={16} />} p="xs">
+        <Alert key={t} color="warn" variant="light" icon={<IconAlertTriangle size={16} />} p="xs">
           <Text size="xs">{t}</Text>
         </Alert>
       ))}
@@ -61,7 +62,7 @@ function TestPanel({ values }: { values: StateFormValues }) {
             </Text>
           )}
           {r.truncated && <Text size="xs" c="dimmed">Only the newest events were evaluated.</Text>}
-          {r.read_partial && <Text size="xs" c="orange">Reading events hit a budget: the list may be incomplete.</Text>}
+          {r.read_partial && <Text size="xs" c="warn">Reading events hit a budget: the list may be incomplete.</Text>}
           {r.steps.length > 0 && (
             <Table data-testid="state-test-steps" fz="xs">
               <Table.Thead>
@@ -78,11 +79,11 @@ function TestPanel({ values }: { values: StateFormValues }) {
                     <Table.Td ff="monospace">{formatTime(s.time)}</Table.Td>
                     <Table.Td ff="monospace">{s.subject}</Table.Td>
                     <Table.Td>
-                      <Badge size="xs" variant="light" color={s.error ? 'red' : s.changed ? 'teal' : 'gray'}>
+                      <Badge size="xs" variant="light" color={s.error ? 'danger' : s.changed ? 'ok' : 'gray'}>
                         {s.error ? 'error' : s.outcome}
                       </Badge>
                       {s.error && (
-                        <Text size="xs" c="red" ff="monospace">
+                        <Text size="xs" c="danger" ff="monospace">
                           {s.error}
                         </Text>
                       )}
@@ -146,20 +147,20 @@ function StateForm({ state, opened, limits, onClose }: { state: AdminState | nul
             {...form.getInputProps('filters')}
           />
           <Group grow align="flex-start">
-            <Textarea label="Set when" description="Expression (bool); empty means true" autosize minRows={2} styles={{ input: { fontFamily: 'monospace' } }} placeholder={"type == 'car.ignition.on.v1'"} {...form.getInputProps('set')} />
-            <Textarea label="Clear when" description="Expression (bool); clear wins over set" autosize minRows={2} styles={{ input: { fontFamily: 'monospace' } }} {...form.getInputProps('clear')} />
+            <Textarea label="Set when" description="Expression (bool); empty means true" autosize minRows={2} className="mono" placeholder={"type == 'car.ignition.on.v1'"} {...form.getInputProps('set')} />
+            <Textarea label="Clear when" description="Expression (bool); clear wins over set" autosize minRows={2} className="mono" {...form.getInputProps('clear')} />
           </Group>
           <Textarea
             label="Value"
             description="Expression evaluated when set; empty means null. Variables include payload, subject, tokens, type, source, headers, time and window"
             autosize
             minRows={2}
-            styles={{ input: { fontFamily: 'monospace' } }}
+            className="mono"
             placeholder="{driving: true}"
             {...form.getInputProps('value')}
           />
           <Group grow align="flex-start">
-            <TextInput label="Initial value (JSON)" description="Reported while cleared" ff="monospace" {...form.getInputProps('initial')} />
+            <TextInput label="Initial value (JSON)" description="Reported while cleared" className="mono" {...form.getInputProps('initial')} />
             <NumberInput label="TTL (seconds)" description="0 = never; else 10 s to 30 d" min={0} {...form.getInputProps('ttl_seconds')} />
             <Select
               label="Backfill"
@@ -198,15 +199,15 @@ function StateForm({ state, opened, limits, onClose }: { state: AdminState | nul
               <Group key={i} gap={6} align="flex-start" wrap="nowrap">
                 <TextInput w={120} aria-label={`Window ${i + 1} name`} placeholder="name" value={w.name} onChange={(e) => setWindow(i, { name: e.currentTarget.value })} error={form.errors[`windows.${i}.name`]} />
                 <NumberInput w={120} aria-label={`Window ${i + 1} seconds`} placeholder="seconds" min={60} step={60} value={w.duration_seconds} onChange={(n) => setWindow(i, { duration_seconds: n === '' ? '' : Number(n) })} error={form.errors[`windows.${i}.duration_seconds`]} />
-                <TextInput style={{ flex: 1 }} aria-label={`Window ${i + 1} where`} placeholder="where (bool)" ff="monospace" value={w.where} onChange={(e) => setWindow(i, { where: e.currentTarget.value })} />
-                <TextInput style={{ flex: 1 }} aria-label={`Window ${i + 1} value`} placeholder="value (number)" ff="monospace" value={w.value} onChange={(e) => setWindow(i, { value: e.currentTarget.value })} />
-                <TextInput style={{ flex: 1 }} aria-label={`Window ${i + 1} key`} placeholder="key (distinct)" ff="monospace" value={w.key} onChange={(e) => setWindow(i, { key: e.currentTarget.value })} />
-                <ActionIcon mt={4} color="red" aria-label={`Remove window ${i + 1}`} onClick={() => form.setFieldValue('windows', v.windows.filter((_, j) => j !== i))}>
+                <TextInput style={{ flex: 1 }} aria-label={`Window ${i + 1} where`} placeholder="where (bool)" className="mono" value={w.where} onChange={(e) => setWindow(i, { where: e.currentTarget.value })} />
+                <TextInput style={{ flex: 1 }} aria-label={`Window ${i + 1} value`} placeholder="value (number)" className="mono" value={w.value} onChange={(e) => setWindow(i, { value: e.currentTarget.value })} />
+                <TextInput style={{ flex: 1 }} aria-label={`Window ${i + 1} key`} placeholder="key (distinct)" className="mono" value={w.key} onChange={(e) => setWindow(i, { key: e.currentTarget.value })} />
+                <ActionIcon mt={4} color="danger" aria-label={`Remove window ${i + 1}`} onClick={() => form.setFieldValue('windows', v.windows.filter((_, j) => j !== i))}>
                   <IconTrash size={14} />
                 </ActionIcon>
               </Group>
             ))}
-            {form.errors.windows && <Text size="xs" c="red">{form.errors.windows}</Text>}
+            {form.errors.windows && <Text size="xs" c="danger">{form.errors.windows}</Text>}
           </Stack>
           <Divider />
           <Group align="flex-start" grow>
@@ -247,7 +248,7 @@ function Copy({ value, label }: { value: string; label: string }) {
   return (
     <CopyButton value={value}>
       {({ copied, copy }) => (
-        <ActionIcon onClick={copy} aria-label={label} color={copied ? 'teal' : 'gray'}>
+        <ActionIcon onClick={copy} aria-label={label} color={copied ? 'ok' : 'gray'}>
           {copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
         </ActionIcon>
       )}
@@ -297,14 +298,14 @@ function Detail({ id, limits, onClose, onEdit }: { id: string | null; limits?: L
         <Stack gap="sm" data-testid="state-detail">
           {s.description && <Text size="sm">{s.description}</Text>}
           <Group gap={6}>
-            <Badge variant="light" color={cur.active ? 'teal' : 'gray'}>
+            <Badge variant="light" color={cur.active ? 'ok' : 'gray'}>
               {cur.active ? 'set' : 'cleared'}
             </Badge>
-            <Badge variant="light" color={s.visibility === 'public' ? 'orange' : 'indigo'}>
+            <Badge variant="light" color={s.visibility === 'public' ? 'warn' : 'indigo'}>
               {s.visibility}
             </Badge>
             {!s.enabled && <Badge color="gray">disabled</Badge>}
-            {s.backfilling && <Badge color="blue" data-testid="badge-backfilling">backfilling</Badge>}
+            {s.backfilling && <Badge color="info" data-testid="badge-backfilling">backfilling</Badge>}
           </Group>
           <div>
             <Text size="xs" c="dimmed">
@@ -357,7 +358,7 @@ function Detail({ id, limits, onClose, onEdit }: { id: string | null; limits?: L
             </Table.Tbody>
           </Table>
           {cur.last_error && (
-            <Alert color="red" variant="light" title="Last error" data-testid="state-last-error">
+            <Alert color="danger" variant="light" title="Last error" data-testid="state-last-error">
               <Text size="xs" ff="monospace">
                 {cur.last_error}
               </Text>
@@ -398,20 +399,20 @@ function Detail({ id, limits, onClose, onEdit }: { id: string | null; limits?: L
                         <Group gap={4} wrap="nowrap">
                           {w.partial && (
                             <Tooltip label={w.complete_from ? `Complete from ${formatTime(w.complete_from)}` : 'Not complete yet'}>
-                              <Badge size="xs" color="yellow" variant="light">
+                              <Badge size="xs" color="warn" variant="light">
                                 partial
                               </Badge>
                             </Tooltip>
                           )}
                           {w.overflow > 0 && (
                             <Tooltip label={`${w.overflow} distinct keys evicted (cap reached)`}>
-                              <Badge size="xs" color="orange" variant="light">
+                              <Badge size="xs" color="warn" variant="light">
                                 overflow
                               </Badge>
                             </Tooltip>
                           )}
                           {!w.live && (
-                            <Badge size="xs" color="blue" variant="light">
+                            <Badge size="xs" color="info" variant="light">
                               backfilling
                             </Badge>
                           )}
@@ -445,7 +446,7 @@ function Detail({ id, limits, onClose, onEdit }: { id: string | null; limits?: L
               <Button size="xs" variant="default" leftSection={<IconRefresh size={14} />} loading={backfill.isPending} onClick={() => backfill.mutate(s.id)}>
                 Backfill
               </Button>
-              <Button size="xs" color="red" variant="light" leftSection={<IconTrash size={14} />} onClick={() => setDeleting(true)}>
+              <Button size="xs" color="danger" variant="light" leftSection={<IconTrash size={14} />} onClick={() => setDeleting(true)}>
                 Delete
               </Button>
             </Group>
@@ -496,7 +497,7 @@ function States() {
             <Text size="xs" c="dimmed">
               {formatNumber(limits.states)} of {formatNumber(limits.max_states)} states · {formatNumber(limits.windows)} of {formatNumber(limits.max_windows)} windows
             </Text>
-            <Badge size="xs" variant="light" color={limits.public ? 'orange' : 'gray'}>
+            <Badge size="xs" variant="light" color={limits.public ? 'warn' : 'gray'}>
               {limits.public ? 'public reads on' : 'public reads off'}
             </Badge>
           </Group>
@@ -519,9 +520,7 @@ function States() {
             {states.data && shown.length === 0 && (
               <Table.Tr>
                 <Table.Td colSpan={7}>
-                  <Text size="sm" c="dimmed">
-                    {all.length === 0 ? 'No states yet.' : 'No state matches the search.'}
-                  </Text>
+                  <EmptyState title={all.length === 0 ? 'No states yet.' : 'No state matches the search.'} py="md" />
                 </Table.Td>
               </Table.Tr>
             )}
@@ -538,26 +537,26 @@ function States() {
                   )}
                   {s.filters.includes('evt.>') && (
                     <Tooltip label="Matches every event">
-                      <Badge size="xs" color="yellow" ml={6} variant="light">
+                      <Badge size="xs" color="warn" ml={6} variant="light">
                         wide
                       </Badge>
                     </Tooltip>
                   )}
                 </Table.Td>
                 <Table.Td>
-                  <Badge variant="light" color={s.visibility === 'public' ? 'orange' : 'indigo'}>
+                  <Badge variant="light" color={s.visibility === 'public' ? 'warn' : 'indigo'}>
                     {s.visibility}
                   </Badge>
                 </Table.Td>
                 <Table.Td>
-                  <Badge variant="light" color={s.current.active ? 'teal' : 'gray'}>
+                  <Badge variant="light" color={s.current.active ? 'ok' : 'gray'}>
                     {s.current.active ? 'set' : 'cleared'}
                   </Badge>
                 </Table.Td>
                 <Table.Td ff="monospace">{valueText(s.current.value)}</Table.Td>
                 <Table.Td>{s.current.changed_at ? timeAgo(s.current.changed_at) : 'never'}</Table.Td>
                 <Table.Td ta="right">{formatNumber(s.current.matched)}</Table.Td>
-                <Table.Td ta="right">{s.current.errors ? <Text c="red" size="sm" span>{formatNumber(s.current.errors)}</Text> : 0}</Table.Td>
+                <Table.Td ta="right">{s.current.errors ? <Text c="danger" size="sm" span>{formatNumber(s.current.errors)}</Text> : 0}</Table.Td>
               </Table.Tr>
             ))}
           </Table.Tbody>

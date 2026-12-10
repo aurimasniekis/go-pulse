@@ -2,6 +2,11 @@
   --pulse-mono: var(--mantine-font-family-monospace);
 }
 
+/* The page canvas; cards, modals and menus use --mantine-color-body (the surface). */
+html body {
+  background-color: var(--pulse-bg-canvas);
+}
+
 body {
   font-feature-settings: 'cv11', 'ss01', 'tnum';
 }
@@ -11,12 +16,43 @@ body {
   font-size: var(--mantine-font-size-sm);
 }
 
+/* An input wrapper marked .mono (className="mono" on a TextInput, Textarea, ...) makes the field mono, not its
+   label, description or error. Never put ff="monospace" on an input: it would reach the label too. */
+.mantine-InputWrapper-root.mono {
+  font-family: inherit;
+  font-size: inherit;
+}
+.mantine-InputWrapper-root.mono :is(.mantine-Input-input, .mantine-PillsInput-input, .mantine-TagsInput-inputField, .mantine-MultiSelect-inputField) {
+  font-family: var(--pulse-mono);
+  font-size: var(--mantine-font-size-sm);
+}
+
 /* Code must read exactly as typed: no programming ligatures (e.g. != rendered as ≠). */
 code,
 pre,
 kbd,
 .mono,
+.mantine-InputWrapper-root.mono :is(.mantine-Input-input, .mantine-PillsInput-input, .mantine-TagsInput-inputField),
 [style*='font-family-monospace'] {
   font-variant-ligatures: none;
   font-feature-settings: 'liga' 0, 'calt' 0;
+}
+
+/* Keyboard focus ring for everything Mantine does not style itself (links, raw buttons, tabbable containers). */
+:where(a, button, summary, [role='button'], [role='tab'], [tabindex]):focus-visible {
+  outline: 2px solid var(--pulse-focus);
+  outline-offset: 2px;
+}
+
+/* Page header icon tile and sidebar group labels. */
+.pulse-page-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: var(--mantine-radius-md);
+  color: var(--pulse-accent-fg);
+  background: var(--pulse-accent-soft);
 }

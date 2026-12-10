@@ -5,6 +5,18 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## [Unreleased]
 
+### Changed
+
+- Dashboard: new design tokens for light and dark (indigo accent, four status tones, 12/13/14/16/20 px type, 28 px action
+  icons, sentence-case badges, focus ring), checked by a contrast test; a refreshed sidebar and header with a firing-alert
+  count on the Alerts entry, an icon on every page header, and shared empty-state and card-heading components.
+- Dashboard: helper text now sits under its input (label, input, description, error) in every form, and monospace
+  fields no longer make their label monospace.
+- Dashboard: every status badge, alert and button uses one of four status tones through `statusColor()` instead of
+  per-page hues.
+- Dashboard: Settings is split into Preferences (this browser), Server configuration (read-only) and Single sign-on;
+  the server configuration moved to `/settings?tab=server`. The drawer-or-route rule is recorded in ADR-0047.
+
 ## [0.1.9] - 2026-12-01
 
 ### Known limitations

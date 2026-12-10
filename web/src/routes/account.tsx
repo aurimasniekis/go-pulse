@@ -6,6 +6,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
 import { meKey, roleInfo, useAuthConfig, useMe, type Role } from '@/api/auth'
+import { CardHeader } from '@/components/CardHeader'
 import { RoleBadges } from '@/components/RoleBadges'
 import { useAccountMutations, useMyIdentities, useMySessions, useMyTokens } from '@/api/users'
 import { ErrorAlert } from '@/components/ErrorAlert'
@@ -30,9 +31,7 @@ function Account() {
       <PageHeader title="Account" description="Your profile, sign-in methods, sessions and personal access tokens." />
       <SimpleGrid cols={{ base: 1, lg: 2 }} spacing="sm" mb="sm">
         <Card>
-          <Title order={5} mb="xs">
-            Profile
-          </Title>
+          <CardHeader title="Profile" />
           <Table variant="vertical" withTableBorder={false}>
             <Table.Tbody>
               <Table.Tr>
@@ -80,7 +79,7 @@ function TwoFactorCard() {
     <Card>
       <Group justify="space-between" mb="xs">
         <Title order={5}>Two-factor authentication</Title>
-        <Badge color={u.mfa_enrolled ? 'teal' : u.mfa_required ? 'red' : 'gray'} variant="light" leftSection={<IconShieldCheck size={12} />}>
+        <Badge color={u.mfa_enrolled ? 'ok' : u.mfa_required ? 'danger' : 'gray'} variant="light" leftSection={<IconShieldCheck size={12} />}>
           {u.mfa_enrolled ? 'authenticator app' : u.mfa_required ? 'required, not set up' : 'off'}
         </Badge>
       </Group>
@@ -102,7 +101,7 @@ function TwoFactorCard() {
             </Button>
           )}
           {u.mfa_enrolled && !u.mfa_required && (
-            <Button size="xs" variant="subtle" color="red" loading={m.disableTotp.isPending}
+            <Button size="xs" variant="subtle" color="danger" loading={m.disableTotp.isPending}
               onClick={() => m.disableTotp.mutate(undefined, { onSuccess: () => notifyOk('Authenticator removed'), onError: notifyErr })}>
               Remove
             </Button>
@@ -137,9 +136,7 @@ function PasswordCard() {
   const [error, setError] = useState<unknown>(null)
   return (
     <Card mb="sm">
-      <Title order={5} mb="xs">
-        Password
-      </Title>
+      <CardHeader title="Password" />
       <form
         aria-label="Change password"
         onSubmit={(e) => {
@@ -167,7 +164,7 @@ function PasswordCard() {
             onChange={(password, confirm) => setPw({ password, confirm })} />
         </SimpleGrid>
         {error !== null && (
-          <Alert color="red" mt="sm">
+          <Alert color="danger" mt="sm">
             {errorMessage(error)}
           </Alert>
         )}
@@ -186,9 +183,7 @@ function SessionsCard() {
   const m = useAccountMutations()
   return (
     <Card mb="sm">
-      <Title order={5} mb="xs">
-        Sessions
-      </Title>
+      <CardHeader title="Sessions" />
       <ErrorAlert error={sessions.error} />
       <Table striped highlightOnHover>
         <Table.Thead>
@@ -223,7 +218,7 @@ function SessionsCard() {
                     this session
                   </Badge>
                 ) : (
-                  <Button size="compact-xs" variant="subtle" color="red" leftSection={<IconLogout size={12} />}
+                  <Button size="compact-xs" variant="subtle" color="danger" leftSection={<IconLogout size={12} />}
                     onClick={() => m.revokeSession.mutate(s.id, { onSuccess: () => notifyOk('Signed out'), onError: notifyErr })}>
                     Sign out
                   </Button>
@@ -244,9 +239,7 @@ function IdentitiesCard() {
   if (providers.length === 0 && (ids.data ?? []).length === 0) return null
   return (
     <Card mb="sm">
-      <Title order={5} mb="xs">
-        Single sign-on identities
-      </Title>
+      <CardHeader title="Single sign-on identities" />
       <Stack gap="xs">
         {(ids.data ?? []).length === 0 ? (
           <Text size="sm" c="dimmed">
@@ -360,7 +353,7 @@ function TokensCard() {
                       revoked
                     </Badge>
                   ) : (
-                    <Button size="compact-xs" variant="subtle" color="red" leftSection={<IconTrash size={12} />}
+                    <Button size="compact-xs" variant="subtle" color="danger" leftSection={<IconTrash size={12} />}
                       onClick={() => m.revokeToken.mutate(t.id, { onSuccess: () => notifyOk('Token revoked'), onError: notifyErr })}>
                       Revoke
                     </Button>

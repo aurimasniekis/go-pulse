@@ -5,6 +5,7 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { admin, unwrap, type Grant } from '@/api/client'
 import { useClient, useClientConnections, useSystemInfo } from '@/api/queries'
+import { CardHeader } from '@/components/CardHeader'
 import { ConfirmModal } from '@/components/ConfirmModal'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { cleanGrants, GrantsEditor } from '@/components/GrantsEditor'
@@ -86,7 +87,7 @@ function ClientDetail() {
               <Button variant="default" leftSection={<IconRefresh size={14} />} disabled={c.status === 'revoked'} onClick={() => setRotating(true)}>
                 Rotate credentials
               </Button>
-              <Button color="red" variant="light" leftSection={<IconBan size={14} />} disabled={c.status === 'revoked'} onClick={() => setRevoking(true)}>
+              <Button color="danger" variant="light" leftSection={<IconBan size={14} />} disabled={c.status === 'revoked'} onClick={() => setRevoking(true)}>
                 Revoke
               </Button>
             </Can>
@@ -97,7 +98,7 @@ function ClientDetail() {
       {c && (
         <Stack gap="md">
           {c.expires_soon && (
-            <Alert color="yellow" title="Credentials expire soon">
+            <Alert color="warn" title="Credentials expire soon">
               They expire on {formatTime(c.expires_at)}. Rotate them and hand the new .creds to the tool.
             </Alert>
           )}
@@ -136,9 +137,7 @@ function ClientDetail() {
               </Table>
             </Card>
             <Card>
-              <Title order={5} mb="xs">
-                Grants
-              </Title>
+              <CardHeader title="Grants" />
               <GrantsEditor value={grants} onChange={setGrants} />
               <Can perm="clients.write">
               <Group justify="flex-end" mt="xs">
@@ -156,9 +155,7 @@ function ClientDetail() {
             </Card>
           </SimpleGrid>
           <Card>
-            <Title order={5} mb="xs">
-              Live connections
-            </Title>
+            <CardHeader title="Live connections" />
             <Table.ScrollContainer minWidth={700}>
               <Table data-testid="connections-table">
                 <Table.Thead>
@@ -216,9 +213,7 @@ function ClientDetail() {
           </Card>
           {sys.data && (
             <Card>
-              <Title order={5} mb="xs">
-                Connect
-              </Title>
+              <CardHeader title="Connect" />
               <Snippets
                 snippets={clientSnippets({ name: c.name, natsUrl: sys.data.connect.nats_url, publicUrl: sys.data.connect.public_url, grants: c.grants })}
               />

@@ -31,7 +31,7 @@ export const eventColumns: Column<EventDTO>[] = [
     header: 'Subject',
     width: 'minmax(180px, 1.2fr)',
     render: (e) => (
-      <Text size="sm" ff="monospace" c={e.subject_valid ? undefined : 'orange'} truncate>
+      <Text size="sm" ff="monospace" c={e.subject_valid ? undefined : 'warn'} truncate>
         {e.subject}
       </Text>
     ),

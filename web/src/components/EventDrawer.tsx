@@ -9,7 +9,7 @@ function Copy({ value, label }: { value: string; label: string }) {
     <CopyButton value={value} timeout={1500}>
       {({ copied, copy }) => (
         <Tooltip label={copied ? 'Copied' : label}>
-          <ActionIcon onClick={copy} aria-label={label} color={copied ? 'teal' : 'gray'}>
+          <ActionIcon onClick={copy} aria-label={label} color={copied ? 'ok' : 'gray'}>
             {copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
           </ActionIcon>
         </Tooltip>
@@ -50,10 +50,10 @@ export function EventDrawer({ event, onClose }: { event: EventDTO | null; onClos
             {event.untyped ? <Badge color="gray">untyped</Badge> : <Badge>{event.type}</Badge>}
             {!event.subject_valid && (
               <Tooltip label="Subject does not follow evt.<domain>.<entity>.<action>[.<key>]">
-                <Badge color="orange">non-conforming subject</Badge>
+                <Badge color="warn">non-conforming subject</Badge>
               </Tooltip>
             )}
-            {event.blob && <Badge color="violet">blob</Badge>}
+            {event.blob && <Badge color="info">blob</Badge>}
           </Group>
           <Table withRowBorders={false} verticalSpacing={2}>
             <Table.Tbody>

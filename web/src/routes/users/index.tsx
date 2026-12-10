@@ -90,15 +90,15 @@ function Users() {
                     <Group gap={4}>
                       {u.has_password && <Badge size="xs" variant="outline">password</Badge>}
                       {u.mfa_enrolled ? (
-                        <Badge size="xs" variant="outline" color="teal">2FA</Badge>
+                        <Badge size="xs" variant="outline" color="ok">2FA</Badge>
                       ) : u.mfa_required && u.has_password ? (
-                        <Badge size="xs" variant="outline" color="orange">2FA pending</Badge>
+                        <Badge size="xs" variant="outline" color="warn">2FA pending</Badge>
                       ) : null}
-                      {u.provisioned_via === 'jit' && <Badge size="xs" variant="outline" color="grape">SSO</Badge>}
+                      {u.provisioned_via === 'jit' && <Badge size="xs" variant="outline" color="info">SSO</Badge>}
                     </Group>
                   </Table.Td>
                   <Table.Td>
-                    <Badge size="sm" variant="dot" color={u.enabled ? 'teal' : 'gray'}>
+                    <Badge size="sm" variant="dot" color={u.enabled ? 'ok' : 'gray'}>
                       {u.enabled ? 'enabled' : 'disabled'}
                     </Badge>
                   </Table.Td>
@@ -136,7 +136,7 @@ function Users() {
                     <Table.Td>{formatTime(i.expires_at)}</Table.Td>
                     <Table.Td>
                       {canManage && (
-                        <Button size="compact-xs" variant="subtle" color="red" leftSection={<IconTrash size={12} />}
+                        <Button size="compact-xs" variant="subtle" color="danger" leftSection={<IconTrash size={12} />}
                           onClick={() => m.revokeInvitation.mutate(i.id, { onSuccess: () => notifyOk('Invitation revoked'), onError: notifyErr })}>
                           Revoke
                         </Button>

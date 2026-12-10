@@ -7,6 +7,8 @@ import { useState } from 'react'
 import { ROLES, useAuthConfig } from '@/api/auth'
 import type { ProviderInput, SSOProvider } from '@/api/client'
 import { useSSOMappings, useSSOMutations, useSSOProviders, useSSOSettings, useSSOTestResult } from '@/api/users'
+import { CardHeader } from '@/components/CardHeader'
+import { EmptyState } from '@/components/EmptyState'
 import { ConfirmModal } from '@/components/ConfirmModal'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { RoleBadges } from '@/components/RoleBadges'
@@ -47,9 +49,7 @@ export function SSOSettings({ testLogin }: { testLogin?: string }) {
         </Text>
         <ErrorAlert error={providers.error} />
         {(providers.data ?? []).length === 0 ? (
-          <Text size="sm" c="dimmed">
-            No provider yet.
-          </Text>
+          <EmptyState title="No provider yet." py="md" />
         ) : (
           <Table striped data-testid="sso-providers">
             <Table.Thead>
@@ -76,7 +76,7 @@ export function SSOSettings({ testLogin }: { testLogin?: string }) {
                   <Table.Td>{p.provisioning === 'jit' ? 'created at first sign-in' : 'linked by an administrator'}</Table.Td>
                   <Table.Td>{p.test_login_ok_at ? formatTime(p.test_login_ok_at) : 'never'}</Table.Td>
                   <Table.Td>
-                    <Badge size="sm" variant="dot" color={p.enabled ? 'teal' : 'gray'}>
+                    <Badge size="sm" variant="dot" color={p.enabled ? 'ok' : 'gray'}>
                       {p.enabled ? 'enabled' : 'disabled'}
                     </Badge>
                   </Table.Td>
@@ -94,7 +94,7 @@ export function SSOSettings({ testLogin }: { testLogin?: string }) {
                           Test login
                         </Button>
                       )}
-                      <Button size="compact-xs" variant="subtle" color="red" onClick={() => setDeleting(p)} aria-label={`Delete ${p.slug}`}>
+                      <Button size="compact-xs" variant="subtle" color="danger" onClick={() => setDeleting(p)} aria-label={`Delete ${p.slug}`}>
                         <IconTrash size={12} />
                       </Button>
                     </Group>
@@ -106,9 +106,7 @@ export function SSOSettings({ testLogin }: { testLogin?: string }) {
         )}
       </Card>
       <Card>
-        <Title order={5} mb="xs">
-          SSO-only
-        </Title>
+        <CardHeader title="SSO-only" />
         <Switch
           checked={ssoOnly}
           label="Disable password sign-in"
@@ -245,7 +243,7 @@ function ProviderForm({ provider, callback, onClose }: { provider: SSOProvider |
       }}
     >
       <Stack gap="sm">
-        <Alert color="blue">
+        <Alert color="info">
           Redirect URI to register: <Code>{provider?.redirect_uri ?? callback}</Code>
         </Alert>
         <SimpleGrid cols={{ base: 1, md: 2 }} spacing="sm">
@@ -346,7 +344,7 @@ function MappingsModal({ provider, onClose }: { provider: SSOProvider | null; on
                   <RoleBadges roles={[mp.role]} />
                 </Table.Td>
                 <Table.Td ta="right">
-                  <Button size="compact-xs" variant="subtle" color="red"
+                  <Button size="compact-xs" variant="subtle" color="danger"
                     onClick={() => provider && m.deleteMapping.mutate({ id: provider.id, mapping: mp.id }, { onError: notifyErr })}>
                     Remove
                   </Button>
@@ -380,10 +378,8 @@ function TestResultCard({ providerId, providers }: { providerId: string; provide
   const name = providers.find((p) => p.id === providerId)?.display_name ?? providerId
   const r = res.data
   return (
-    <Card withBorder style={{ borderColor: 'var(--mantine-color-teal-5)' }} data-testid="sso-test-result">
-      <Title order={5} mb="xs">
-        Test login: {name}
-      </Title>
+    <Card withBorder style={{ borderColor: 'var(--mantine-color-ok-text)' }} data-testid="sso-test-result">
+      <CardHeader title={<>Test login: {name}</>} />
       <ErrorAlert error={res.error} />
       {r && (
         <Stack gap="xs">

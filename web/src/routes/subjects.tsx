@@ -4,6 +4,7 @@ import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
 import type { Schemas } from '@/api/client'
 import { useSubjectInfo, useSubjectTree } from '@/api/queries'
+import { EmptyState } from '@/components/EmptyState'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { PageHeader } from '@/components/PageHeader'
 import { formatBytes, formatNumber, formatTime, shellQuote, timeAgo } from '@/lib/format'
@@ -170,7 +171,7 @@ function Subjects() {
       />
       <ErrorAlert error={root.error} />
       {idx && idx.dropped > 0 && (
-        <Alert color="yellow" mb="sm" title="Subject index is full">
+        <Alert color="warn" mb="sm" title="Subject index is full">
           {formatNumber(idx.dropped)} subject updates were not indexed. Events are still stored and counted; only the per-subject index is
           capped. See docs/SIZING.md for the cardinality guideline.
         </Alert>
@@ -192,9 +193,7 @@ function Subjects() {
               {root.data?.nodes.length === 0 && (
                 <Table.Tr>
                   <Table.Td colSpan={6}>
-                    <Text size="sm" c="dimmed">
-                      No subjects indexed yet.
-                    </Text>
+                    <EmptyState title="No subjects indexed yet." py="md" />
                   </Table.Td>
                 </Table.Tr>
               )}

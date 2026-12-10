@@ -1,9 +1,10 @@
-import { ActionIcon, Anchor, Badge, Button, Card, Group, SimpleGrid, Stack, Table, Text, Title, Tooltip } from '@mantine/core'
+import { ActionIcon, Anchor, Badge, Button, Card, Group, SimpleGrid, Stack, Table, Text, Tooltip } from '@mantine/core'
 import { IconEdit, IconListSearch, IconTrash } from '@tabler/icons-react'
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
 import { useState, type ReactNode } from 'react'
 import type { ConsumerDTO } from '@/api/client'
 import { useConsumers, useStream, useStreamMutations } from '@/api/queries'
+import { CardHeader } from '@/components/CardHeader'
 import { ConfirmModal } from '@/components/ConfirmModal'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { PageHeader } from '@/components/PageHeader'
@@ -71,7 +72,7 @@ function StreamDetail() {
             <Button variant="default" leftSection={<IconEdit size={14} />} disabled={!s || s.managed || s.kind !== 'stream'} onClick={() => setEditing(true)}>
               Edit
             </Button>
-            <Button color="red" variant="light" leftSection={<IconTrash size={14} />} disabled={!s || s.managed} onClick={() => setDeleting(true)}>
+            <Button color="danger" variant="light" leftSection={<IconTrash size={14} />} disabled={!s || s.managed} onClick={() => setDeleting(true)}>
               Delete
             </Button>
             </Can>
@@ -93,9 +94,7 @@ function StreamDetail() {
           </Card>
           <SimpleGrid cols={{ base: 1, md: 2 }}>
             <Card>
-              <Title order={5} mb="xs">
-                Configuration
-              </Title>
+              <CardHeader title="Configuration" />
               <Table withRowBorders={false} verticalSpacing={2}>
                 <Table.Tbody>
                   <KV k="Subjects" v={<span style={{ fontFamily: 'var(--mantine-font-family-monospace)' }}>{s.subjects.join(', ') || '—'}</span>} />
@@ -113,9 +112,7 @@ function StreamDetail() {
               </Table>
             </Card>
             <Card>
-              <Title order={5} mb="xs">
-                State
-              </Title>
+              <CardHeader title="State" />
               <Table withRowBorders={false} verticalSpacing={2}>
                 <Table.Tbody>
                   <KV k="First sequence" v={formatNumber(s.state.first_seq)} />
@@ -128,9 +125,7 @@ function StreamDetail() {
             </Card>
           </SimpleGrid>
           <Card>
-            <Title order={5} mb="xs">
-              Consumers
-            </Title>
+            <CardHeader title="Consumers" />
             <ErrorAlert error={consumers.error} />
             <Table.ScrollContainer minWidth={800}>
               <Table data-testid="consumers-table">
@@ -170,7 +165,7 @@ function StreamDetail() {
                             </Badge>
                           )}
                           {c.paused && (
-                            <Badge size="xs" color="yellow">
+                            <Badge size="xs" color="warn">
                               paused
                             </Badge>
                           )}
@@ -189,7 +184,7 @@ function StreamDetail() {
                       <Table.Td>
                         <Can perm="streams.write">
                         <Tooltip label="Delete consumer">
-                          <ActionIcon color="red" onClick={() => setDelConsumer(c)} aria-label={`Delete consumer ${c.name}`}>
+                          <ActionIcon color="danger" onClick={() => setDelConsumer(c)} aria-label={`Delete consumer ${c.name}`}>
                             <IconTrash size={14} />
                           </ActionIcon>
                         </Tooltip>

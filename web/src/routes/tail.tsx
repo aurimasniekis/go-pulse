@@ -8,6 +8,8 @@ import { EventDrawer } from '@/components/EventDrawer'
 import { eventColumns } from '@/components/eventColumns'
 import { PageHeader } from '@/components/PageHeader'
 import { VirtualTable } from '@/components/VirtualTable'
+import { EmptyState } from '@/components/EmptyState'
+import { statusColor } from '@/lib/status'
 
 export const Route = createFileRoute('/tail')({ component: Tail })
 
@@ -20,8 +22,6 @@ interface Notice {
 }
 
 type Status = 'idle' | 'connecting' | 'live' | 'error'
-
-const statusColor: Record<Status, string> = { idle: 'gray', connecting: 'yellow', live: 'teal', error: 'red' }
 
 function Tail() {
   const streams = useStreams()
@@ -115,7 +115,7 @@ function Tail() {
           />
           <TagsInput label="Subjects" placeholder="all subjects" value={subjects} onChange={setSubjects} disabled={running} style={{ flex: 1 }} />
           {running ? (
-            <Button color="red" variant="light" leftSection={<IconPlayerStop size={14} />} onClick={stop}>
+            <Button color="danger" variant="light" leftSection={<IconPlayerStop size={14} />} onClick={stop}>
               Stop
             </Button>
           ) : (
@@ -137,12 +137,12 @@ function Tail() {
         </Group>
       </Paper>
       {lastNotice?.reason.startsWith('error') && (
-        <Alert color="red" mb="sm" title="Tail failed">
+        <Alert color="danger" mb="sm" title="Tail failed">
           {lastNotice.reason}
         </Alert>
       )}
       {dropped > 0 && (
-        <Alert color="yellow" mb="sm" title="Events sampled out" withCloseButton onClose={() => setDropped(0)}>
+        <Alert color="warn" mb="sm" title="Events sampled out" withCloseButton onClose={() => setDropped(0)}>
           {dropped} events were not shown ({lastNotice?.reason === 'slow_client' ? 'the browser fell behind' : `rate limit ${lastNotice?.rate}/s`}).
           They are stored; the Explorer shows all of them.
         </Alert>
@@ -155,13 +155,11 @@ function Tail() {
         onRowClick={setSelected}
         height="calc(100vh - 300px)"
         empty={
-          <Text c="dimmed" size="sm">
-            {status === 'idle' ? 'Press Start to tail new events' : 'Waiting for events…'}
-          </Text>
+          <EmptyState title={status === 'idle' ? 'Press Start to tail new events' : 'Waiting for events…'} py="md" />
         }
         footer={
           <Group gap="xs">
-            <Badge color={statusColor[status]} variant="dot" data-testid="tail-status">
+            <Badge color={statusColor(status)} variant="dot" data-testid="tail-status">
               {status}
             </Badge>
             <Text size="xs" c="dimmed">

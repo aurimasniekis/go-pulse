@@ -44,7 +44,7 @@ export function CodeForm({
           value={code}
           onChange={(e) => setCode(e.currentTarget.value)}
         />
-        {error !== null && <Alert color="red">{errorMessage(error)}</Alert>}
+        {error !== null && <Alert color="danger">{errorMessage(error)}</Alert>}
         <Button type="submit" loading={pending} fullWidth>
           Verify
         </Button>

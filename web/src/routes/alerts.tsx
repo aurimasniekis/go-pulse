@@ -1,4 +1,4 @@
-import { ActionIcon, Alert, Badge, Button, Card, Group, Modal, NumberInput, SegmentedControl, Select, SimpleGrid, Stack, Switch, Table, Text, TextInput, Title, Tooltip } from '@mantine/core'
+import { ActionIcon, Alert, Badge, Button, Card, Group, Modal, NumberInput, SegmentedControl, Select, SimpleGrid, Stack, Switch, Table, Text, TextInput, Tooltip } from '@mantine/core'
 import { useForm } from '@mantine/form'
 import { IconAlertTriangle, IconBell, IconCircleCheck, IconInfoCircle, IconPencil, IconPlayerPlay, IconPlus, IconSend, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
@@ -6,6 +6,8 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useMemo, useState, type ReactNode } from 'react'
 import { admin, unwrap } from '@/api/client'
 import { useAlertHistory, useAlerts } from '@/api/queries'
+import { CardHeader } from '@/components/CardHeader'
+import { EmptyState } from '@/components/EmptyState'
 import { ConfirmModal } from '@/components/ConfirmModal'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { PageHeader } from '@/components/PageHeader'
@@ -34,10 +36,7 @@ function SeverityBadge({ severity }: { severity: string }) {
 function Section({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
   return (
     <Card mb="sm">
-      <Group justify="space-between" mb="xs">
-        <Title order={5}>{title}</Title>
-        {action}
-      </Group>
+      <CardHeader title={title} actions={action} />
       {children}
     </Card>
   )
@@ -250,7 +249,7 @@ function Alerts() {
       <Section title={`Firing now (${firing.length})`}>
         {firing.length === 0 ? (
           <Group gap={6} data-testid="no-firing">
-            <IconCircleCheck size={16} color="var(--mantine-color-teal-6)" />
+            <IconCircleCheck size={16} color="var(--mantine-color-ok-text)" />
             <Text size="sm" c="dimmed">
               Nothing is firing.
             </Text>
@@ -319,7 +318,7 @@ function Alerts() {
                   </Table.Td>
                   <Table.Td>
                     {n.last_error ? (
-                      <Text size="xs" c="red">
+                      <Text size="xs" c="danger">
                         {n.last_error}
                       </Text>
                     ) : (
@@ -396,7 +395,7 @@ function Alerts() {
                         </Badge>
                       ) : r.last_error ? (
                         <Tooltip label={r.last_error} multiline maw={360}>
-                          <Badge variant="dot" color="red">
+                          <Badge variant="dot" color="danger">
                             evaluation error
                           </Badge>
                         </Tooltip>
@@ -411,11 +410,11 @@ function Alerts() {
                           {nFiring} firing
                         </Badge>
                       ) : nPending > 0 ? (
-                        <Badge variant="dot" color="yellow">
+                        <Badge variant="dot" color="warn">
                           {nPending} pending
                         </Badge>
                       ) : (
-                        <Badge variant="dot" color="teal">
+                        <Badge variant="dot" color="ok">
                           ok
                         </Badge>
                       )}
@@ -430,7 +429,7 @@ function Alerts() {
                           <IconPencil size={16} />
                         </ActionIcon>
                         {!r.builtin && (
-                          <ActionIcon variant="subtle" color="red" aria-label={`Delete ${r.name}`} onClick={() => setDeleting(r)}>
+                          <ActionIcon variant="subtle" color="danger" aria-label={`Delete ${r.name}`} onClick={() => setDeleting(r)}>
                             <IconTrash size={16} />
                           </ActionIcon>
                         )}
@@ -459,9 +458,7 @@ function Alerts() {
             {hist.length === 0 && (
               <Table.Tr>
                 <Table.Td colSpan={4}>
-                  <Text size="sm" c="dimmed">
-                    No alert has fired yet.
-                  </Text>
+                  <EmptyState title="No alert has fired yet." py="md" />
                 </Table.Td>
               </Table.Tr>
             )}
@@ -476,7 +473,7 @@ function Alerts() {
                   {h.state === 'firing' ? (
                     <SeverityBadge severity={h.severity} />
                   ) : (
-                    <Badge color="teal" variant="light" leftSection={<IconCircleCheck size={12} />}>
+                    <Badge color="ok" variant="light" leftSection={<IconCircleCheck size={12} />}>
                       resolved
                     </Badge>
                   )}

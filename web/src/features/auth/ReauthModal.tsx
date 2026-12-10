@@ -89,7 +89,7 @@ export function ReauthModal({ navigate = (url: string) => window.location.assign
     if (!pending) finish(false)
   }
 
-  const errorAlert = error !== null ? <Alert color="red">{errorMessage(error)}</Alert> : null
+  const errorAlert = error !== null ? <Alert color="danger">{errorMessage(error)}</Alert> : null
   const actions = (submit: string | null) => (
     <Group justify="flex-end">
       <Button variant="default" onClick={cancel} disabled={pending}>
@@ -115,7 +115,7 @@ export function ReauthModal({ navigate = (url: string) => window.location.assign
     case 'error':
       body = (
         <Stack gap="sm">
-          <Alert color="red">{errorMessage(mode.error)}</Alert>
+          <Alert color="danger">{errorMessage(mode.error)}</Alert>
           {actions(null)}
         </Stack>
       )
@@ -163,7 +163,7 @@ export function ReauthModal({ navigate = (url: string) => window.location.assign
                 onChange={(e) => setCode(e.currentTarget.value)} />
             )}
             {reason === 'mfa_required' && !needsCode && (
-              <Alert color="yellow">This action needs two-factor authentication. Set up an authenticator on your Account page first.</Alert>
+              <Alert color="warn">This action needs two-factor authentication. Set up an authenticator on your Account page first.</Alert>
             )}
             {errorAlert}
             {actions('Verify')}
@@ -197,7 +197,7 @@ export function ReauthModal({ navigate = (url: string) => window.location.assign
               This action needs a recent sign-in. You will be sent to your identity provider and back here; then repeat the action.
             </Text>
             {providers.length === 0 ? (
-              <Alert color="yellow">No single sign-on provider is enabled for step-up.</Alert>
+              <Alert color="warn">No single sign-on provider is enabled for step-up.</Alert>
             ) : (
               providers.map((p) => (
                 <Button
