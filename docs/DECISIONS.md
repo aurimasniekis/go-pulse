@@ -741,7 +741,7 @@ bound (100 ms, 2.6x the baseline p99) does not catch it either. The median bound
 provisional: revisit it once the CI medians are visible in the green logs, and move it to the CI baseline if the runners
 are slower than this machine. This is not a relaxation of a security requirement.
 Cost: a failing gate takes up to twice as long.
-Refined by ADR-0048: the gate's database is on a memory filesystem and its median bound is 20 ms.
+Refined by ADR-0048: the gate's database is on a memory filesystem and its median bound is 25 ms.
 
 ### ADR-0047 — v0.2.0 dashboard design system: tokens, field order, status tones, drawer-vs-route, Settings split
 
@@ -792,13 +792,15 @@ blind where the flush used to show a regression:
   fails on anything but one. A change that splits a tick into several transactions (several durable syncs in
   production) fails at once, whatever the disk. It is a count, so noise cannot affect it.
 - **The median bound follows the baseline.** ADR-0046 set the median bound at about 1.74× the measured median (50 ms over
-  28.7 ms). On tmpfs the median is 11.0 ms (three runs: 11.0, 11.1, 11.0), so the bound moves to 20 ms (1.8×). Measured
-  with the CPU shared: 22 ms at 2× oversubscription and 28 ms at 3× (p99 33–50 ms). So a slowdown of about 1.8× or more
-  fails the median, as before. The p99 bound stays §5.7.5's 100 ms.
+  28.7 ms) and asked to move it to the CI baseline if the runners are slower. On tmpfs the median is 11.0 ms on the
+  reference node (three runs: 11.0, 11.1, 11.0) and 15.3 ms on a CI runner (run 48639348966), so the bound moves to
+  25 ms. That is 1.6× the CI median, and about 1.36× for the slower runners seen in the failing runs (their medians were
+  1.2× higher), the same margin 50 ms had over their 36 ms. Measured with the CPU shared on the reference node: 22 ms at
+  2× oversubscription and 28 ms at 3× (p99 33–50 ms). The p99 bound stays §5.7.5's 100 ms.
 
 The gate keeps ADR-0046's two attempts, and still logs median, p99 and max of every attempt, now with the part before
-the commit, so CI shows the split on green runs too. The 20 ms median bound is provisional in the same way as ADR-0046's:
-revisit it once the CI medians on tmpfs are visible in the green logs. Cost: none (a tmpfs attempt takes about 7 s instead
+the commit, so CI shows the split on green runs too. The 25 ms median bound is provisional in the same way as ADR-0046's:
+revisit it as more CI medians on tmpfs show in the green logs. Cost: none (a tmpfs attempt takes about 7 s instead
 of 12–28 s).
 
 ## 2. Open review items

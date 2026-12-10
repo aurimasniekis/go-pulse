@@ -111,9 +111,9 @@ func TestTickLatency(t *testing.T) {
 	// device to flush: about 90% of the tick here, and all of the tail on CI runners, whose disks stall for 100-300 ms
 	// at a time. That is the runner's disk, not the engine. On tmpfs every SQLite statement, page write and fsync call
 	// still runs; only the device's flush latency is left out, and tickLatencies checks that a tick is still one
-	// commit. The p99 bound is §5.7.5's 100 ms. The median bound catches a slowdown: the median here is about 11 ms
-	// (about 22 ms with the CPU shared 2x), so 20 ms fails a 1.8x slowdown, as 50 ms did on disk (ADR-0046).
-	const p99Bound, medianBound = 100 * time.Millisecond, 20 * time.Millisecond
+	// commit. The p99 bound is §5.7.5's 100 ms. The median bound catches a slowdown: the median is about 11 ms on the
+	// reference node and 15 ms on a CI runner, so 25 ms fails a 1.6x slowdown on CI (ADR-0048), as 50 ms did on disk.
+	const p99Bound, medianBound = 100 * time.Millisecond, 25 * time.Millisecond
 	dir, onMem := memDir(t)
 	where := "a memory filesystem"
 	if !onMem {
