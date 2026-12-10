@@ -25,9 +25,9 @@ func busyWindows() []Input {
 // tickLatencies fills 1 024 busy 1-minute windows (an event in every 1-second bucket of every window) and then, each
 // second, runs the tick at the boundary (every window loses its oldest bucket, 256 values are re-evaluated, all of it
 // commits) before that second's events arrive: the worst case of §5.7.5, every window ticking every second. It
-// returns the latency of each tick, from the start of the tick to the end of its commit, and the part of it before
-// the commit (pruning and evaluation, in memory).
-func tickLatencies(tb testing.TB, f *wfx, n int) (total, work []time.Duration) {
+// returns the latency of each tick, from the start of the tick to the end of its commit, the part of it before the
+// commit (pruning and evaluation, in memory) and, with a ref, the reference operation run just before each tick.
+func tickLatencies(tb testing.TB, f *wfx, n int, ref *tickRef) (total, work, refs []time.Duration) {
 	tb.Helper()
 	var commitAt time.Time
 	commits := 0
@@ -52,6 +52,9 @@ func tickLatencies(tb testing.TB, f *wfx, n int) (total, work []time.Duration) {
 	}
 	total, work = make([]time.Duration, 0, n), make([]time.Duration, 0, n)
 	for s := int64(60); s < int64(60+n); s++ {
+		if ref != nil {
+			refs = append(refs, ref.run(tb))
+		}
 		before := f.e.tickCount.Load()
 		commits = 0
 		start := time.Now()
@@ -66,7 +69,7 @@ func tickLatencies(tb testing.TB, f *wfx, n int) (total, work []time.Duration) {
 		}
 		second(s)
 	}
-	return total, work
+	return total, work, refs
 }
 
 func p99(ds []time.Duration) time.Duration {
@@ -87,7 +90,7 @@ func median(ds []time.Duration) time.Duration {
 func BenchmarkTickLatency(b *testing.B) {
 	f := newWfx(b, busyWindows()...)
 	b.ResetTimer()
-	lat, _ := tickLatencies(b, f, max(b.N, 100))
+	lat, _, _ := tickLatencies(b, f, max(b.N, 100), nil)
 	b.StopTimer()
 	q := p99(lat)
 	b.ReportMetric(float64(q.Microseconds())/1000, "p99-ms")
@@ -111,9 +114,15 @@ func TestTickLatency(t *testing.T) {
 	// device to flush: about 90% of the tick here, and all of the tail on CI runners, whose disks stall for 100-300 ms
 	// at a time. That is the runner's disk, not the engine. On tmpfs every SQLite statement, page write and fsync call
 	// still runs; only the device's flush latency is left out, and tickLatencies checks that a tick is still one
-	// commit. The p99 bound is §5.7.5's 100 ms. The median bound catches a slowdown: the median is about 11 ms on the
-	// reference node and 15 ms on a CI runner, so 25 ms fails a 1.6x slowdown on CI (ADR-0048), as 50 ms did on disk.
-	const p99Bound, medianBound = 100 * time.Millisecond, 25 * time.Millisecond
+	// commit.
+	//
+	// The p99 bound is §5.7.5's 100 ms. A slowdown of the engine is caught relative to the machine: CI runners differ
+	// by 1.7x in speed (tick medians 15-26 ms, each with a tight tail), so no absolute median bound can tell a slow
+	// runner from a regression. Before each tick the gate runs a reference operation (tickRef: the same SQL shape and
+	// JSON encoding, no engine code); the median tick is 2.3-2.8x the median reference here, idle or with the CPU
+	// shared 2x or 3x, while the medians themselves vary 2.7x. With a bound of 4, an injected 2x slowdown of the tick
+	// fails idle and with the CPU shared 2x; 1.7x fails idle.
+	const p99Bound, ratioBound = 100 * time.Millisecond, 4.0
 	dir, onMem := memDir(t)
 	where := "a memory filesystem"
 	if !onMem {
@@ -126,22 +135,23 @@ func TestTickLatency(t *testing.T) {
 	var f *wfx
 	var failure string
 	for attempt := 1; attempt <= attempts; attempt++ {
+		adir := t.TempDir()
 		if onMem {
-			f = newWfxAt(t, filepath.Join(dir, fmt.Sprintf("attempt%d", attempt)), busyWindows()...)
-		} else {
-			f = newWfx(t, busyWindows()...)
+			adir = filepath.Join(dir, fmt.Sprintf("attempt%d", attempt))
 		}
-		lat, work := tickLatencies(t, f, warmup+samples)
-		lat, work = lat[warmup:], work[warmup:]
+		f = newWfxAt(t, filepath.Join(adir, "engine"), busyWindows()...)
+		lat, work, refs := tickLatencies(t, f, warmup+samples, newTickRef(t, filepath.Join(adir, "ref")))
+		lat, work, refs = lat[warmup:], work[warmup:], refs[warmup:]
 		med, q := median(lat), p99(lat)
-		t.Logf("attempt %d: database on %s: tick latency over %d ticks: median %s, p99 %s, max %s (before the commit: median %s, p99 %s)",
-			attempt, where, len(lat), med, q, slices.Max(lat), median(work), p99(work))
+		ratio := float64(med) / float64(median(refs))
+		t.Logf("attempt %d: database on %s: tick latency over %d ticks: median %s, p99 %s, max %s (before the commit: median %s, p99 %s); reference median %s, ratio %.2f",
+			attempt, where, len(lat), med, q, slices.Max(lat), median(work), p99(work), median(refs), ratio)
 		failure = ""
 		switch {
 		case q >= p99Bound:
 			failure = fmt.Sprintf("tick latency p99 %s over %d ticks, want < %s", q, len(lat), p99Bound)
-		case med >= medianBound:
-			failure = fmt.Sprintf("tick latency median %s over %d ticks, want < %s", med, len(lat), medianBound)
+		case ratio >= ratioBound:
+			failure = fmt.Sprintf("tick latency median %s is %.2fx the reference's %s over %d ticks, want < %.1fx", med, ratio, median(refs), len(lat), ratioBound)
 		}
 		if failure == "" {
 			break
