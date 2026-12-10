@@ -8,12 +8,18 @@ export interface EventsQuery {
   dir?: 'forward' | 'backward'
   start_seq?: number
   start_time?: string
+  /** Stream time, inclusive: nothing newer is read, in either direction. */
+  end_time?: string
+  /** Last sequence to read, inclusive, in either direction. */
+  to_seq?: number
   limit?: number
   type?: string
   header?: string[]
   contains?: string
   json_path?: string
   json_value?: string
+  /** UI only, never sent: the sequence of the event shown in the detail pane. */
+  focus?: number
 }
 
 export const qk = {
@@ -58,7 +64,8 @@ export function useConsumers(name: string) {
   })
 }
 
-export function useEvents(q: EventsQuery) {
+export function useEvents(query: EventsQuery) {
+  const { focus: _focus, ...q } = query // the focused event is not part of the search: moving it must not rescan
   return useInfiniteQuery({
     queryKey: qk.events(q),
     initialPageParam: undefined as string | undefined,
@@ -67,6 +74,16 @@ export function useEvents(q: EventsQuery) {
     getNextPageParam: (last) => last.next || undefined,
     placeholderData: keepPreviousData,
     staleTime: 0,
+  })
+}
+
+/** One stored event by sequence (the Explorer's focus link when the row is not in the loaded pages). */
+export function useEvent(stream: string, seq: number | undefined, enabled: boolean) {
+  return useQuery({
+    queryKey: ['event', stream, seq] as const,
+    enabled: enabled && seq !== undefined,
+    retry: false,
+    queryFn: async () => unwrap(await admin.GET('/events/{stream}/{seq}', { params: { path: { stream, seq: seq! } } })),
   })
 }
 

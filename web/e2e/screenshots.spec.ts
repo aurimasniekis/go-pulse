@@ -427,8 +427,8 @@ test('documentation screenshots', async ({ browser, request }) => {
   }
 
   await shoot(browser, 'light', '/explorer?type=home.thermostat.reading.v1', 'event-detail.png', async (p) => {
-    await p.getByTestId('events-table').getByRole('row').nth(2).click()
-    await expect(p.getByRole('dialog')).toBeVisible()
+    await p.getByTestId('events-table').getByRole('row').nth(3).click()
+    await expect(p.getByTestId('event-pane')).toBeVisible()
   })
   await shoot(browser, 'light', '/tail', 'tail.png', async (p) => {
     await p.getByRole('button', { name: 'Start', exact: true }).click()

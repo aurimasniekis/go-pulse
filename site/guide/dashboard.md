@@ -63,9 +63,18 @@ operator.
 
 <Shot name="explorer" themed alt="The Explorer with filters and a table of events" caption="Explorer" />
 
-Click a row for the event's envelope, headers and payload.
+A strip above the table shows how far the scan got: the last scanned sequence, its share of the stream, the matches loaded and the
+seconds spent (timed by the browser). A page that scanned its budget without a match reads "No match yet", not "No events match":
+**Continue scan** goes on, **Scan to end** loops until the end of the range. The range has a start and an end, either optional,
+and works newest first and oldest first. **Export NDJSON** downloads the loaded rows, and **Views** keeps the current filters
+under a name in this browser.
 
-<Shot name="event-detail" alt="An event's detail drawer with envelope fields, headers and payload" caption="Event detail" />
+Click a row (or focus the table and use the arrow keys and Enter) to dock the event beside the table: envelope, headers, payload
+as JSON, text or hex, previous and next, **Copy** (a curl command with a `$PULSE_TOKEN` placeholder, the event as JSON, the
+payload, the replay command or a link) and a filter button next to the subject, type and headers. `j` and `k` step, `Esc`
+closes, `f` jumps to the subject filter. The pane's event is the `focus` parameter in the URL.
+
+<Shot name="event-detail" alt="An event's detail pane with envelope fields, headers and payload" caption="Event detail" />
 
 ### Live tail
 
