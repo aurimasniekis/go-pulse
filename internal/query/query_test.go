@@ -134,9 +134,6 @@ func TestQueries(t *testing.T) {
 	}
 	for _, c := range cases {
 		for _, dir := range []Direction{Forward, Backward} {
-			if dir == Backward && !c.req.StartTime.IsZero() {
-				continue
-			}
 			for _, limit := range []int{7, 50, 500} {
 				t.Run(fmt.Sprintf("%s/%s/%d", c.name, dir, limit), func(t *testing.T) {
 					r := c.req
@@ -282,8 +279,9 @@ func TestValidation(t *testing.T) {
 	for name, r := range map[string]Request{
 		"no stream":          {},
 		"bad dir":            {Stream: "EVENTS", Dir: "sideways"},
-		"time backward":      {Stream: "EVENTS", Dir: Backward, StartTime: time.Now()},
-		"time and seq":       {Stream: "EVENTS", StartSeq: 3, StartTime: time.Now()},
+		"start after end":    {Stream: "EVENTS", StartTime: time.Now(), EndTime: time.Now().Add(-time.Hour)},
+		"seq start after to": {Stream: "EVENTS", StartSeq: 9, EndSeq: 3},
+		"time and seq fwd":   {Stream: "EVENTS", StartSeq: 3, StartTime: time.Now()},
 		"path without value": {Stream: "EVENTS", JSONPath: "a"},
 	} {
 		if err := r.normalize(); !errors.Is(err, ErrRequest) {
@@ -383,5 +381,94 @@ func TestMessageSize(t *testing.T) {
 	}
 	if got := MessageSize("evt.a.b.c", nil, nil); got != 9 {
 		t.Errorf("no headers or payload: size = %d, want 9", got)
+	}
+}
+
+// Bounds by stream time and sequence, both directions, across cursor pages.
+func TestBounds(t *testing.T) {
+	js, all, mark := fixture(t)
+	e := New(js, 4, DefaultBudget)
+	markSeq := all[400].seq
+	endMark := mark.Add(-time.Millisecond) // between #399 and #400: events before the mark
+	cases := []struct {
+		name string
+		req  Request
+		keep func(stored) bool
+	}{
+		{"end seq", Request{EndSeq: 123}, func(s stored) bool { return s.seq <= 123 }},
+		{"end seq two subjects", Request{EndSeq: 123, Subjects: []string{"evt.a.>", "evt.c.>"}}, func(s stored) bool { return s.seq <= 123 && s.subject != "evt.b.y.updated" }},
+		{"end time", Request{EndTime: endMark}, func(s stored) bool { return s.seq < markSeq }},
+		{"end time one subject", Request{EndTime: endMark, Subjects: []string{"evt.b.y.updated"}}, func(s stored) bool { return s.seq < markSeq && s.subject == "evt.b.y.updated" }},
+		{"end time two subjects", Request{EndTime: endMark, Subjects: []string{"evt.a.>", "evt.b.>"}}, func(s stored) bool { return s.seq < markSeq && s.subject != "evt.c.z.deleted" }},
+		{"end time before everything", Request{EndTime: mark.Add(-24 * time.Hour)}, func(stored) bool { return false }},
+		{"end time after everything", Request{EndTime: time.Now().Add(time.Hour)}, func(stored) bool { return true }},
+		{"start and end time", Request{StartTime: mark.Add(-time.Hour), EndTime: endMark}, func(s stored) bool { return s.seq < markSeq }},
+		{"start time past end seq", Request{StartTime: mark, EndSeq: 300}, func(stored) bool { return false }},
+		{"start time with end seq", Request{StartTime: mark, EndSeq: 500}, func(s stored) bool { return s.seq >= markSeq && s.seq <= 500 }},
+		{"filtered and bounded", Request{Type: "type.a", EndSeq: 200}, func(s stored) bool { return s.typ == "type.a" && s.seq <= 200 }},
+	}
+	for _, c := range cases {
+		for _, dir := range []Direction{Forward, Backward} {
+			for _, limit := range []int{5, 500} {
+				t.Run(fmt.Sprintf("%s/%s/%d", c.name, dir, limit), func(t *testing.T) {
+					r := c.req
+					r.Stream, r.Dir, r.Limit = streams.Events, dir, limit
+					got, _ := pageAll(t, e, r)
+					want := expect(all, c.keep, dir == Backward)
+					if !slices.Equal(got, want) {
+						t.Fatalf("got %d seqs %v…, want %d %v…", len(got), head(got), len(want), head(want))
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestBoundsStartSeqAndEndSeqBackward(t *testing.T) {
+	js, _, _ := fixture(t)
+	e := New(js, 4, DefaultBudget)
+	res, err := e.Run(context.Background(), Request{Stream: streams.Events, Dir: Backward, StartSeq: 100, EndSeq: 50, Limit: 2})
+	if err != nil || len(res.Messages) != 2 || res.Messages[0].Seq != 50 || res.Messages[1].Seq != 49 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if res.ScannedSeq != 49 || res.Next == "" {
+		t.Fatalf("scanned %d next %q", res.ScannedSeq, res.Next)
+	}
+}
+
+// A cursor is bound to the bounds of its query.
+func TestBoundsCursorMismatch(t *testing.T) {
+	js, _, _ := fixture(t)
+	e := New(js, 4, DefaultBudget)
+	r := Request{Stream: streams.Events, Limit: 3, EndSeq: 100}
+	res, err := e.Run(context.Background(), r)
+	if err != nil || res.Next == "" {
+		t.Fatalf("%+v %v", res, err)
+	}
+	r.EndSeq, r.Cursor = 101, res.Next
+	if _, err := e.Run(context.Background(), r); !errors.Is(err, ErrCursor) {
+		t.Fatalf("%v", err)
+	}
+}
+
+// A partial page reports how far the scan got in both directions, and a bound ends paging.
+func TestScannedSeq(t *testing.T) {
+	js, _, _ := fixture(t)
+	e := New(js, 4, Budget{MaxMsgs: 100, MaxBytes: 64 << 20, MaxTime: 3 * time.Second})
+	for _, tc := range []struct {
+		dir     Direction
+		endSeq  uint64
+		scanned uint64
+	}{{Forward, 0, 100}, {Backward, 0, 345}, {Forward, 40, 40}, {Backward, 700, 345}} {
+		res, err := e.Run(context.Background(), Request{Stream: streams.Events, Dir: tc.dir, EndSeq: tc.endSeq, Contains: "never-matches", Limit: 10})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.ScannedSeq != tc.scanned {
+			t.Errorf("%s end %d: scanned_seq %d, want %d (%+v)", tc.dir, tc.endSeq, res.ScannedSeq, tc.scanned, res)
+		}
+		if tc.endSeq == 40 && (res.Next != "" || res.Partial) {
+			t.Errorf("bound should end the scan: %+v", res)
+		}
 	}
 }

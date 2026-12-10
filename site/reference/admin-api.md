@@ -72,7 +72,7 @@ curl -s -X POST -H "Authorization: Bearer $PULSE_ADMIN_TOKEN" http://127.0.0.1:8
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/system/info` | Version, profile, NATS connection and server stats, JetStream usage, pulsed runtime, connect info |
+| GET | `/system/info` | Version, profile, NATS connection and server stats (TLS, connection limit, routes, leaf nodes, cluster and leaf listeners, JetStream domain), JetStream usage, pulsed runtime, connect info |
 | GET | `/system/connections` | NATS connections across accounts, busiest first (`sort`, `limit`) |
 | GET | `/system/certificates` | Every certificate (names, issuer, serial, expiry, days left) and the ACME status |
 | GET | `/system/config` | Effective configuration for the Settings page; secrets only as set / not set |
@@ -84,7 +84,7 @@ curl -s -X POST -H "Authorization: Bearer $PULSE_ADMIN_TOKEN" http://127.0.0.1:8
 | GET | `/events` | Explorer page (filters below) |
 | GET | `/events/{stream}/{seq}` | One event |
 | POST | `/events` | Publish one event as the operator (subject grammar enforced, audited) |
-| GET | `/tail` | Live tail (SSE): `stream`, `subject` (repeatable), `since`, `Last-Event-ID` |
+| GET | `/tail` | Live tail (SSE): `stream`, `subject` (repeatable), `since` or `from_seq` (replay before going live), the Explorer's content filters (`type`, `header`, `contains`, `json_path` with `json_value`), `Last-Event-ID` (wins over `from_seq` and `since`). Filters that do not parse, or `since` with `from_seq`, answer 422 before the stream opens |
 | GET | `/streams` | Streams in the APP account (`kind`: stream, kv, object; `managed` for `EVENTS` and `blobs`) |
 | POST | `/streams` | Create a user stream (subjects may not overlap `evt.>`, `_sys.>`, `$…`, `_INBOX.>`) |
 | GET, PUT, DELETE | `/streams/{name}` | Read, update, delete a user stream (`DELETE` needs `confirm`) |
@@ -100,11 +100,16 @@ path. The body takes `filter_subjects` (1–16, required, each within the stream
 pulsed created (409); NATS refuses changes to immutable settings such as the deliver policy (422).
 
 `GET /events` takes `stream` (default `EVENTS`), `subject` (repeatable, wildcards), `dir` (`backward`, the default, is
-newest first; `forward`), `start_seq`, `start_time` (forward only), `limit` (1–500), `type` (exact, or `(untyped)`),
+newest first; `forward`), `start_seq`, `start_time`, `end_time`, `to_seq`, `limit` (1–500), `type` (exact, or `(untyped)`),
 `header` (`key=value`, repeatable), `contains` (payload substring), `json_path` with `json_value`, and `cursor`. The
-response has `events[]`, an opaque `next` cursor bound to the filters, `scanned`, `scanned_bytes`, and `partial` with a
-`reason` (`msgs`, `bytes`, `time`) when the scan budget ran out before the page filled. At most 4 queries run at once;
-more get 429.
+response has `events[]`, an opaque `next` cursor bound to the filters, `scanned`, `scanned_bytes`, `scanned_seq` (the last
+sequence the scan covered, in scan direction: how far a partial page got), and `partial` with a `reason` (`msgs`,
+`bytes`, `time`) when the scan budget ran out before the page filled. At most 4 queries run at once; more get 429.
+
+Time bounds are stream time (when NATS stored the event), not the `ce-time` header. `start_time` and `end_time` are
+inclusive and work in both directions: with `dir=backward` the page is newest first within the range, `start_time` being
+the oldest event wanted (going forward it is where to start, and excludes `start_seq`). `to_seq` is an inclusive upper
+bound by sequence. A start after the end answers 422. A cursor is bound to the bounds as well as the filters.
 
 ### Rollups
 
@@ -170,6 +175,7 @@ Reading needs `states.read` (every role); writing needs `states.write` (administ
 
 | Method | Path | Purpose |
 |---|---|---|
+| GET | `/states/engine` | Health of the States engine: `running`, `caught_up`, `lag_messages`, checkpoint and processed sequences, backfills, cover, states by visibility, evaluation counters since `pulsed` started (`evaluated_total`, `eval_errors_total`, `eval_slow_total`, `eval_aborted_total` by reason) and memory estimates, the numbers behind the `pulse_state_*` metrics |
 | GET | `/states/keys` | Public keys that verify the `Pulse-State-Signature` header of state change events and notifications (also public at `/api/v1/state-keys`) |
 | GET, POST | `/states` | List states (`limit` default 100, at most 500; `cursor` from the previous page's `next`; the page carries the configured `limits` and what is in use) / create one. 422 for an invalid definition (with the compiler's message) or a limit (`PULSE_STATES_MAX`, `PULSE_STATES_MAX_WINDOWS`, `PULSE_STATES_MAX_PROGRAM_BYTES`, public while `PULSE_STATES_PUBLIC` is off); 409 when the name is taken. Creating a public state, editing one that is or stays public, or changing a state's visibility, needs recent authentication |
 | GET, PUT, DELETE | `/states/{id}` | Read a state: definition, committed value with its source event and error counters, `backfilling` and `window_status[]` (`partial`, `complete_from`, `overflow`) / replace the whole definition with the `version` you read (412 when it changed; omitted `change_events` and `enabled` return to `true`; recent authentication is required when the state is or stays public, or when its visibility changes) / delete (`?confirm=<name>`) |

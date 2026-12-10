@@ -42,6 +42,7 @@ var opRules = map[string]opRule{
 	// states: creating or changing a public state needs recent authentication too, which depends on the definition and is
 	// checked in the handler (statesadmin.go)
 	"list-states":          rule(rbac.StatesRead),
+	"get-states-engine":    rule(rbac.StatesRead),
 	"get-state":            rule(rbac.StatesRead),
 	"test-state":           rule(rbac.StatesRead),
 	"create-state":         rule(rbac.StatesWrite),

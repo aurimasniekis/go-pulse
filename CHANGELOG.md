@@ -5,6 +5,19 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## [Unreleased]
 
+### Added
+
+- Admin API: `GET /states/engine` reports the States engine's health (lag, progress, evaluation, error and abort counters
+  since start, memory) from what the `pulse_state_*` metrics already measure.
+- Admin API: `GET /system/info` `server` also reports TLS settings, the connection limit, routes, leaf nodes, the cluster and
+  leaf listeners and the JetStream domain.
+- Explorer API: `end_time` and `to_seq` bound a query by stream time or sequence in both directions, `start_time` now also works
+  newest first (as the oldest event wanted), and pages report `scanned_seq`, the last sequence the scan covered. A start after the
+  end answers 422. Times are stream time, not `ce-time`.
+- Public API: `GET /events` takes `until` (stream time, inclusive).
+- Live tail (admin): `type`, `header`, `contains` and `json_path`/`json_value` filters with the Explorer's semantics, and a
+  `from_seq` parameter to replay from a sequence before going live.
+
 ### Changed
 
 - Dashboard: new design tokens for light and dark (indigo accent, four status tones, 12/13/14/16/20 px type, 28 px action

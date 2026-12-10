@@ -10,6 +10,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	dto "github.com/prometheus/client_model/go"
 )
 
 // Registry is pulsed's registry (not the global default, so tests and libraries cannot leak metrics into it).
@@ -84,6 +85,16 @@ var (
 	StateBackfillFailures = f.NewCounter(prometheus.CounterOpts{Name: "pulse_state_backfill_failures_total",
 		Help: "State catch-ups that did not reach the live engine within 60 s after three restarts with a halved span."})
 )
+
+// Value reads a counter's current value (the total since pulsed started), for status pages that report what the
+// Prometheus counters already measure.
+func Value(c prometheus.Metric) float64 {
+	var m dto.Metric
+	if c.Write(&m) != nil {
+		return 0
+	}
+	return m.GetCounter().GetValue()
+}
 
 // Handler serves the registry.
 func Handler() http.Handler {

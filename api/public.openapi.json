@@ -280,6 +280,12 @@
           "scanned_bytes": {
             "format": "int64",
             "type": "integer"
+          },
+          "scanned_seq": {
+            "description": "The last sequence the scan covered, in scan direction (highest going forward, lowest newest first); 0 when nothing was scanned. On a partial page it shows how far the scan got",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
@@ -288,7 +294,8 @@
           "scanned_bytes",
           "partial",
           "first_seq",
-          "last_seq"
+          "last_seq",
+          "scanned_seq"
         ],
         "type": "object"
       },
@@ -583,6 +590,17 @@
               "format": "int64",
               "minimum": 0,
               "type": "integer"
+            }
+          },
+          {
+            "description": "Stop at this time (RFC 3339, inclusive). Times are the stream's storage time, not the ce-time header",
+            "explode": false,
+            "in": "query",
+            "name": "until",
+            "schema": {
+              "description": "Stop at this time (RFC 3339, inclusive). Times are the stream's storage time, not the ce-time header",
+              "format": "date-time",
+              "type": "string"
             }
           },
           {

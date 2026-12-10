@@ -29,7 +29,15 @@ func filterHash(r *Request) string {
 		hk = append(hk, k+"\x00"+v)
 	}
 	slices.Sort(hk)
-	b, _ := json.Marshal([]any{r.Stream, subs, r.Type, hk, r.Contains, r.JSONPath, r.JSONValue})
+	parts := []any{r.Stream, subs, r.Type, hk, r.Contains, r.JSONPath, r.JSONValue}
+	// Bounds join the hash only when set, so cursors of unbounded queries keep their form.
+	if !r.EndTime.IsZero() || r.EndSeq != 0 {
+		parts = append(parts, r.EndTime.UnixNano(), r.EndSeq)
+	}
+	if r.Dir == Backward && !r.StartTime.IsZero() {
+		parts = append(parts, "from", r.StartTime.UnixNano())
+	}
+	b, _ := json.Marshal(parts)
 	s := sha256.Sum256(b)
 	return hex.EncodeToString(s[:8])
 }

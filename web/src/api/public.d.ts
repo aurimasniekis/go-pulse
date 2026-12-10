@@ -307,6 +307,11 @@ export interface components {
             scanned: number;
             /** Format: int64 */
             scanned_bytes: number;
+            /**
+             * Format: int64
+             * @description The last sequence the scan covered, in scan direction (highest going forward, lowest newest first); 0 when nothing was scanned. On a partial page it shows how far the scan got
+             */
+            scanned_seq: number;
         };
         Notice: {
             /** Format: int64 */
@@ -421,6 +426,8 @@ export interface operations {
                 subject: string;
                 since?: string;
                 seq?: number;
+                /** @description Stop at this time (RFC 3339, inclusive). Times are the stream's storage time, not the ce-time header */
+                until?: string;
                 limit?: number;
                 cursor?: string;
             };

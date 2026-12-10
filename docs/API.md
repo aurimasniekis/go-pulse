@@ -75,6 +75,7 @@ Administration: `/users`, `/users/{id}` (+ `/reset-link`, `/sessions`, `/identit
 | GET/POST | `/tokens` | List / create an HTTP token (secret returned once). `expires_in_days` (default 365, max 3650) or `never_expires: true` (exclusive; ADR-0042): only narrow grants qualify, else 422 naming the grant: publish grants whose subjects start with literal `evt.<domain>.<entity>`, have at least 4 tokens and no `>` (`*` only from the 4th token on), and `state` grants that are one state name or a pattern without `>` whose first token is literal and not `pulse` (`car.driving`, `car.*`, `home.*.open`; ADR-0043). A never-expiring token returns `never_expires: true` and no `expires_at` |
 | POST | `/tokens/{id}/revoke` | Revoke a token |
 | DELETE | `/tokens/{id}` | Delete a revoked or expired token so the name can be reused (412 while active) |
+| GET | `/states/engine` | States engine health (`states.read`): running, caught up, lag and checkpoint, evaluated, error, slow and aborted counters since pulsed started, and memory estimates. These are the values the `pulse_state_*` metrics report. 503 when the engine is not running |
 | GET | `/states/keys` | Public keys that verify state change events and notifications (`states.read`; the same list is public at `/api/v1/state-keys`): `header`, `keys[]` (`id`, `algorithm` Ed25519, `public_key` base64url, `current`) |
 | GET/POST | `/states` | List states (`states.read`; `limit` default 100, at most 500, `cursor` from the previous page's `next`; the page carries the configured `limits` and what is in use) / create a state (`states.write`; creating or editing a public state, or changing its visibility, needs recent authentication; `PUT` on `/states/{id}` replaces the whole definition, so a body that omits `change_events` or `enabled` sets them back to their default, true, which for a protected state publishes its value into EVENTS again). Errors: 422 for an invalid definition (with the compiler's message, or a limit: `PULSE_STATES_MAX`, `PULSE_STATES_MAX_WINDOWS`, the expression budget, public while `PULSE_STATES_PUBLIC` is off), 409 when the name is taken |
 | GET/PUT/DELETE | `/states/{id}` | Read a state: definition, committed value with its source event and error counters, `backfilling` and `current.backfill_note`, and `window_status[]` (aggregates per window with `partial`, `complete_from`, `overflow`) / replace the definition with the `version` you read (412 when it changed; creating or editing a public state, or changing its visibility, needs recent authentication) / delete (`?confirm=<name>`) |
@@ -86,12 +87,22 @@ Administration: `/users`, `/users/{id}` (+ `/reset-link`, `/sessions`, `/identit
 ### Explorer (`GET /events`)
 
 Query: `stream` (default EVENTS), `subject` (repeatable, wildcards), `dir` (`backward` = newest first, default;
-`forward`), `start_seq`, `start_time` (forward only), `limit` (1–500), `type` (exact, or `(untyped)`), `header`
+`forward`), `start_seq`, `start_time`, `end_time`, `to_seq`, `limit` (1–500), `type` (exact, or `(untyped)`), `header`
 (`key=value`, repeatable), `contains` (payload substring), `json_path` + `json_value`, `cursor`.
 
-Response: `events[]`, `next` (opaque cursor bound to the filters; reusing it with other filters is a 400), `scanned`,
-`scanned_bytes`, `partial` + `reason` (`msgs`, `bytes`, `time`) when the scan budget (50k messages, 64 MiB, 3 s) ran out
-before the page filled — continue with `next`. At most 4 queries run at once (429 otherwise).
+The bounds work in both directions. Times are stream time (when NATS stored the event), inclusive, not the `ce-time`
+header; sequences are stream sequences, inclusive.
+
+- `start_time`: forward, the first event to read (not together with `start_seq`, which gives 400); newest first, the
+  oldest event wanted.
+- `start_seq`: forward, the first sequence to read; newest first, the last sequence to read.
+- `end_time` and `to_seq`: nothing newer than them is read.
+- `start_time` after `end_time`, or a forward `start_seq` after `to_seq`: 422.
+
+Response: `events[]`, `next` (opaque cursor bound to the filters and bounds; reusing it with other filters is a 400), `scanned`,
+`scanned_bytes`, `scanned_seq` (the last sequence the scan covered, in scan direction: the highest going forward, the
+lowest newest first; 0 when nothing was scanned), `partial` + `reason` (`msgs`, `bytes`, `time`) when the scan budget
+(50k messages, 64 MiB, 3 s) ran out before the page filled — continue with `next`. At most 4 queries run at once (429 otherwise).
 
 Each event: `stream`, `seq`, `subject`, `stream_time`, `size` (bytes of subject, headers and payload), `headers`, `data` +
 `encoding` (`utf8` or `base64`), envelope fields (`id`, `type`, `source`, `content_type`, `event_time`), `untyped`,
@@ -100,8 +111,15 @@ signature verifies; the live tail returns the same).
 
 ### Live tail (`GET /tail`)
 
-Query: `stream`, `subject` (repeatable), `since`. Header: `Last-Event-ID`. At most 10 sessions; 200 events/s per
-session — excess events are dropped and reported in a `notice` (`dropped`, `reason`: `rate` or `slow_client`).
+Query: `stream`, `subject` (repeatable), `since` (stream time: replay from there before going live), `from_seq`
+(stream sequence: replay from there before going live; not together with `since`), and the Explorer's content filters:
+`type`, `header` (`key=value`, repeatable), `contains`, `json_path` + `json_value`. Header: `Last-Event-ID` (resume
+after that sequence; it wins over `from_seq` and `since`).
+
+The filters use the Explorer's matching and run before the rate limit, so events that do not match are skipped and never
+counted as dropped. A bad filter, `since` with `from_seq`, or `json_path` without `json_value` (or the reverse) answers
+422 before the stream opens. At most 10 sessions; 200 events/s per session — excess events are dropped and reported in a
+`notice` (`dropped`, `reason`: `rate` or `slow_client`).
 
 ### Rollups
 
@@ -120,7 +138,7 @@ source networks. State reads differ (see below): no token and a token without a 
 | POST | `/api/v1/publish/{subject}` | publish | Body = payload. Headers: `Ce-Type`, `Ce-Source` (default `token:<name>`), `Idempotency-Key` (→ `Nats-Msg-Id`), `Content-Type`. 201 with `{stream, seq, id, duplicate}`. |
 | POST | `/api/v1/publish` | publish (each) | `{events: [...]}`, up to 100; all are authorized before any is published. `data` (JSON value; a JSON string is stored as text) or `data_base64`. |
 | POST | `/api/v1/request/{subject}?timeout_ms=` | request | NATS request/reply; returns the reply body and content type. 503 no responders, 504 timeout (max 30 s). |
-| GET | `/api/v1/events?subject=&since=&seq=&limit=&cursor=` | subscribe | Replay oldest first, paged. `subject` must be within a grant. |
+| GET | `/api/v1/events?subject=&since=&until=&seq=&limit=&cursor=` | subscribe | Replay oldest first, paged. `since` and `until` are stream time, inclusive (422 when `since` is after `until`). `subject` must be within a grant. |
 | GET | `/api/v1/tail?subject=&since=` | subscribe | SSE live events; resume with `Last-Event-ID`. |
 | GET | `/api/v1/health` | none | Liveness. |
 | GET | `/api/v1/state-keys` | none | Public keys that verify state change events and notifications (ADR-0045): `header`, `keys[]` (`id`, `algorithm` Ed25519, `public_key` base64url, `current`; current key first, retired keys after it). Public key material only. |

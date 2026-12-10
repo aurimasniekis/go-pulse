@@ -239,22 +239,55 @@ type SystemInfo struct {
 
 // ServerStats is the NATS VARZ subset shown on the System page.
 type ServerStats struct {
-	Start         time.Time `json:"start"`
-	Uptime        string    `json:"uptime"`
-	Go            string    `json:"go"`
-	Mem           int64     `json:"mem_bytes"`
-	CPU           float64   `json:"cpu_percent"`
-	Cores         int       `json:"cores"`
-	Connections   int       `json:"connections"`
-	TotalConns    uint64    `json:"total_connections"`
-	Subscriptions uint32    `json:"subscriptions"`
-	InMsgs        int64     `json:"in_msgs"`
-	OutMsgs       int64     `json:"out_msgs"`
-	InBytes       int64     `json:"in_bytes"`
-	OutBytes      int64     `json:"out_bytes"`
-	SlowConsumers int64     `json:"slow_consumers"`
-	MaxPayload    int       `json:"max_payload"`
-	ConfigLoaded  time.Time `json:"config_load_time"`
+	Start         time.Time      `json:"start"`
+	Uptime        string         `json:"uptime"`
+	Go            string         `json:"go"`
+	Mem           int64          `json:"mem_bytes"`
+	CPU           float64        `json:"cpu_percent"`
+	Cores         int            `json:"cores"`
+	Connections   int            `json:"connections"`
+	TotalConns    uint64         `json:"total_connections"`
+	Subscriptions uint32         `json:"subscriptions"`
+	InMsgs        int64          `json:"in_msgs"`
+	OutMsgs       int64          `json:"out_msgs"`
+	InBytes       int64          `json:"in_bytes"`
+	OutBytes      int64          `json:"out_bytes"`
+	SlowConsumers int64          `json:"slow_consumers"`
+	MaxPayload    int            `json:"max_payload"`
+	ConfigLoaded  time.Time      `json:"config_load_time"`
+	TLSRequired   bool           `json:"tls_required" doc:"Client connections must use TLS"`
+	TLSVerify     bool           `json:"tls_verify" doc:"Client certificates are verified"`
+	MaxConns      int            `json:"max_connections" doc:"Connection limit of the server"`
+	Routes        int            `json:"routes" doc:"Connected cluster routes"`
+	LeafNodes     int            `json:"leafnodes" doc:"Connected leaf nodes"`
+	Cluster       *ListenerStats `json:"cluster,omitempty" doc:"The cluster listener; absent when clustering is off"`
+	Leaf          *ListenerStats `json:"leaf,omitempty" doc:"The leaf node listener; absent when it is off"`
+	JSDomain      string         `json:"jetstream_domain,omitempty" doc:"JetStream domain; empty when none is set"`
+}
+
+// ListenerStats is the TLS posture of a cluster or leaf node listener.
+type ListenerStats struct {
+	Name        string `json:"name,omitempty" doc:"Cluster name"`
+	Port        int    `json:"port"`
+	TLSRequired bool   `json:"tls_required"`
+	TLSVerify   bool   `json:"tls_verify"`
+}
+
+func serverStats(v *sysapi.Varz) *ServerStats {
+	s := &ServerStats{Start: v.Start, Uptime: v.Uptime, Go: v.GoVersion, Mem: v.Mem, CPU: v.CPU, Cores: v.Cores,
+		Connections: v.Connections, TotalConns: v.TotalConns, Subscriptions: v.Subscriptions, InMsgs: v.InMsgs, OutMsgs: v.OutMsgs,
+		InBytes: v.InBytes, OutBytes: v.OutBytes, SlowConsumers: v.SlowConsumers, MaxPayload: v.MaxPayload, ConfigLoaded: v.ConfigLoadTime,
+		TLSRequired: v.TLSRequired, TLSVerify: v.TLSVerify, MaxConns: v.MaxConn, Routes: v.Routes, LeafNodes: v.Leafs}
+	if c := v.Cluster; c.Name != "" || c.Port != 0 {
+		s.Cluster = &ListenerStats{Name: c.Name, Port: c.Port, TLSRequired: c.TLSRequired, TLSVerify: c.TLSVerify}
+	}
+	if l := v.LeafNode; l.Port != 0 {
+		s.Leaf = &ListenerStats{Port: l.Port, TLSRequired: l.TLSRequired, TLSVerify: l.TLSVerify}
+	}
+	if v.JetStream.Config != nil {
+		s.JSDomain = v.JetStream.Config.Domain
+	}
+	return s
 }
 
 // RuntimeStats describes the pulsed process.
@@ -292,9 +325,7 @@ func registerSystem(api huma.API, d *Deps) {
 				b.JetStream = jsz
 			}
 			if v, err := d.Sys.Varz(ctx); err == nil {
-				b.Server = &ServerStats{Start: v.Start, Uptime: v.Uptime, Go: v.GoVersion, Mem: v.Mem, CPU: v.CPU, Cores: v.Cores,
-					Connections: v.Connections, TotalConns: v.TotalConns, Subscriptions: v.Subscriptions, InMsgs: v.InMsgs, OutMsgs: v.OutMsgs,
-					InBytes: v.InBytes, OutBytes: v.OutBytes, SlowConsumers: v.SlowConsumers, MaxPayload: v.MaxPayload, ConfigLoaded: v.ConfigLoadTime}
+				b.Server = serverStats(v)
 			}
 		}
 		var ms runtime.MemStats
