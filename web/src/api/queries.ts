@@ -106,14 +106,16 @@ export function useStreamMutations() {
 export function useOverview(stream = 'EVENTS') {
   return useQuery({
     queryKey: qk.overview(stream),
+    placeholderData: keepPreviousData,
     queryFn: async () => unwrap(await admin.GET('/overview', { params: { query: { stream } } })),
     refetchInterval: 15_000,
   })
 }
 
-export function useThroughput(stream: string, range: '1h' | '24h' | '7d' | '30d' | '1y', dim: 'total' | 'type' | 'p1' | 'p2' | 'p3' | 'p4') {
+export function useThroughput(stream: string, range: '1h' | '24h' | '7d' | '30d' | '1y', dim: 'total' | 'type' | 'p1' | 'p2' | 'p3' | 'p4', enabled = true) {
   return useQuery({
     queryKey: qk.throughput(stream, range, dim),
+    enabled,
     queryFn: async () => unwrap(await admin.GET('/throughput', { params: { query: { stream, range, dim, top: 6 } } })),
     refetchInterval: range === '1h' ? 15_000 : 60_000,
     placeholderData: keepPreviousData,
@@ -185,8 +187,8 @@ export function useInboundHooks() {
   return useQuery({ queryKey: ['hooks', 'in'], queryFn: async () => unwrap(await admin.GET('/hooks/inbound')), refetchInterval: 15_000 })
 }
 
-export function useOutboundHooks() {
-  return useQuery({ queryKey: ['hooks', 'out'], queryFn: async () => unwrap(await admin.GET('/hooks/outbound')), refetchInterval: 10_000 })
+export function useOutboundHooks(enabled = true) {
+  return useQuery({ queryKey: ['hooks', 'out'], enabled, queryFn: async () => unwrap(await admin.GET('/hooks/outbound')), refetchInterval: 10_000 })
 }
 
 export function useDeliveries(id: string | null) {
@@ -198,16 +200,16 @@ export function useDeliveries(id: string | null) {
   })
 }
 
-export function useSecurity() {
-  return useQuery({ queryKey: ['security'], queryFn: async () => unwrap(await admin.GET('/security')), refetchInterval: 5_000 })
+export function useSecurity(enabled = true) {
+  return useQuery({ queryKey: ['security'], enabled, queryFn: async () => unwrap(await admin.GET('/security')), refetchInterval: 5_000 })
 }
 
-export function useCertificates() {
-  return useQuery({ queryKey: ['certificates'], queryFn: async () => unwrap(await admin.GET('/system/certificates')), refetchInterval: 30_000 })
+export function useCertificates(enabled = true) {
+  return useQuery({ queryKey: ['certificates'], enabled, queryFn: async () => unwrap(await admin.GET('/system/certificates')), refetchInterval: 30_000 })
 }
 
-export function useAlerts() {
-  return useQuery({ queryKey: ['alerts'], queryFn: async () => unwrap(await admin.GET('/alerts')), refetchInterval: 10_000 })
+export function useAlerts(enabled = true) {
+  return useQuery({ queryKey: ['alerts'], enabled, queryFn: async () => unwrap(await admin.GET('/alerts')), refetchInterval: 10_000 })
 }
 
 /** Firing alert instances, for the sidebar count; 0 until loaded or when the user cannot read alerts. */
@@ -235,9 +237,10 @@ export function useConnections() {
   })
 }
 
-export function useBackups() {
+export function useBackups(enabled = true) {
   return useQuery({
     queryKey: ['backups'],
+    enabled,
     queryFn: async () => unwrap(await admin.GET('/backups')),
     // Poll faster while a backup or restore runs.
     refetchInterval: (q) => (q.state.data?.settings?.running || q.state.data?.last_restore?.status === 'running' ? 2_000 : 15_000),
@@ -285,6 +288,17 @@ export function useStates(enabled = true) {
     queryFn: async ({ pageParam }) => unwrap(await admin.GET('/states', { params: { query: { cursor: pageParam, limit: 100 } } })),
     getNextPageParam: (last) => last.next || undefined,
     refetchInterval: 10_000,
+  })
+}
+
+/** Health of the States engine: lag, progress and counters since pulsed started. */
+export function useStatesEngine(enabled = true) {
+  return useQuery({
+    queryKey: ['states', 'engine'] as const,
+    enabled,
+    queryFn: async () => unwrap(await admin.GET('/states/engine')),
+    refetchInterval: 10_000,
+    retry: false,
   })
 }
 

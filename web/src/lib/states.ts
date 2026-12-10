@@ -1,4 +1,7 @@
 import type { Schemas } from '@/api/client'
+import { formatBytes, formatNumber } from '@/lib/format'
+import { enginePulse, type HealthItem } from '@/lib/overview'
+import type { StatusTone } from '@/theme/tokens'
 
 export type AdminState = Schemas['AdminState']
 export type StateBody = Schemas['StateBody']
@@ -166,4 +169,64 @@ export function stateWarnings(v: Pick<StateFormValues, 'visibility' | 'change_ev
   }
   if (v.backfill === 'replay') out.push('Replay re-applies up to 7 days of events: counters older than that come out low; use reset if a counter drifts.')
   return out
+}
+
+/** The status word a state's pill shows (colour comes from statusColor, so the word is what carries the meaning). */
+export function stateStatus(s: Pick<AdminState, 'enabled' | 'backfilling'> & { current: Pick<AdminState['current'], 'active'> }): 'disabled' | 'backfilling' | 'active' | 'cleared' {
+  if (!s.enabled) return 'disabled'
+  if (s.backfilling) return 'backfilling'
+  return s.current.active ? 'active' : 'cleared'
+}
+
+/** Tone of a visibility pill: public is called out, protected is the quiet default. */
+export function visibilityTone(visibility: string): StatusTone {
+  return visibility === 'public' ? 'info' : 'gray'
+}
+
+/** The four cards of the States engine strip: engine, definitions, memory and errors. */
+export function engineStrip(
+  engine: Schemas['StatesEngineHealth'] | undefined,
+  limits: Schemas['StateLimits'] | undefined,
+  states: readonly Pick<AdminState, 'current'>[],
+  engineError?: unknown,
+): HealthItem[] {
+  const pulse = enginePulse(engine, engineError)
+  const affected = states.filter((s) => s.current.errors > 0).length
+  const aborted = engine ? Object.values(engine.eval_aborted_total).reduce((n, v) => n + v, 0) : 0
+  const errors = engine?.eval_errors_total ?? 0
+  const lagText = engine ? `${pulse.value.replace(/ · lag \d[\d,]*$/, '')} · lag ${formatNumber(engine.lag_messages)} ${engine.lag_messages === 1 ? 'message' : 'messages'}` : pulse.value
+  return [
+    {
+      key: 'engine',
+      title: 'Engine',
+      tone: pulse.tone,
+      value: lagText,
+      meta: engine ? `${formatNumber(engine.evaluated_total)} events evaluated since start` : ' ',
+    },
+    {
+      key: 'definitions',
+      title: 'Definitions',
+      tone: 'gray',
+      plain: true,
+      value: limits ? `${formatNumber(limits.states)} of ${formatNumber(limits.max_states)} states` : '—',
+      meta: limits ? `${formatNumber(limits.windows)} windows of ${formatNumber(limits.max_windows)} · public reads ${limits.public ? 'on' : 'off'}` : ' ',
+    },
+    {
+      key: 'memory',
+      title: 'Memory',
+      tone: 'gray',
+      plain: true,
+      value: engine ? formatBytes(engine.memory_bytes) : '—',
+      meta: engine ? `windows ${formatBytes(engine.window_memory_bytes)}` : ' ',
+    },
+    {
+      key: 'errors',
+      title: 'Errors',
+      tone: errors > 0 ? 'warn' : engine ? 'ok' : 'gray',
+      value: engine ? (errors > 0 ? `${formatNumber(errors)} since start` : 'None since start') : '—',
+      meta: engine
+        ? [affected > 0 ? `${affected} ${affected === 1 ? 'state' : 'states'} affected` : '', aborted > 0 ? `${formatNumber(aborted)} aborted` : ''].filter(Boolean).join(' · ') || 'no state affected'
+        : ' ',
+    },
+  ]
 }

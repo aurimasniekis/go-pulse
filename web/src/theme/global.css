@@ -56,3 +56,114 @@ kbd,
   color: var(--pulse-accent-fg);
   background: var(--pulse-accent-soft);
 }
+
+/* Health strip: one card per subsystem; the dot, the words and a tinted border carry the tone. */
+.pulse-health {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(176px, 1fr));
+  gap: var(--mantine-spacing-sm);
+  margin-bottom: var(--mantine-spacing-md);
+}
+.pulse-hc {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 10px 12px;
+  color: inherit;
+  text-decoration: none;
+  background: var(--mantine-color-body);
+  border: 1px solid var(--pulse-border);
+  border-radius: var(--mantine-radius-sm);
+}
+.pulse-hc:hover {
+  background: var(--pulse-bg-hover);
+}
+.pulse-hc[data-tone='warn'] {
+  border-color: var(--mantine-color-warn-text);
+  background: var(--mantine-color-warn-light);
+}
+.pulse-hc[data-tone='danger'] {
+  border-color: var(--mantine-color-danger-text);
+  background: var(--mantine-color-danger-light);
+}
+.pulse-hc-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--mantine-font-size-xs);
+  font-weight: 600;
+  color: var(--pulse-text-secondary);
+}
+.pulse-hc-value {
+  font-size: var(--mantine-font-size-md);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.pulse-hc-meta {
+  font-size: var(--mantine-font-size-xs);
+  color: var(--pulse-text-muted);
+}
+.pulse-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--pulse-text-muted);
+}
+.pulse-dot[data-tone='ok'] { background: var(--mantine-color-ok-text); }
+.pulse-dot[data-tone='warn'] { background: var(--mantine-color-warn-text); }
+.pulse-dot[data-tone='danger'] { background: var(--mantine-color-danger-text); }
+.pulse-dot[data-tone='info'] { background: var(--mantine-color-info-text); }
+
+/* Label and value rows of a card. */
+.pulse-kv > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--mantine-spacing-md);
+  padding: 5px 0;
+  border-bottom: 1px solid var(--pulse-border-subtle);
+}
+.pulse-kv > div:last-child {
+  border-bottom: 0;
+}
+.pulse-kv dd {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+/* Needs-attention rows. */
+.pulse-attn {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  padding: 6px 0;
+  border-bottom: 1px solid var(--pulse-border-subtle);
+  color: inherit;
+  text-decoration: none;
+}
+.pulse-attn:last-child {
+  border-bottom: 0;
+}
+
+/* Overview: the streams table gets the wider column next to the NATS card. */
+.pulse-row2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--mantine-spacing-md);
+}
+@media (min-width: 75em) {
+  .pulse-row2 {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
+}
+.pulse-nowrap {
+  white-space: nowrap;
+}
+.pulse-link {
+  color: var(--mantine-color-anchor);
+  text-decoration: none;
+}
+.pulse-link:hover {
+  text-decoration: underline;
+}

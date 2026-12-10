@@ -49,7 +49,7 @@ test('explorer: untyped filter and publish from the UI', async ({ page }) => {
 
 test('overview and subjects reflect the seeded events', async ({ page }) => {
   await page.goto('/')
-  await expect(page.getByTestId('kpi-24h')).not.toContainText(/^Last 24 hours0$/, { timeout: 20_000 })
+  await expect(page.getByTestId('kpi-24h')).not.toContainText(/^Events · 24 h0$/, { timeout: 20_000 })
   await expect(page.getByTestId('throughput-chart').locator('svg')).toBeVisible()
   await expect(page.getByTestId('top-domains')).toContainText(`evt.e2e${run}`, { timeout: 20_000 })
 
