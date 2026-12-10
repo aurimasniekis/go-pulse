@@ -3,7 +3,7 @@ import { useForm } from '@mantine/form'
 import { IconAlertTriangle, IconBell, IconCircleCheck, IconInfoCircle, IconPencil, IconPlayerPlay, IconPlus, IconSend, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { admin, unwrap } from '@/api/client'
 import { useAlertHistory, useAlerts } from '@/api/queries'
 import { CardHeader } from '@/components/CardHeader'
@@ -11,10 +11,12 @@ import { EmptyState } from '@/components/EmptyState'
 import { ConfirmModal } from '@/components/ConfirmModal'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { PageHeader } from '@/components/PageHeader'
+import { RangePicker } from '@/components/RangePicker'
 import { Can } from '@/components/Can'
 import { useCan } from '@/api/auth'
 import { kindFields, paramSummary, severityColor, type AlertParams, type AlertRule } from '@/lib/alerts'
 import { formatTime, timeAgo } from '@/lib/format'
+import { inRange, type TimeRange } from '@/lib/range'
 import { notifyErr, notifyOk } from '@/lib/notify'
 
 export const Route = createFileRoute('/alerts')({ component: Alerts })
@@ -225,7 +227,17 @@ function Alerts() {
   })
   const rules = alerts.data?.rules ?? []
   const firing = useMemo(() => rules.flatMap((r) => r.instances.filter((i) => i.state === 'firing').map((i) => ({ rule: r, inst: i }))), [rules])
-  const hist = history.data?.pages.flat() ?? []
+  const loaded = useMemo(() => history.data?.pages.flat() ?? [], [history.data])
+  // The history endpoint has no time filter: the range is applied to what is loaded, and older pages load until the
+  // range's start is reached (or the history ends).
+  const [range, setRange] = useState<TimeRange>({})
+  const hist = useMemo(() => loaded.filter((h) => inRange(h.time, range)), [loaded, range])
+  const oldest = loaded.at(-1)?.time
+  const needMore = !!range.start && !!history.hasNextPage && !!oldest && Date.parse(oldest) >= Date.parse(range.start)
+  useEffect(() => {
+    if (needMore && !history.isFetching) void history.fetchNextPage()
+  }, [needMore, history.isFetching, loaded.length]) // eslint-disable-line react-hooks/exhaustive-deps
+  const filtered = !!range.start || !!range.end
   const notifiers = alerts.data?.notifiers ?? []
 
   return (
@@ -445,6 +457,9 @@ function Alerts() {
       </Section>
 
       <Section title="History">
+        <div className="pulse-filters" style={{ marginBottom: 'var(--mantine-spacing-sm)' }} data-testid="history-range">
+          <RangePicker label="Time" value={range} onChange={setRange} />
+        </div>
         <Table data-testid="alert-history" verticalSpacing={4}>
           <Table.Thead>
             <Table.Tr>
@@ -458,7 +473,7 @@ function Alerts() {
             {hist.length === 0 && (
               <Table.Tr>
                 <Table.Td colSpan={4}>
-                  <EmptyState title="No alert has fired yet." py="md" />
+                  <EmptyState title={filtered ? (needMore || history.isFetching ? 'Loading older history…' : 'No alert in this range') : 'No alert has fired yet.'} py="md" />
                 </Table.Td>
               </Table.Tr>
             )}

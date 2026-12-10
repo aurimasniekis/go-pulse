@@ -167,3 +167,65 @@ kbd,
 .pulse-link:hover {
   text-decoration: underline;
 }
+
+/* Filter bar: a responsive grid of fields; every field has its label above and its hint under the control. */
+.pulse-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: var(--mantine-spacing-xs) var(--mantine-spacing-sm);
+  align-items: start;
+}
+.pulse-field > .mantine-InputWrapper-label {
+  margin-bottom: 4px;
+}
+
+/* Explorer: the table with the docked detail pane beside it (below it on narrow screens). */
+.pulse-explorer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--mantine-spacing-sm);
+  align-items: start;
+}
+@media (min-width: 62em) {
+  .pulse-explorer[data-docked] {
+    grid-template-columns: minmax(0, 1fr) minmax(380px, 440px);
+  }
+}
+.pulse-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+@media (max-width: 61.99em) {
+  .pulse-pane {
+    height: auto !important;
+    max-height: 70vh;
+  }
+}
+.pulse-pane-head {
+  padding: 6px 8px 6px 12px;
+  border-bottom: 1px solid var(--pulse-border);
+  background: var(--pulse-bg-hover);
+}
+.pulse-pane-body {
+  flex: 1;
+  min-height: 0;
+  padding: var(--mantine-spacing-sm);
+}
+.pulse-pane-body > div > div {
+  padding: var(--mantine-spacing-sm);
+}
+.pulse-scan[data-state='partial'] {
+  border-color: var(--mantine-color-warn-text);
+}
+
+/* Visible to assistive technology only. */
+.pulse-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

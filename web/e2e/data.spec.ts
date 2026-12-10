@@ -28,9 +28,9 @@ test.beforeAll(async ({ request }) => {
 test('explorer: filter by subject, open an event, see the payload', async ({ page }) => {
   await page.goto(`/explorer?subject=evt.e2e${run}.door.>`)
   const table = page.getByTestId('events-table')
-  await expect(table.getByRole('row')).toHaveCount(5)
-  await table.getByRole('row').first().click()
-  const drawer = page.getByRole('dialog')
+  await expect(table.getByRole('row')).toHaveCount(6) // header + 5 events
+  await table.getByRole('row').nth(1).click()
+  const drawer = page.getByTestId('event-pane') // the detail docks beside the table
   await expect(drawer).toContainText('e2e.door.opened.v1')
   await expect(drawer.getByTestId('payload')).toContainText('"door": "front"')
   await expect(drawer).toContainText(`pulse sub evt.e2e${run}.door.opened --seq`)
@@ -38,7 +38,7 @@ test('explorer: filter by subject, open an event, see the payload', async ({ pag
 
 test('explorer: untyped filter and publish from the UI', async ({ page }) => {
   await page.goto(`/explorer?subject=evt.e2e${run}.>&type=(untyped)`)
-  await expect(page.getByTestId('events-table').getByRole('row')).toHaveCount(1)
+  await expect(page.getByTestId('events-table').getByRole('row')).toHaveCount(2) // header + 1 event
   await page.getByRole('button', { name: 'Publish event' }).click()
   const dialog = page.getByRole('dialog', { name: 'Publish event' })
   await dialog.getByLabel('Subject').fill(`evt.e2e${run}.ui.clicked`)

@@ -13,6 +13,16 @@ test('parseEventsSearch keeps known, non-empty values', () => {
   })
 })
 
+test('parseEventsSearch normalizes the range and keeps to_seq and focus', () => {
+  expect(parseEventsSearch({ start_time: '2026-03-01T12:00:00+02:00', end_time: '2026-03-02T00:00:00Z', to_seq: '90', focus: '7' })).toEqual({
+    start_time: '2026-03-01T10:00:00.000Z',
+    end_time: '2026-03-02T00:00:00.000Z',
+    to_seq: 90,
+    focus: 7,
+  })
+  expect(parseEventsSearch({ start_time: 'yesterday', end_time: '', focus: 0 })).toEqual({})
+})
+
 test('parseSize', () => {
   expect(parseSize('10GiB')).toBe(10 * 1024 ** 3)
   expect(parseSize('500 MB')).toBe(500e6)

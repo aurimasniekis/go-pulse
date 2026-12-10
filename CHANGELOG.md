@@ -34,6 +34,15 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   table with fill bars, NATS server and storage cards (TLS, mode, leaf nodes and routes, connections, slow consumers,
   JetStream errors) and a needs-attention list built from firing alerts, state errors, failed webhooks and active bans. Cards
   for pages a user may not read are left out.
+- Dashboard: the Explorer is redesigned. A shared filter bar (Field wrapper, labelled Order control) takes a range picker with a
+  start and an end, either of them optional, for both newest-first and oldest-first reads (`start_time`, `end_time`, `to_seq`
+  in the URL); the Audit filters and the Alerts history use the same range picker. A scan strip shows the last scanned
+  sequence, the share of the stream scanned, the matches, the browser-timed seconds, **Continue scan** and **Scan to end**, and a
+  partial scan with no match yet reads "No match yet", never "No events match". The table is an ARIA grid with keyboard
+  navigation, a compact or comfortable density, a row-actions menu and a client-side NDJSON export of the loaded rows. The
+  detail opens in a docked pane (JSON / Text / Hex payload, previous and next, copy as curl with a placeholder token, JSON,
+  payload, replay command or link, and filter by a value); the focused event is the `focus` URL parameter. Filters can be saved
+  as views in the browser's storage. Shortcuts: `/` subject filter, `j` `k` or `[` `]` step, `Esc` close.
 - Dashboard: the States page shows an engine strip (health and lag, definitions in use, memory, errors since start) and a
   status pill per state (active, cleared, backfilling, disabled); the create button is now "New state".
 

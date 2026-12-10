@@ -22,7 +22,7 @@ test('inbound hook: create with a shared secret, deliver, see the event', async 
   expect(ok.status()).toBe(202)
 
   await page.goto(`/explorer?subject=evt.hook.${name}.received`)
-  await expect(page.getByTestId('events-table').getByRole('row')).toHaveCount(1)
+  await expect(page.getByTestId('events-table').getByRole('row')).toHaveCount(2) // header + 1 event
   await expect(page.getByTestId('events-table')).toContainText(`hook.${name}`)
   await page.goto('/webhooks')
   await expect(page.getByTestId('inbound-table').getByRole('row', { name: new RegExp(name) })).toContainText('1')
