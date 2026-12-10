@@ -33,7 +33,7 @@ test('states: grant a token, create a state, publish two events, see the value f
 
   // Create the state, with a dry run before saving.
   await page.goto('/states')
-  await page.getByRole('button', { name: 'Create state' }).click()
+  await page.getByRole('button', { name: 'New state' }).click()
   const form = page.getByRole('dialog', { name: 'Create state' })
   await form.getByRole('textbox', { name: 'Name' }).fill(state)
   await form.getByLabel('Subject filters').fill(`${subject}.>`)

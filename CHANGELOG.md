@@ -29,6 +29,13 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   per-page hues.
 - Dashboard: Settings is split into Preferences (this browser), Server configuration (read-only) and Single sign-on;
   the server configuration moved to `/settings?tab=server`. The drawer-or-route rule is recorded in ADR-0047.
+- Dashboard: the Overview opens with a health strip (NATS, JetStream, States engine, backups, certificates, alerts), a stream
+  picker and a range control kept in the URL (`?stream=&range=`), KPIs with the change against the previous period, a streams
+  table with fill bars, NATS server and storage cards (TLS, mode, leaf nodes and routes, connections, slow consumers,
+  JetStream errors) and a needs-attention list built from firing alerts, state errors, failed webhooks and active bans. Cards
+  for pages a user may not read are left out.
+- Dashboard: the States page shows an engine strip (health and lag, definitions in use, memory, errors since start) and a
+  status pill per state (active, cleared, backfilling, disabled); the create button is now "New state".
 
 ## [0.1.9] - 2026-12-01
 

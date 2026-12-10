@@ -1,11 +1,13 @@
-import { ActionIcon, Alert, Badge, Button, CopyButton, Divider, Drawer, Group, Modal, NumberInput, Select, Stack, Switch, Table, TagsInput, Text, Textarea, TextInput, Tooltip } from '@mantine/core'
+import { ActionIcon, Alert, Badge, Button, Card, CopyButton, Divider, Drawer, Group, Modal, NumberInput, Select, Stack, Switch, Table, TagsInput, Text, Textarea, TextInput, Tooltip } from '@mantine/core'
 import { useForm } from '@mantine/form'
 import { IconAlertTriangle, IconCheck, IconCopy, IconEdit, IconFlask, IconPlus, IconRefresh, IconRestore, IconSearch, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { admin, check, unwrap, type Schemas } from '@/api/client'
-import { useStateDetail, useStates, useSystemInfo } from '@/api/queries'
+import { useStateDetail, useStates, useStatesEngine, useSystemInfo } from '@/api/queries'
+import { HealthStrip } from '@/components/HealthStrip'
+import { statusColor } from '@/lib/status'
 import { EmptyState } from '@/components/EmptyState'
 import { Can } from '@/components/Can'
 import { ConfirmModal } from '@/components/ConfirmModal'
@@ -14,7 +16,7 @@ import { PageHeader } from '@/components/PageHeader'
 import { formatDuration, formatNumber, formatTime, timeAgo } from '@/lib/format'
 import { notifyErr, notifyOk } from '@/lib/notify'
 import {
-  bodyFromForm, emptyStateForm, formFromState, maxFilters, maxWindowsPerState, readCurl, stateWarnings, validateStateForm, valueText,
+  bodyFromForm, emptyStateForm, engineStrip, formFromState, stateStatus, visibilityTone, maxFilters, maxWindowsPerState, readCurl, stateWarnings, validateStateForm, valueText,
   type AdminState, type StateFormValues,
 } from '@/lib/states'
 
@@ -298,14 +300,12 @@ function Detail({ id, limits, onClose, onEdit }: { id: string | null; limits?: L
         <Stack gap="sm" data-testid="state-detail">
           {s.description && <Text size="sm">{s.description}</Text>}
           <Group gap={6}>
-            <Badge variant="light" color={cur.active ? 'ok' : 'gray'}>
-              {cur.active ? 'set' : 'cleared'}
+            <Badge variant="light" color={statusColor(stateStatus(s))} data-testid="state-status">
+              {stateStatus(s)}
             </Badge>
-            <Badge variant="light" color={s.visibility === 'public' ? 'warn' : 'indigo'}>
+            <Badge variant="light" color={visibilityTone(s.visibility)}>
               {s.visibility}
             </Badge>
-            {!s.enabled && <Badge color="gray">disabled</Badge>}
-            {s.backfilling && <Badge color="info" data-testid="badge-backfilling">backfilling</Badge>}
           </Group>
           <div>
             <Text size="xs" c="dimmed">
@@ -465,6 +465,7 @@ function Detail({ id, limits, onClose, onEdit }: { id: string | null; limits?: L
 
 function States() {
   const states = useStates()
+  const engine = useStatesEngine()
   const [search, setSearch] = useState('')
   const [detailId, setDetailId] = useState<string | null>(null)
   const [editing, setEditing] = useState<AdminState | null | 'new'>(null)
@@ -482,86 +483,85 @@ function States() {
         title="States"
         description="Current values derived from events: set and cleared by rules, readable over HTTP."
         actions={
-          <Can perm="states.write">
-            <Button leftSection={<IconPlus size={14} />} onClick={() => setEditing('new')} disabled={!!limits && limits.states >= limits.max_states}>
-              Create state
-            </Button>
-          </Can>
+          <Group gap="sm" wrap="nowrap">
+            <TextInput leftSection={<IconSearch size={14} />} placeholder="Search states" aria-label="Search states" value={search} onChange={(e) => setSearch(e.currentTarget.value)} w={220} />
+            <Can perm="states.write">
+              <Button leftSection={<IconPlus size={14} />} onClick={() => setEditing('new')} disabled={!!limits && limits.states >= limits.max_states}>
+                New state
+              </Button>
+            </Can>
+          </Group>
         }
       />
       <ErrorAlert error={states.error} />
-      <Group justify="space-between" mb="sm">
-        <TextInput leftSection={<IconSearch size={14} />} placeholder="Search by name" aria-label="Search states" value={search} onChange={(e) => setSearch(e.currentTarget.value)} w={280} />
-        {limits && (
-          <Group gap="xs" data-testid="state-limits">
-            <Text size="xs" c="dimmed">
-              {formatNumber(limits.states)} of {formatNumber(limits.max_states)} states · {formatNumber(limits.windows)} of {formatNumber(limits.max_windows)} windows
-            </Text>
-            <Badge size="xs" variant="light" color={limits.public ? 'warn' : 'gray'}>
-              {limits.public ? 'public reads on' : 'public reads off'}
-            </Badge>
-          </Group>
-        )}
-      </Group>
-      <Table.ScrollContainer minWidth={900}>
-        <Table striped highlightOnHover data-testid="states-table">
-          <Table.Thead>
-            <Table.Tr>
-              <Table.Th>Name</Table.Th>
-              <Table.Th>Visibility</Table.Th>
-              <Table.Th>State</Table.Th>
-              <Table.Th>Value</Table.Th>
-              <Table.Th>Changed</Table.Th>
-              <Table.Th ta="right">Matched</Table.Th>
-              <Table.Th ta="right">Errors</Table.Th>
-            </Table.Tr>
-          </Table.Thead>
-          <Table.Tbody>
-            {states.data && shown.length === 0 && (
+      <HealthStrip label="States engine" items={engineStrip(engine.data, limits, all)} />
+      <Card p="xs">
+        <Table.ScrollContainer minWidth={900}>
+          <Table highlightOnHover data-testid="states-table">
+            <Table.Thead>
               <Table.Tr>
-                <Table.Td colSpan={7}>
-                  <EmptyState title={all.length === 0 ? 'No states yet.' : 'No state matches the search.'} py="md" />
-                </Table.Td>
+                <Table.Th>State</Table.Th>
+                <Table.Th>Status</Table.Th>
+                <Table.Th>Value</Table.Th>
+                <Table.Th ta="right">Matched</Table.Th>
+                <Table.Th>Changed</Table.Th>
+                <Table.Th>Visibility</Table.Th>
+                <Table.Th />
               </Table.Tr>
-            )}
-            {shown.map((s) => (
-              <Table.Tr key={s.id} style={{ cursor: 'pointer' }} onClick={() => setDetailId(s.id)}>
-                <Table.Td fw={500}>
-                  <Text component="a" role="button" tabIndex={0} size="sm" fw={500} onKeyDown={(e) => e.key === 'Enter' && setDetailId(s.id)} aria-label={`Open ${s.name}`}>
-                    {s.name}
-                  </Text>
-                  {!s.enabled && (
-                    <Badge size="xs" color="gray" ml={6}>
-                      disabled
-                    </Badge>
-                  )}
-                  {s.filters.includes('evt.>') && (
-                    <Tooltip label="Matches every event">
-                      <Badge size="xs" color="warn" ml={6} variant="light">
-                        wide
+            </Table.Thead>
+            <Table.Tbody>
+              {states.data && shown.length === 0 && (
+                <Table.Tr>
+                  <Table.Td colSpan={7}>
+                    <EmptyState title={all.length === 0 ? 'No states yet.' : 'No state matches the search.'} py="md" />
+                  </Table.Td>
+                </Table.Tr>
+              )}
+              {shown.map((s) => {
+                const status = stateStatus(s)
+                return (
+                  <Table.Tr key={s.id} style={{ cursor: 'pointer' }} onClick={() => setDetailId(s.id)}>
+                    <Table.Td>
+                      <Text component="a" role="button" tabIndex={0} size="sm" fw={500} className="mono" onKeyDown={(e) => e.key === 'Enter' && setDetailId(s.id)} aria-label={`Open ${s.name}`}>
+                        {s.name}
+                      </Text>
+                      {s.filters.includes('evt.>') && (
+                        <Tooltip label="Matches every event">
+                          <Badge size="xs" color="warn" ml={6} variant="light">
+                            wide
+                          </Badge>
+                        </Tooltip>
+                      )}
+                    </Table.Td>
+                    <Table.Td>
+                      <Badge variant="light" color={statusColor(status)} data-testid="state-status">
+                        {status}
                       </Badge>
-                    </Tooltip>
-                  )}
-                </Table.Td>
-                <Table.Td>
-                  <Badge variant="light" color={s.visibility === 'public' ? 'warn' : 'indigo'}>
-                    {s.visibility}
-                  </Badge>
-                </Table.Td>
-                <Table.Td>
-                  <Badge variant="light" color={s.current.active ? 'ok' : 'gray'}>
-                    {s.current.active ? 'set' : 'cleared'}
-                  </Badge>
-                </Table.Td>
-                <Table.Td ff="monospace">{valueText(s.current.value)}</Table.Td>
-                <Table.Td>{s.current.changed_at ? timeAgo(s.current.changed_at) : 'never'}</Table.Td>
-                <Table.Td ta="right">{formatNumber(s.current.matched)}</Table.Td>
-                <Table.Td ta="right">{s.current.errors ? <Text c="danger" size="sm" span>{formatNumber(s.current.errors)}</Text> : 0}</Table.Td>
-              </Table.Tr>
-            ))}
-          </Table.Tbody>
-        </Table>
-      </Table.ScrollContainer>
+                    </Table.Td>
+                    <Table.Td className="mono" c={s.current.active ? undefined : 'dimmed'}>
+                      {s.current.active || s.current.value !== null ? valueText(s.current.value) : '—'}
+                    </Table.Td>
+                    <Table.Td ta="right">{formatNumber(s.current.matched)}</Table.Td>
+                    <Table.Td>{s.current.changed_at ? timeAgo(s.current.changed_at) : 'never'}</Table.Td>
+                    <Table.Td>
+                      <Badge variant="light" color={visibilityTone(s.visibility)}>
+                        {s.visibility}
+                      </Badge>
+                    </Table.Td>
+                    <Table.Td>
+                      {s.current.errors > 0 && (
+                        <Badge variant="light" color="warn" data-testid="state-errors">
+                          {formatNumber(s.current.errors)} {s.current.errors === 1 ? 'error' : 'errors'}
+                        </Badge>
+                      )}
+                    </Table.Td>
+                  </Table.Tr>
+                )
+              })}
+            </Table.Tbody>
+          </Table>
+        </Table.ScrollContainer>
+      </Card>
       {states.hasNextPage && !search && (
         <Group justify="center" mt="sm">
           <Button variant="default" size="xs" loading={states.isFetchingNextPage} onClick={() => void states.fetchNextPage()}>

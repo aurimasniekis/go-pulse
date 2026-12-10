@@ -15,7 +15,7 @@ const tones: Record<string, StatusTone> = {
   // info
   info: 'info', informational: 'info', notice: 'info', running: 'info',
   // neutral
-  idle: 'gray', disabled: 'gray', inactive: 'gray', unknown: 'gray', none: 'gray',
+  idle: 'gray', cleared: 'gray', disabled: 'gray', inactive: 'gray', unknown: 'gray', none: 'gray',
 }
 
 /** The tone (a Mantine colour name) for a status word; accepts any case. Unknown words are 'gray'. */
