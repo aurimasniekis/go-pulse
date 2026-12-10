@@ -14,7 +14,7 @@ test('overview: health strip, KPIs, streams and the NATS card render real data',
   await expect(page.getByTestId('overview-streams').getByRole('row', { name: /EVENTS/ })).toContainText('managed')
   await expect(page.getByTestId('nats-card')).toContainText('Client TLS')
   await expect(page.getByTestId('storage-card')).toContainText('Subject index')
-  await expect(page.getByTestId('live-indicator')).toContainText('every 10 s')
+  await expect(page.getByTestId('live-indicator')).toContainText('every 15 s')
 })
 
 test('overview: the range and the stream live in the URL', async ({ page }) => {

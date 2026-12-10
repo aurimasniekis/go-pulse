@@ -188,8 +188,9 @@ export function engineStrip(
   engine: Schemas['StatesEngineHealth'] | undefined,
   limits: Schemas['StateLimits'] | undefined,
   states: readonly Pick<AdminState, 'current'>[],
+  engineError?: unknown,
 ): HealthItem[] {
-  const pulse = enginePulse(engine)
+  const pulse = enginePulse(engine, engineError)
   const affected = states.filter((s) => s.current.errors > 0).length
   const aborted = engine ? Object.values(engine.eval_aborted_total).reduce((n, v) => n + v, 0) : 0
   const errors = engine?.eval_errors_total ?? 0

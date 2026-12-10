@@ -67,16 +67,23 @@ export function untilText(iso: string | undefined, now = Date.now()): string {
   return `in ${Math.round(s / 86400)} d`
 }
 
-export function natsHealth(sys: Schemas['SystemInfo'] | undefined, now = Date.now()): HealthItem {
+/** A card whose query failed: say so, with the reason, rather than stay on "Loading". */
+function unavailable(base: Pick<HealthItem, 'key' | 'title' | 'to'>, error: unknown): HealthItem {
+  const msg = error instanceof Error ? error.message : String(error)
+  return { ...base, tone: 'danger', value: 'Unavailable', meta: msg.length > 80 ? `${msg.slice(0, 79)}…` : msg }
+}
+
+export function natsHealth(sys: Schemas['SystemInfo'] | undefined, now = Date.now(), error?: unknown): HealthItem {
   const base = { key: 'nats', title: 'NATS', to: '/system' }
-  if (!sys) return { ...base, tone: 'gray', value: 'Loading', meta: ' ' }
+  if (!sys) return error ? unavailable(base, error) : { ...base, tone: 'gray', value: 'Loading', meta: ' ' }
   if (!sys.nats.connected) return { ...base, tone: 'danger', value: 'Disconnected', meta: 'pulsed cannot reach NATS' }
   const up = sys.server?.start ? ` · up ${uptimeText(sys.server.start, now)}` : ''
   return { ...base, tone: sys.ready ? 'ok' : 'warn', value: `Connected · ${sys.nats.version}`, meta: `RTT ${sys.nats.rtt_ms.toFixed(1)} ms${up}` }
 }
 
-export function jetstreamHealth(sys: Schemas['SystemInfo'] | undefined): HealthItem {
+export function jetstreamHealth(sys: Schemas['SystemInfo'] | undefined, error?: unknown): HealthItem {
   const base = { key: 'jetstream', title: 'JetStream', to: '/system' }
+  if (!sys && error) return unavailable(base, error)
   const js = sys?.jetstream
   if (!js) return { ...base, tone: 'gray', value: sys ? 'Not reported' : 'Loading', meta: ' ' }
   const max = js.config.max_storage
@@ -89,8 +96,12 @@ export function jetstreamHealth(sys: Schemas['SystemInfo'] | undefined): HealthI
   }
 }
 
-export function enginePulse(e: Schemas['StatesEngineHealth'] | undefined): { tone: StatusTone; value: string; meta: string } {
-  if (!e) return { tone: 'gray', value: 'Loading', meta: ' ' }
+export function enginePulse(e: Schemas['StatesEngineHealth'] | undefined, error?: unknown): { tone: StatusTone; value: string; meta: string } {
+  if (!e) {
+    if (!error) return { tone: 'gray', value: 'Loading', meta: ' ' }
+    const { tone, value, meta } = unavailable({ key: '', title: '' }, error)
+    return { tone, value, meta }
+  }
   const errors = e.eval_errors_total
   const meta = errors > 0 ? `${formatNumber(errors)} eval ${errors === 1 ? 'error' : 'errors'} since start` : `${formatNumber(e.evaluated_total)} events evaluated since start`
   if (!e.running) return { tone: 'danger', value: 'Stopped', meta }
@@ -99,13 +110,13 @@ export function enginePulse(e: Schemas['StatesEngineHealth'] | undefined): { ton
   return { tone: errors > 0 ? 'warn' : 'ok', value: `Running · ${lag}`, meta }
 }
 
-export function statesHealth(e: Schemas['StatesEngineHealth'] | undefined): HealthItem {
-  return { key: 'states', title: 'States engine', to: '/states', ...enginePulse(e) }
+export function statesHealth(e: Schemas['StatesEngineHealth'] | undefined, error?: unknown): HealthItem {
+  return { key: 'states', title: 'States engine', to: '/states', ...enginePulse(e, error) }
 }
 
-export function backupsHealth(b: Schemas['BackupsOverview'] | undefined, now = Date.now()): HealthItem {
+export function backupsHealth(b: Schemas['BackupsOverview'] | undefined, now = Date.now(), error?: unknown): HealthItem {
   const base = { key: 'backups', title: 'Backups', to: '/backups' }
-  if (!b) return { ...base, tone: 'gray', value: 'Loading', meta: ' ' }
+  if (!b) return error ? unavailable(base, error) : { ...base, tone: 'gray', value: 'Loading', meta: ' ' }
   if (!b.enabled) return { ...base, tone: 'gray', value: 'Off', meta: 'no backup schedule' }
   const finished = b.records.filter((r) => r.status !== 'running')
   const last = finished.reduce<Schemas['BackupRecord'] | undefined>((a, r) => (!a || r.started_at > a.started_at ? r : a), undefined)
@@ -121,9 +132,9 @@ export function backupsHealth(b: Schemas['BackupsOverview'] | undefined, now = D
   }
 }
 
-export function certificatesHealth(c: Schemas['Certificates'] | undefined): HealthItem {
+export function certificatesHealth(c: Schemas['Certificates'] | undefined, error?: unknown): HealthItem {
   const base = { key: 'certs', title: 'Certificates', to: '/system' }
-  if (!c) return { ...base, tone: 'gray', value: 'Loading', meta: ' ' }
+  if (!c) return error ? unavailable(base, error) : { ...base, tone: 'gray', value: 'Loading', meta: ' ' }
   const present = c.certificates.filter((x) => x.present)
   if (present.length === 0) return { ...base, tone: 'gray', value: 'None configured', meta: ' ' }
   const next = present.reduce((a, x) => (x.days_left < a.days_left ? x : a))
@@ -138,9 +149,9 @@ export function certificatesHealth(c: Schemas['Certificates'] | undefined): Heal
   }
 }
 
-export function alertsHealth(a: Schemas['AlertsOverview'] | undefined, now = Date.now()): HealthItem {
+export function alertsHealth(a: Schemas['AlertsOverview'] | undefined, now = Date.now(), error?: unknown): HealthItem {
   const base = { key: 'alerts', title: 'Alerts', to: '/alerts' }
-  if (!a) return { ...base, tone: 'gray', value: 'Loading', meta: ' ' }
+  if (!a) return error ? unavailable(base, error) : { ...base, tone: 'gray', value: 'Loading', meta: ' ' }
   if (a.firing === 0) return { ...base, tone: 'ok', value: 'None firing', meta: `${a.rules.filter((r) => r.enabled).length} rules enabled` }
   const first = firingInstances(a).sort((x, y) => (x.at < y.at ? -1 : 1))[0]
   return { ...base, tone: 'danger', value: `${a.firing} firing`, meta: first ? `${first.rule} · ${timeAgo(first.at, now).replace(' ago', '')}` : ' ' }
@@ -150,12 +161,14 @@ export interface FiringInstance {
   rule: string
   summary: string
   at: string
+  /** The instance's key: a rule can have several firing instances. */
+  key: string
 }
 
 export function firingInstances(a: Schemas['AlertsOverview'] | undefined): FiringInstance[] {
   const out: FiringInstance[] = []
   for (const r of a?.rules ?? []) {
-    for (const i of r.instances ?? []) if (i.state === 'firing') out.push({ rule: r.name, summary: i.summary, at: i.fired_at ?? i.since })
+    for (const i of r.instances ?? []) if (i.state === 'firing') out.push({ rule: r.name, summary: i.summary, at: i.fired_at ?? i.since, key: i.key })
   }
   return out
 }
@@ -169,21 +182,33 @@ export function periodDelta(current: number, previous: number): { pct: number; d
 
 /**
  * Totals of the last `span` seconds and of the `span` before it, from a series set that covers both (the next longer
- * range). Points are bucket starts; the set's "to" is the end of the newest bucket.
+ * range). Points are bucket starts; the set's "to" is the end of the newest bucket, which is still filling: the periods
+ * end at the last complete bucket, so the current one is compared like for like with the previous one.
  */
 export function periodTotals(set: Schemas['SeriesSet'] | undefined, span: number): { current: number; previous: number } | undefined {
   if (!set) return undefined
   let current = 0
   let previous = 0
-  const from = set.to - 2 * span
+  const end = set.to - Math.max(0, set.step) // the bucket in progress starts here
+  const from = end - 2 * span
   if (set.from > from) return undefined // the data does not reach back far enough
   for (const s of set.series) {
     for (const p of s.points) {
-      if (p.t >= set.to - span && p.t < set.to) current += p.msgs
-      else if (p.t >= from && p.t < set.to - span) previous += p.msgs
+      if (p.t >= end - span && p.t < end) current += p.msgs
+      else if (p.t >= from && p.t < end - span) previous += p.msgs
     }
   }
   return { current, previous }
+}
+
+/**
+ * The "Events" KPI of a range: the last period's total and its change against the one before. The longest range has
+ * no longer series to compare with, so it shows its whole series and no delta.
+ */
+export function eventsKpi(range: RangeKey, set: Schemas['SeriesSet'] | undefined): { value?: number; delta?: ReturnType<typeof periodDelta>; compared: boolean } {
+  if (!longerRange[range]) return { value: seriesTotal(set), compared: false }
+  const totals = periodTotals(set, rangeSeconds[range])
+  return { value: totals?.current, delta: totals ? periodDelta(totals.current, totals.previous) : undefined, compared: !!totals }
 }
 
 /** Sum of every point of a series set. */
@@ -234,6 +259,8 @@ export interface AttentionItem {
   text: string
   at: string
   to: string
+  /** Unique within the list (a rule can fire for several instances). */
+  id: string
 }
 
 /** The things that need a look, newest first, from what the other pages already load. */
@@ -247,16 +274,16 @@ export function needsAttention(
   limit = 6,
 ): AttentionItem[] {
   const out: AttentionItem[] = []
-  for (const f of firingInstances(src.alerts)) out.push({ kind: 'firing', subject: f.rule, text: f.summary, at: f.at, to: '/alerts' })
+  for (const f of firingInstances(src.alerts)) out.push({ kind: 'firing', subject: f.rule, text: f.summary, at: f.at, to: '/alerts', id: `firing:${f.rule}:${f.key}` })
   for (const s of src.states ?? []) {
     const n = s.current.errors
-    if (n > 0) out.push({ kind: 'state', subject: s.name, text: `${formatNumber(n)} eval ${n === 1 ? 'error' : 'errors'}`, at: s.current.last_error_at ?? s.updated_at, to: '/states' })
+    if (n > 0) out.push({ kind: 'state', subject: s.name, text: `${formatNumber(n)} eval ${n === 1 ? 'error' : 'errors'}`, at: s.current.last_error_at ?? s.updated_at, to: '/states', id: `state:${s.name}` })
   }
   for (const h of src.hooks ?? []) {
-    if (h.last?.outcome === 'dead') out.push({ kind: 'webhook', subject: h.name, text: 'last delivery failed for good', at: h.last.time, to: '/webhooks' })
-    else if (h.paused && h.pending > 0) out.push({ kind: 'webhook', subject: h.name, text: `paused, ${formatNumber(h.pending)} waiting`, at: h.updated_at, to: '/webhooks' })
+    if (h.last?.outcome === 'dead') out.push({ kind: 'webhook', subject: h.name, text: 'last delivery failed for good', at: h.last.time, to: '/webhooks', id: `webhook:${h.name}` })
+    else if (h.paused && h.pending > 0) out.push({ kind: 'webhook', subject: h.name, text: `paused, ${formatNumber(h.pending)} waiting`, at: h.updated_at, to: '/webhooks', id: `webhook:${h.name}` })
   }
-  for (const b of src.bans ?? []) out.push({ kind: 'ban', subject: b.network, text: b.reason, at: b.created_at, to: '/security' })
+  for (const b of src.bans ?? []) out.push({ kind: 'ban', subject: b.network, text: b.reason, at: b.created_at, to: '/security', id: `ban:${b.network}` })
   return out.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)).slice(0, limit)
 }
 

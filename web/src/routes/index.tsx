@@ -17,8 +17,8 @@ import { RankList } from '@/components/RankList'
 import { ThroughputChart } from '@/components/ThroughputChart'
 import { formatBytes, formatNumber, formatTime, timeAgo } from '@/lib/format'
 import {
-  alertsHealth, attentionTone, backupsHealth, certificatesHealth, fillPercent, jetstreamHealth, longerRange, natsHealth, natsMode, needsAttention, parseRange,
-  parseStream, peakRate, periodDelta, periodTotals, rangeLabel, rangeKeys, rangeSeconds, statesHealth, tlsText, type HealthItem, type RangeKey,
+  alertsHealth, attentionTone, backupsHealth, certificatesHealth, eventsKpi, fillPercent, jetstreamHealth, longerRange, natsHealth, natsMode, needsAttention, parseRange,
+  parseStream, peakRate, rangeLabel, rangeKeys, statesHealth, tlsText, type HealthItem, type RangeKey,
 } from '@/lib/overview'
 
 interface OverviewSearch {
@@ -73,18 +73,18 @@ function Overview() {
   const f = o?.forecast
   const settled = !!f && f.sample_days >= 1
   const used = f ? fillPercent(f.current_bytes, f.max_bytes) : undefined
-  const totals = useMemo(() => periodTotals(periods.data, rangeSeconds[range]), [periods.data, range])
+  const events = useMemo(() => eventsKpi(range, periods.data), [periods.data, range])
   const peak = useMemo(() => peakRate(lastHour.data), [lastHour.data])
   const server = sys.data?.server
 
   const health = useMemo(() => {
-    const items: HealthItem[] = [natsHealth(sys.data), jetstreamHealth(sys.data)]
-    if (canStates) items.push(statesHealth(engine.data))
-    if (canBackups) items.push(backupsHealth(backups.data))
-    if (canSystem) items.push(certificatesHealth(certs.data))
-    if (canAlerts) items.push(alertsHealth(alerts.data))
+    const items: HealthItem[] = [natsHealth(sys.data, Date.now(), sys.error), jetstreamHealth(sys.data, sys.error)]
+    if (canStates) items.push(statesHealth(engine.data, engine.error))
+    if (canBackups) items.push(backupsHealth(backups.data, Date.now(), backups.error))
+    if (canSystem) items.push(certificatesHealth(certs.data, certs.error))
+    if (canAlerts) items.push(alertsHealth(alerts.data, Date.now(), alerts.error))
     return items
-  }, [sys.data, engine.data, backups.data, certs.data, alerts.data, canStates, canBackups, canSystem, canAlerts])
+  }, [sys.data, sys.error, engine.data, engine.error, backups.data, backups.error, certs.data, certs.error, alerts.data, alerts.error, canStates, canBackups, canSystem, canAlerts])
 
   const attention = useMemo(
     () =>
@@ -133,7 +133,7 @@ function Overview() {
             <Group gap={6} wrap="nowrap" data-testid="live-indicator">
               <span className="pulse-dot" data-tone="ok" aria-hidden />
               <Text size="xs" c="dimmed">
-                Live · every 10 s
+                Live · every 15 s
               </Text>
             </Group>
           </Group>
@@ -151,14 +151,24 @@ function Overview() {
           <Kpi label="Stored events" value={formatNumber(o?.msgs)} sub={o?.msgs ? `oldest ${timeAgo(o.first_time)}` : o ? 'empty' : undefined} testId="kpi-events" />
           <Kpi
             label={`Events · ${rangeLabel[range]}`}
-            value={formatNumber(totals?.current ?? (longer ? undefined : o?.last_24h.msgs))}
-            sub={totals && longer ? <Delta delta={periodDelta(totals.current, totals.previous)} label={`vs previous ${rangeLabel[range]}`} /> : o ? formatBytes(o.last_24h.bytes) : undefined}
+            value={formatNumber(events.value)}
+            sub={
+              periods.error && !periods.data ? (
+                <Text span size="xs" c="danger">
+                  Unavailable: {periods.error.message}
+                </Text>
+              ) : events.compared || !longer ? (
+                <Delta delta={events.delta} label={`vs previous ${rangeLabel[range]}`} />
+              ) : o ? (
+                formatBytes(o.last_24h.bytes)
+              ) : undefined
+            }
             testId="kpi-24h"
           />
           <Kpi
             label="Rate · last hour"
             value={o ? `${formatNumber(Math.round(o.last_1h.msgs / 60))}/min` : '—'}
-            sub={peak ? `peak ${formatNumber(peak.perMin)}/min at ${formatTime(new Date(peak.at * 1000).toISOString()).slice(11, 16)}` : o ? `${formatNumber(o.last_1h.msgs)} events` : undefined}
+            sub={lastHour.error && !lastHour.data ? 'peak unavailable' : peak ? `peak ${formatNumber(peak.perMin)}/min at ${formatTime(new Date(peak.at * 1000).toISOString()).slice(11, 16)}` : o ? `${formatNumber(o.last_1h.msgs)} events` : undefined}
           />
           <Kpi
             label="Stream size"
@@ -317,7 +327,7 @@ function Overview() {
             ) : (
               <div data-testid="attention-list">
                 {attention.map((a) => (
-                  <Link key={`${a.kind}:${a.subject}`} to={a.to} className="pulse-attn">
+                  <Link key={a.id} to={a.to} className="pulse-attn">
                     <Badge variant="light" color={attentionTone[a.kind]} w={72}>
                       {a.kind === 'firing' ? 'firing' : a.kind}
                     </Badge>

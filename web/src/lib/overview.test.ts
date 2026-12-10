@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { Schemas } from '@/api/client'
 import {
   alertsHealth, backupsHealth, certificatesHealth, fillPercent, jetstreamHealth, natsHealth, natsMode, needsAttention, parseRange, parseStream, peakRate,
-  periodDelta, periodTotals, statesHealth, tlsText, untilText, uptimeText,
+  eventsKpi, periodDelta, periodTotals, statesHealth, tlsText, untilText, uptimeText,
 } from './overview'
 
 const NOW = Date.parse('2026-12-10T12:00:00Z')
@@ -36,12 +36,25 @@ describe('periods', () => {
     dim: 'total', from: 0, to: 7200, range: '7d', step: 3600,
     series: [{ key: '', points: points.map(([t, msgs]) => ({ t, msgs, bytes: msgs * 10 })) }],
   })
-  it('splits a series into the last span and the one before', () => {
-    expect(periodTotals({ ...set([[0, 5], [3600, 7]]), from: 0 }, 3600)).toEqual({ current: 7, previous: 5 })
+  // Buckets of 3600 s ending at 3 * 3600; the one starting at 2 * 3600 is still in progress.
+  const wide = (points: [number, number][]): Schemas['SeriesSet'] => ({ ...set(points), from: 0, to: 4 * 3600 })
+  it('splits a series into the last span and the one before, leaving out the bucket in progress', () => {
+    expect(periodTotals(wide([[0, 5], [3600, 7], [7200, 9], [10800, 1]]), 3600)).toEqual({ current: 9, previous: 7 })
   })
   it('has no totals when the series does not reach back two spans', () => {
-    expect(periodTotals({ ...set([[3600, 7]]), from: 3600 }, 3600)).toBeUndefined()
+    expect(periodTotals({ ...set([[3600, 7]]), from: 3600, to: 3 * 3600 }, 3600)).toBeUndefined()
     expect(periodTotals(undefined, 3600)).toBeUndefined()
+  })
+  it('events KPI: the last period and its change; the longest range has no comparison', () => {
+    const day = (n: number) => n * 86400
+    const days: Schemas['SeriesSet'] = { dim: 'total', from: 0, to: day(61), range: '1y', step: 86400, series: [{ key: '', points: Array.from({ length: 61 }, (_, i) => ({ t: day(i), msgs: i < 30 ? 1 : 2, bytes: 0 })) }] }
+    // current = days 30..59 (2 each), previous = days 0..29 (1 each); day 60 is in progress
+    expect(eventsKpi('30d', days)).toMatchObject({ value: 60, compared: true, delta: { pct: 100, dir: 'up' } })
+    // 1y: the whole series, never the 24 h figure, and nothing to compare with
+    const year = eventsKpi('1y', days)
+    expect(year).toMatchObject({ value: 30 + 31 * 2, compared: false })
+    expect(year.delta).toBeUndefined()
+    expect(eventsKpi('1y', undefined).value).toBeUndefined()
   })
   it('computes the change against the previous period', () => {
     expect(periodDelta(106, 100)).toEqual({ pct: 6, dir: 'up' })
@@ -93,6 +106,7 @@ describe('health cards', () => {
     expect(statesHealth(engine({ caught_up: false, lag_messages: 40 })).tone).toBe('warn')
     expect(statesHealth(engine({ running: false })).tone).toBe('danger')
     expect(statesHealth(undefined).tone).toBe('gray')
+    expect(statesHealth(undefined, new Error('the states service is not running'))).toMatchObject({ tone: 'danger', value: 'Unavailable', meta: 'the states service is not running' })
   })
   const record = (over: Partial<Schemas['BackupRecord']>): Schemas['BackupRecord'] =>
     ({ id: 'a', status: 'ok', verified: true, started_at: iso(300), finished_at: iso(299), logical_bytes: 812 * 1024 ** 2, ...over }) as Schemas['BackupRecord']
@@ -118,6 +132,19 @@ describe('health cards', () => {
     expect(alertsHealth({ firing: 0, rules: [rule('a', [])], notifiers: [] }, NOW)).toMatchObject({ tone: 'ok', value: 'None firing' })
     const inst = { state: 'firing', since: iso(6), fired_at: iso(6), summary: 'x', key: 'k', value: 1 } as Schemas['AlertInstance']
     expect(alertsHealth({ firing: 1, rules: [rule('slow_consumers', [inst])], notifiers: [] }, NOW)).toMatchObject({ tone: 'danger', value: '1 firing', meta: 'slow_consumers · 6m' })
+  })
+})
+
+describe('failed queries show an error, not Loading', () => {
+  const err = new Error('boom')
+  it('maps every card', () => {
+    for (const item of [natsHealth(undefined, NOW, err), jetstreamHealth(undefined, err), backupsHealth(undefined, NOW, err), certificatesHealth(undefined, err), alertsHealth(undefined, NOW, err)]) {
+      expect(item).toMatchObject({ tone: 'danger', value: 'Unavailable', meta: 'boom' })
+    }
+    expect(natsHealth(undefined, NOW).value).toBe('Loading')
+  })
+  it('keeps showing data when a refetch fails after a success', () => {
+    expect(natsHealth(sys(), NOW, err).value).toContain('Connected')
   })
 })
 
@@ -155,7 +182,11 @@ describe('needsAttention', () => {
       ['firing', 'slow_consumers'], ['state', 'car.driving'], ['webhook', 'notify-phone'], ['ban', '198.51.100.23/32'], ['webhook', 'paused-hook'],
     ])
     expect(items[1].text).toBe('3 eval errors')
+    expect(new Set(items.map((i) => i.id)).size).toBe(items.length)
     expect(needsAttention({}, 6)).toEqual([])
+    const inst = (key: string) => ({ state: 'firing', since: iso(6), fired_at: iso(6), summary: 'x', key, value: 1 })
+    const two = needsAttention({ alerts: { firing: 2, notifiers: [], rules: [{ name: 'r', enabled: true, instances: [inst('a'), inst('b')] }] as Schemas['AlertRule'][] } })
+    expect(new Set(two.map((i) => i.id)).size).toBe(2)
     expect(needsAttention({ bans: Array.from({ length: 9 }, (_, i) => ({ network: 'n' + i, reason: 'r', created_at: iso(i) })) as Schemas['Ban'][] }, 3)).toHaveLength(3)
   })
 })

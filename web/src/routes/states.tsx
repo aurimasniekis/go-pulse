@@ -494,7 +494,8 @@ function States() {
         }
       />
       <ErrorAlert error={states.error} />
-      <HealthStrip label="States engine" items={engineStrip(engine.data, limits, all)} />
+      <ErrorAlert error={engine.error} title="States engine unavailable" />
+      <HealthStrip label="States engine" items={engineStrip(engine.data, limits, all, engine.error)} />
       <Card p="xs">
         <Table.ScrollContainer minWidth={900}>
           <Table highlightOnHover data-testid="states-table">
