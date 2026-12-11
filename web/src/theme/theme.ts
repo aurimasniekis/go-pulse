@@ -90,7 +90,7 @@ export const theme = createTheme({
       styles: { root: { textTransform: 'none', fontWeight: 500, letterSpacing: 0 } },
       vars: () => ({ root: { '--badge-fz': 'var(--mantine-font-size-xs)', '--badge-height': '20px' } }),
     }),
-    Table: { defaultProps: { fz: 'sm', verticalSpacing: 4, horizontalSpacing: 'sm', highlightOnHover: true } },
+    Table: { defaultProps: { fz: 'sm', verticalSpacing: 10, horizontalSpacing: 'sm', highlightOnHover: true } },
     Card: { defaultProps: { withBorder: true, padding: 'md', radius: 'sm' } },
     Paper: { defaultProps: { radius: 'sm' } },
     Tooltip: { defaultProps: { openDelay: 300, fz: 'xs' } },

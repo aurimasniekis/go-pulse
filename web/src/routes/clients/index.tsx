@@ -29,9 +29,61 @@ export function StatusBadge({ c }: { c: ClientDTO }) {
   )
 }
 
+/** One grant as a short label: "publish evt.home.>", "blobs". */
+export function grantLabel(g: Grant): string {
+  return g.action === 'blobs' ? 'blobs' : `${g.action} ${g.subject}${g.name ? ` (${g.name})` : ''}`
+}
+
 export function grantSummary(gs: Grant[]): string {
   if (!gs.length) return 'no grants'
-  return gs.map((g) => (g.action === 'blobs' ? 'blobs' : `${g.action} ${g.subject}${g.name ? ` (${g.name})` : ''}`)).join(', ')
+  return gs.map(grantLabel).join(', ')
+}
+
+const SHOWN_GRANTS = 4
+
+/** Grants as wrapped chips; past SHOWN_GRANTS the rest collapse into "+N more" with the full list on hover. */
+export function GrantChips({ grants }: { grants: Grant[] }) {
+  if (!grants.length) {
+    return (
+      <Text size="sm" c="dimmed">
+        no grants
+      </Text>
+    )
+  }
+  const shown = grants.slice(0, SHOWN_GRANTS)
+  const rest = grants.slice(SHOWN_GRANTS)
+  return (
+    <Group gap={4} data-testid="grant-chips">
+      {shown.map((g) => (
+        <Badge key={grantLabel(g)} size="sm" variant="light" color="gray" tt="none" ff="monospace" fw={400} title={grantLabel(g)}>
+          {grantLabel(g)}
+        </Badge>
+      ))}
+      {rest.length > 0 && (
+        <Tooltip
+          label={grants.map(grantLabel).join('\n')}
+          multiline
+          maw={480}
+          events={{ hover: true, focus: true, touch: true }}
+          style={{ whiteSpace: 'pre-line', fontFamily: 'var(--mantine-font-family-monospace)' }}
+        >
+          <Badge
+            component="button"
+            type="button"
+            size="sm"
+            variant="outline"
+            color="gray"
+            tt="none"
+            fw={500}
+            aria-label={`${rest.length} more grants: show all`}
+            style={{ cursor: 'default' }}
+          >
+            +{rest.length} more
+          </Badge>
+        </Tooltip>
+      )}
+    </Group>
+  )
 }
 
 export interface IssuedState {
@@ -121,16 +173,16 @@ function Clients() {
         }
       />
       <ErrorAlert error={clients.error} />
-      <Table.ScrollContainer minWidth={800}>
+      <Table.ScrollContainer minWidth={960}>
         <Table striped data-testid="clients-table">
           <Table.Thead>
             <Table.Tr>
-              <Table.Th>Name</Table.Th>
-              <Table.Th>Status</Table.Th>
-              <Table.Th>Grants</Table.Th>
-              <Table.Th ta="right">Connections</Table.Th>
-              <Table.Th>Expires</Table.Th>
-              <Table.Th>Created</Table.Th>
+              <Table.Th miw={160}>Name</Table.Th>
+              <Table.Th miw={130}>Status</Table.Th>
+              <Table.Th w="42%">Grants</Table.Th>
+              <Table.Th ta="right" w={1}>Connections</Table.Th>
+              <Table.Th w={1}>Expires</Table.Th>
+              <Table.Th w={1}>Created</Table.Th>
             </Table.Tr>
           </Table.Thead>
           <Table.Tbody>
@@ -144,28 +196,26 @@ function Clients() {
             {(clients.data ?? []).map((c) => (
               <Table.Tr key={c.id}>
                 <Table.Td>
-                  <Anchor size="sm" fw={500} renderRoot={(p) => <Link {...p} to="/clients/$id" params={{ id: c.id }} />}>
-                    {c.name}
-                  </Anchor>
-                  {c.tags.map((t) => (
-                    <Badge key={t} size="xs" variant="outline" color="gray" ml={4}>
-                      {t}
-                    </Badge>
-                  ))}
+                  <Group gap={4} align="center" style={{ overflowWrap: 'anywhere' }}>
+                    <Anchor size="sm" fw={500} renderRoot={(p) => <Link {...p} to="/clients/$id" params={{ id: c.id }} />}>
+                      {c.name}
+                    </Anchor>
+                    {c.tags.map((t) => (
+                      <Badge key={t} size="xs" variant="outline" color="gray">
+                        {t}
+                      </Badge>
+                    ))}
+                  </Group>
                 </Table.Td>
-                <Table.Td>
+                <Table.Td style={{ whiteSpace: 'nowrap', minWidth: 130 }}>
                   <StatusBadge c={c} />
                 </Table.Td>
                 <Table.Td>
-                  <Tooltip label={grantSummary(c.grants)} multiline maw={400}>
-                    <Text size="sm" ff="monospace" truncate maw={340}>
-                      {grantSummary(c.grants)}
-                    </Text>
-                  </Tooltip>
+                  <GrantChips grants={c.grants} />
                 </Table.Td>
                 <Table.Td ta="right">{c.connections}</Table.Td>
-                <Table.Td>{new Date(c.expires_at).toLocaleDateString()}</Table.Td>
-                <Table.Td>{timeAgo(c.created_at)}</Table.Td>
+                <Table.Td style={{ whiteSpace: 'nowrap' }}>{new Date(c.expires_at).toLocaleDateString()}</Table.Td>
+                <Table.Td style={{ whiteSpace: 'nowrap' }}>{timeAgo(c.created_at)}</Table.Td>
               </Table.Tr>
             ))}
           </Table.Tbody>
