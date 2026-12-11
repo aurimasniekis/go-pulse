@@ -181,4 +181,69 @@ func TestActionDispatchPausedAndGone(t *testing.T) {
 	}
 }
 
+// A paused hook holding more rows than a round looks at neither starves another hook and the alerts nor makes the
+// dispatcher spin: a round without progress waits until the earliest next_at.
+func TestActionDispatchPausedHookDoesNotStarve(t *testing.T) {
+	db, svc, acts := dispatchFixture(t)
+	ctx := context.Background()
+	if err := db.Write(ctx, func(tx *sql.Tx) error {
+		for i := 0; i < 3*dispatchBatch/2; i++ {
+			if _, err := tx.Exec(`INSERT INTO state_action_outbox(action_id, target, hook_id, event_id, kind, payload, created_at, next_at)
+				VALUES (?, 'webhook', 'h1', ?, 'firing', '{}', 0, 0)`, acts["w1"].ID, "p"+itoa(i)); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	enqueue(t, db, acts["w2"], "other", "firing", "{}")
+	enqueue(t, db, acts["al"], "alert", "firing", `{"state":{"name":"s"}}`)
+	var mu sync.Mutex
+	calls := map[string]int{}
+	alerts := 0
+	sinks := ActionSinks{
+		Webhook: func(_ context.Context, hookID string, _ ActionDelivery) (string, time.Duration) {
+			mu.Lock()
+			defer mu.Unlock()
+			calls[hookID]++
+			if hookID == "h1" {
+				return DeliveryPaused, 0
+			}
+			return DeliveryDelivered, 0
+		},
+		Alert: func(context.Context, *sql.Tx, StateAlert) (func(), error) { alerts++; return nil, nil },
+	}
+	wait, err := svc.dispatchOnce(ctx, sinks, slogDiscard())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls["h2"] != 1 || alerts != 1 || calls["h1"] != 1 {
+		t.Fatalf("first round: calls %v alerts %d", calls, alerts)
+	}
+	if wait != 0 {
+		t.Fatalf("a round with progress should go on at once, got %v", wait)
+	}
+	// Nothing but the paused hook is left: no progress, so it sleeps until the hook is due instead of spinning.
+	wait, err = svc.dispatchOnce(ctx, sinks, slogDiscard())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wait < time.Second || wait > pausedRetry+time.Second || calls["h1"] != 1 {
+		t.Fatalf("second round: wait %v, h1 calls %d", wait, calls["h1"])
+	}
+	// The loop itself stays quiet.
+	rctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { svc.RunActions(rctx, sinks); close(done) }()
+	time.Sleep(300 * time.Millisecond)
+	cancel()
+	<-done
+	mu.Lock()
+	defer mu.Unlock()
+	if calls["h1"] != 1 || calls["h2"] != 1 {
+		t.Fatalf("the loop retried a paused hook: %v", calls)
+	}
+}
+
 func slogDiscard() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }

@@ -93,8 +93,10 @@ type Action struct {
 	Fired           int64     `json:"fired" doc:"Firings queued for delivery"`
 	Suppressed      int64     `json:"suppressed" doc:"Firings within the cooldown, not sent"`
 	Skipped         int64     `json:"skipped" doc:"Changes older than 5 minutes when processed (a backlog), not sent"`
+	Dropped         int64     `json:"dropped" doc:"Firings lost because the delivery queue was full, not sent and not counted as fired"`
 	Errors          int64     `json:"errors" doc:"Condition evaluations that failed"`
 	LastError       string    `json:"last_error,omitempty"`
+	HookMissing     bool      `json:"hook_missing" doc:"A webhook action whose outbound hook was deleted: its deliveries are dropped"`
 	AlertFiring     bool      `json:"alert_firing" doc:"An alert action's alert is firing until the state's next change"`
 	Pending         int       `json:"pending" doc:"Deliveries queued or being retried"`
 	CreatedAt       time.Time `json:"created_at"`
@@ -161,7 +163,7 @@ func (in *ActionInput) auditDetails(state string) map[string]any {
 }
 
 const actionCols = `id, state_id, name, enabled, trigger, held_seconds, condition, target, hook_id, severity, include_value, cooldown_seconds,
-	armed_at, last_fired_at, held_rev, alert_rev, fired, suppressed, skipped, errors, last_error, created_at, updated_at`
+	armed_at, last_fired_at, held_rev, alert_rev, fired, suppressed, skipped, errors, dropped, last_error, created_at, updated_at`
 
 // actionRow is a stored action with the engine's runtime fields.
 type actionRow struct {
@@ -174,7 +176,7 @@ func scanAction(row interface{ Scan(...any) error }) (*actionRow, error) {
 	var enabled, incl int
 	var created, updated int64
 	if err := row.Scan(&a.ID, &a.StateID, &a.Name, &enabled, &a.Trigger, &a.HeldSeconds, &a.Condition, &a.Target, &a.HookID, &a.Severity,
-		&incl, &a.CooldownSeconds, &a.armedAt, &a.lastFiredAt, &a.heldRev, &a.alertRev, &a.Fired, &a.Suppressed, &a.Skipped, &a.Errors,
+		&incl, &a.CooldownSeconds, &a.armedAt, &a.lastFiredAt, &a.heldRev, &a.alertRev, &a.Fired, &a.Suppressed, &a.Skipped, &a.Errors, &a.Dropped,
 		&a.LastError, &created, &updated); err != nil {
 		return nil, err
 	}
@@ -221,10 +223,35 @@ func (s *Service) ListActions(ctx context.Context, stateID string) ([]*Action, e
 	if err != nil {
 		return nil, err
 	}
+	missing, err := s.missingHooks(ctx)
+	if err != nil {
+		return nil, err
+	}
 	for _, a := range out {
 		a.Pending = pending[a.ID]
+		a.HookMissing = a.Target == TargetWebhook && missing[a.HookID]
 	}
 	return out, nil
+}
+
+// missingHooks returns the hook IDs that webhook actions name and no outbound hook has (a deleted hook): their
+// deliveries are dropped ("gone"), and the API shows the actions as broken.
+func (s *Service) missingHooks(ctx context.Context) (map[string]bool, error) {
+	rows, err := s.db.R().QueryContext(ctx, `SELECT DISTINCT a.hook_id FROM state_actions a
+		WHERE a.target = 'webhook' AND NOT EXISTS (SELECT 1 FROM hooks_out h WHERE h.id = a.hook_id)`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
 }
 
 func (s *Service) pendingByAction(ctx context.Context, stateID string) (map[string]int, error) {
@@ -260,6 +287,13 @@ func (s *Service) GetAction(ctx context.Context, stateID, id string) (*Action, e
 		return nil, err
 	}
 	a.Pending = pending[a.ID]
+	if a.Target == TargetWebhook {
+		missing, err := s.missingHooks(ctx)
+		if err != nil {
+			return nil, err
+		}
+		a.HookMissing = missing[a.HookID]
+	}
 	return &a.Action, nil
 }
 

@@ -101,6 +101,11 @@
             "format": "date-time",
             "type": "string"
           },
+          "dropped": {
+            "description": "Firings lost because the delivery queue was full, not sent and not counted as fired",
+            "format": "int64",
+            "type": "integer"
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -120,6 +125,10 @@
           },
           "hook_id": {
             "type": "string"
+          },
+          "hook_missing": {
+            "description": "A webhook action whose outbound hook was deleted: its deliveries are dropped",
+            "type": "boolean"
           },
           "id": {
             "type": "string"
@@ -197,7 +206,9 @@
           "fired",
           "suppressed",
           "skipped",
+          "dropped",
           "errors",
+          "hook_missing",
           "alert_firing",
           "pending",
           "created_at",

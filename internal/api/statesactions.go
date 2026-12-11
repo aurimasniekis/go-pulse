@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -80,6 +81,17 @@ func targetPerm(target string) rbac.Permission {
 	return rbac.WebhooksWrite
 }
 
+// permCheck replaces rbac.Has in tests: no role holds alerts.write without webhooks.write or states.read without
+// events.read, so the per-permission checks below cannot be told apart through roles.
+var permCheck atomic.Pointer[func(roles []string, p rbac.Permission) bool]
+
+func hasPerm(roles []string, p rbac.Permission) bool {
+	if f := permCheck.Load(); f != nil {
+		return (*f)(roles, p)
+	}
+	return rbac.Has(roles, p)
+}
+
 // requireTargets checks the target write permissions of an action change (webhooks.write, alerts.write).
 func requireTargets(ctx context.Context, targets ...string) error {
 	p := principalFrom(ctx)
@@ -87,7 +99,7 @@ func requireTargets(ctx context.Context, targets ...string) error {
 		if t == "" {
 			continue
 		}
-		if p == nil || !rbac.Has(p.User.Roles, targetPerm(t)) {
+		if p == nil || !hasPerm(p.User.Roles, targetPerm(t)) {
 			return huma.Error403Forbidden("changing a " + t + " action also needs the " + string(targetPerm(t)) + " permission")
 		}
 	}
@@ -185,8 +197,8 @@ func registerStateActions(api huma.API, d *Deps) {
 			Limit     int       `query:"limit" minimum:"1" maximum:"200" default:"50"`
 			Cursor    string    `query:"cursor" doc:"From the previous page's next"`
 		}) (*struct{ Body StateHistory }, error) {
-			if p := principalFrom(ctx); p == nil || !rbac.Has(p.User.Roles, rbac.EventsRead) {
-				return nil, rbac.ErrForbidden
+			if p := principalFrom(ctx); p == nil || !hasPerm(p.User.Roles, rbac.EventsRead) {
+				return nil, huma.Error403Forbidden("the state history also needs the events.read permission")
 			}
 			if !in.StartTime.IsZero() && !in.EndTime.IsZero() && in.StartTime.After(in.EndTime) {
 				return nil, huma.Error422UnprocessableEntity("start_time is after end_time")

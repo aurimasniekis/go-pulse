@@ -4,7 +4,7 @@ import { actionBodyFromForm, causeText, emptyActionForm, formFromAction, history
 const action: StateAction = {
   id: 'a1', state_id: 's1', name: 'door-open', enabled: true, trigger: 'held', held_seconds: 600, condition: "state.value == 'open'",
   target: 'webhook', hook_id: 'h1', severity: '', include_value: false, cooldown_seconds: 60, armed_at: '2026-12-11T08:00:00Z',
-  fired: 1, suppressed: 0, skipped: 0, errors: 0, alert_firing: false, pending: 0, created_at: '2026-12-11T08:00:00Z', updated_at: '2026-12-11T08:00:00Z',
+  fired: 1, suppressed: 0, skipped: 0, dropped: 0, hook_missing: false, errors: 0, alert_firing: false, pending: 0, created_at: '2026-12-11T08:00:00Z', updated_at: '2026-12-11T08:00:00Z',
 }
 
 describe('state actions', () => {

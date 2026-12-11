@@ -1025,9 +1025,17 @@ the old behaviour fails on every run (revision 2 or `[10,true]`); `TestBackfillE
     that is true now, so it is not subject to the 5-minute age rule.
 - **Decision — rate limiting and flapping:** each action has a `cooldown_seconds` (0 … 86 400, default 0): a firing
   within the cooldown of the previous one is recorded as **suppressed** and not sent. The outbox holds at most 10 000
-  rows; firings beyond are **dropped** and counted. Alert actions also pass through the notifiers' own token buckets and
-  severity floors (ADR-0033). Counters per action (fired, suppressed, skipped, errors) and
-  `pulse_state_actions_total{outcome}` show what happened.
+  rows; a firing that finds it full is **dropped**: it is counted in the action's `dropped` counter (shown in the
+  Actions tab) and in `pulse_state_actions_total{outcome="dropped"}`, **not** in `fired`, and it starts no cooldown and
+  marks no alert as firing. A **resolution is never dropped** (there is at most one per firing alert, so resolutions are
+  bounded by the number of actions): an alert that did fire cannot stay firing forever because the queue was full. Alert
+  actions also pass through the notifiers' own token buckets and severity floors (ADR-0033). Counters per action (fired,
+  suppressed, skipped, dropped, errors) and `pulse_state_actions_total{outcome}` show what happened.
+- **Decision — dispatcher fairness:** a round of the dispatcher looks at the oldest rows of every (target, hook) group,
+  not the oldest rows overall, so a paused or backing-off hook, however many rows it holds, cannot starve another hook or
+  the alerts. Order is kept per group. A round that delivered nothing sleeps until the earliest `next_at` of the groups
+  it could try instead of looping. An action whose outbound hook was deleted is listed as broken (`hook_missing`, "hook
+  deleted" in the dashboard); its deliveries are dropped as `gone`, once each.
 - **Decision — delivery:**
   - `webhook`: the outbound service delivers the action document through the hook's guarded HTTP client (the SSRF
     guard and `PULSE_OUTBOUND_ALLOW` apply unchanged), with the hook's URL, headers and secret (`Pulse-Signature` HMAC),

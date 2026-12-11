@@ -26,31 +26,45 @@ type actionRule struct {
 	cond                                                 *expr.Program
 	condErr                                              error
 
-	lastFiredAt, heldRev, alertRev     int64
-	fired, suppressed, skipped, errors int64
-	lastError                          string
+	lastFiredAt, heldRev, alertRev              int64
+	fired, suppressed, skipped, errors, dropped int64
+	lastError                                   string
 }
 
 // ruleRuntime is the part of a rule a failed commit must roll back.
 type ruleRuntime struct {
-	lastFiredAt, heldRev, alertRev     int64
-	fired, suppressed, skipped, errors int64
-	lastError                          string
+	lastFiredAt, heldRev, alertRev              int64
+	fired, suppressed, skipped, errors, dropped int64
+	lastError                                   string
 }
 
 func (r *actionRule) runtime() ruleRuntime {
-	return ruleRuntime{r.lastFiredAt, r.heldRev, r.alertRev, r.fired, r.suppressed, r.skipped, r.errors, r.lastError}
+	return ruleRuntime{r.lastFiredAt, r.heldRev, r.alertRev, r.fired, r.suppressed, r.skipped, r.errors, r.dropped, r.lastError}
 }
 
 func (r *actionRule) setRuntime(rt ruleRuntime) {
-	r.lastFiredAt, r.heldRev, r.alertRev, r.fired, r.suppressed, r.skipped, r.errors, r.lastError =
-		rt.lastFiredAt, rt.heldRev, rt.alertRev, rt.fired, rt.suppressed, rt.skipped, rt.errors, rt.lastError
+	r.lastFiredAt, r.heldRev, r.alertRev, r.fired, r.suppressed, r.skipped, r.errors, r.dropped, r.lastError =
+		rt.lastFiredAt, rt.heldRev, rt.alertRev, rt.fired, rt.suppressed, rt.skipped, rt.errors, rt.dropped, rt.lastError
 }
 
 // outboxRow is a firing waiting for the next commit.
 type outboxRow struct {
 	actionID, target, hookID, eventID, kind string
 	payload                                 []byte
+	// What a firing changed on its rule, to undo it when the outbox is full and the firing is dropped.
+	at, rev, prevLastFired, prevAlertRev int64
+}
+
+// drop undoes a dropped firing's effect on its rule: it is not counted as fired and sets no cooldown or alert.
+func (rt *ruleRuntime) drop(q outboxRow) {
+	rt.fired--
+	rt.dropped++
+	if rt.lastFiredAt == q.at {
+		rt.lastFiredAt = q.prevLastFired
+	}
+	if q.target == TargetAlert && rt.alertRev == q.rev {
+		rt.alertRev = q.prevAlertRev
+	}
 }
 
 // actSave is what saveActions keeps for restoreActions.
@@ -92,7 +106,7 @@ func (e *Engine) loadActions(ctx context.Context) error {
 			severity: a.Severity, heldMs: int64(a.HeldSeconds) * 1000, cooldownMs: int64(a.CooldownSeconds) * 1000, armedAt: a.armedAt,
 			includeValue: a.IncludeValue, enabled: a.Enabled, condSrc: a.Condition,
 			lastFiredAt: a.lastFiredAt, heldRev: a.heldRev, alertRev: a.alertRev, fired: a.Fired, suppressed: a.Suppressed,
-			skipped: a.Skipped, errors: a.Errors, lastError: a.LastError}
+			skipped: a.Skipped, errors: a.Errors, dropped: a.Dropped, lastError: a.LastError}
 		if o := old[a.ID]; o != nil {
 			rt := o.runtime()
 			if o.armedAt != r.armedAt || !r.enabled || o.trigger != r.trigger || o.target != r.target {
@@ -131,6 +145,9 @@ func (e *Engine) restoreActions(s actSave) {
 	}
 	e.actDirty = s.dirty
 }
+
+// maxOutbox is MaxOutbox; tests lower it.
+var maxOutbox = MaxOutbox
 
 // prevValue is a state before a transition.
 type prevValue struct {
@@ -257,6 +274,7 @@ func (e *Engine) fire(d *stateDef, v *val, r *actionRule, trigger string, at int
 		metrics.StateActions.WithLabelValues("suppressed").Inc()
 		return
 	}
+	prevFired, prevAlert := r.lastFiredAt, r.alertRev
 	r.lastFiredAt = at
 	r.fired++
 	suffix := ""
@@ -267,7 +285,8 @@ func (e *Engine) fire(d *stateDef, v *val, r *actionRule, trigger string, at int
 		r.alertRev = v.revision
 	}
 	e.actQ = append(e.actQ, outboxRow{actionID: r.id, target: r.target, hookID: r.hookID, kind: "firing",
-		eventID: fmt.Sprintf("act-%s-%d%s", r.id, v.revision, suffix), payload: e.actionDoc(d, v, r, trigger, at, prev, false)})
+		eventID: fmt.Sprintf("act-%s-%d%s", r.id, v.revision, suffix), payload: e.actionDoc(d, v, r, trigger, at, prev, false),
+		at: at, rev: v.revision, prevLastFired: prevFired, prevAlertRev: prevAlert})
 }
 
 // resolveAlert queues the resolution of an alert action's firing alert (no condition, no cooldown).
@@ -316,10 +335,13 @@ func (e *Engine) actionDoc(d *stateDef, v *val, r *actionRule, trigger string, a
 }
 
 // writeActions writes the queued firings and the dirty runtime fields inside the commit transaction. A row for an
-// action deleted meanwhile is left out (its reload is on its way). It returns the number of firings dropped because
-// the outbox is full.
+// action deleted meanwhile is left out (its reload is on its way). A firing that finds the outbox full (MaxOutbox) is
+// dropped: it is not counted as fired but in the rule's dropped counter (and its alert is not marked firing). A
+// resolution is never dropped (there is at most one per firing alert, so they are bounded by the number of actions),
+// which keeps a firing alert from staying firing forever. It returns the number of firings dropped; the rules take the
+// drops over in actionsCommitted, so a failed commit that is retried computes them again.
 func (e *Engine) writeActions(ctx context.Context, tx *sql.Tx) (int, error) {
-	dropped := 0
+	e.actDropped = e.actDropped[:0]
 	if len(e.actQ) > 0 {
 		var n int
 		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM state_action_outbox").Scan(&n); err != nil {
@@ -333,8 +355,8 @@ func (e *Engine) writeActions(ctx context.Context, tx *sql.Tx) (int, error) {
 		}
 		defer stmt.Close()
 		for _, q := range e.actQ {
-			if n >= MaxOutbox {
-				dropped++
+			if n >= maxOutbox && q.kind != "resolved" {
+				e.actDropped = append(e.actDropped, q)
 				continue
 			}
 			res, err := stmt.ExecContext(ctx, q.actionID, q.target, q.hookID, q.eventID, q.kind, string(q.payload), now, now, q.actionID)
@@ -359,33 +381,53 @@ func (e *Engine) writeActions(ctx context.Context, tx *sql.Tx) (int, error) {
 			if r == nil {
 				continue
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE state_actions SET last_fired_at = ?, held_rev = ?, alert_rev = ?, fired = ?, suppressed = ?,
-				skipped = ?, errors = ?, last_error = ? WHERE id = ?`, r.lastFiredAt, r.heldRev, r.alertRev, r.fired, r.suppressed, r.skipped,
-				r.errors, r.lastError, id); err != nil {
+			rt := r.runtime()
+			for _, q := range e.actDropped {
+				if q.actionID == id {
+					rt.drop(q)
+				}
+			}
+			// alert_rev is written only while the action is as this engine loaded it: the service ends an alert
+			// (re-arm, disable, a changed trigger or target) in its own transaction, and a commit of the engine that
+			// started before it reloaded must not bring the alert back.
+			if _, err := tx.ExecContext(ctx, `UPDATE state_actions SET last_fired_at = ?, held_rev = ?, fired = ?, suppressed = ?,
+				skipped = ?, errors = ?, dropped = ?, last_error = ?,
+				alert_rev = CASE WHEN enabled = 1 AND armed_at = ? AND trigger = ? AND target = ? THEN ? ELSE alert_rev END WHERE id = ?`,
+				rt.lastFiredAt, rt.heldRev, rt.fired, rt.suppressed, rt.skipped, rt.errors, rt.dropped, rt.lastError,
+				r.armedAt, r.trigger, r.target, rt.alertRev, id); err != nil {
 				return 0, err
 			}
 		}
 	}
-	return dropped, nil
+	return len(e.actDropped), nil
 }
 
 // actionsCommitted runs after a successful commit: the queue is written, the dispatcher is woken.
 func (e *Engine) actionsCommitted(dropped int) {
 	queued := len(e.actQ) - dropped
-	e.actQ, e.actDirty = e.actQ[:0], map[string]bool{}
 	if dropped > 0 {
+		byID := map[string]*actionRule{}
+		for _, rs := range e.actions {
+			for _, r := range rs {
+				byID[r.id] = r
+			}
+		}
+		for _, q := range e.actDropped {
+			if r := byID[q.actionID]; r != nil {
+				rt := r.runtime()
+				rt.drop(q)
+				r.setRuntime(rt)
+			}
+		}
+		e.actDropped = e.actDropped[:0]
 		metrics.StateActions.WithLabelValues("dropped").Add(float64(dropped))
-		e.log.Warn("states: action outbox is full; firings dropped", "dropped", dropped, "max", MaxOutbox)
+		e.log.Warn("states: action outbox is full; firings dropped", "dropped", dropped, "max", maxOutbox)
 	}
+	e.actQ, e.actDirty = e.actQ[:0], map[string]bool{}
 	if queued > 0 {
 		metrics.StateActions.WithLabelValues("queued").Add(float64(queued))
 		e.svc.wakeActions()
 	}
 }
 
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n]
-}
+func truncate(s string, n int) string { return cutUTF8(s, n) }

@@ -15,6 +15,7 @@ import (
 
 	"github.com/aurimasniekis/go-pulse/internal/audit"
 	"github.com/aurimasniekis/go-pulse/internal/outbound"
+	"github.com/aurimasniekis/go-pulse/internal/rbac"
 	"github.com/aurimasniekis/go-pulse/internal/states"
 	"github.com/aurimasniekis/go-pulse/internal/users"
 	"github.com/aurimasniekis/go-pulse/pkg/pulse/envelope"
@@ -240,5 +241,82 @@ func TestStateHistoryAPI(t *testing.T) {
 	resp, body = do(t, "GET", base+"/"+again.ID+"/history", "", nil)
 	if r := decode[StateHistory](t, body); resp.StatusCode != http.StatusOK || len(r.Entries) != 0 {
 		t.Fatalf("re-created state: %s", body)
+	}
+}
+
+// denyPerm makes the inline permission checks of the state actions and history handlers refuse one permission.
+func denyPerm(t *testing.T, denied rbac.Permission) {
+	t.Helper()
+	f := func(roles []string, p rbac.Permission) bool { return p != denied && rbac.Has(roles, p) }
+	permCheck.Store(&f)
+	t.Cleanup(func() { permCheck.Store(nil) })
+}
+
+// Changing an action needs the write permission of its current target as well as the new one, and the history needs
+// events.read besides states.read.
+func TestStateActionsPermissionChecks(t *testing.T) {
+	h := newHarness(t)
+	base := h.signedStateAdmin(t)
+	ctx := context.Background()
+	hook, _, err := h.deps.Outbound.Create(ctx, outbound.Input{Name: "door", Filter: "evt.nothing.>", URL: "https://example.com/hook"}, audit.System)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := do2(t, "POST", base, stateBody("car.driving", `,"backfill":"none"`))
+	acts := base + "/" + st.ID + "/actions"
+	resp, body := do(t, "POST", acts, `{"name":"w","trigger":"set","target":"webhook","hook_id":"`+hook.ID+`"}`, jsonH)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create: %d %s", resp.StatusCode, body)
+	}
+	a := decode[states.Action](t, body)
+
+	denyPerm(t, rbac.WebhooksWrite)
+	// Moving a webhook action to an alert takes only alerts.write on the new target: the webhook was the current one.
+	if resp, body = do(t, "PUT", acts+"/"+a.ID, `{"name":"w","trigger":"set","target":"alert"}`, jsonH); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("update from a webhook without webhooks.write: %d %s", resp.StatusCode, body)
+	}
+	if resp, body = do(t, "DELETE", acts+"/"+a.ID, "", nil); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("delete without webhooks.write: %d %s", resp.StatusCode, body)
+	}
+	denyPerm(t, rbac.EventsRead)
+	if resp, body = do(t, "GET", base+"/"+st.ID+"/history", "", nil); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("history without events.read: %d %s", resp.StatusCode, body)
+	}
+}
+
+// An entry that is not signed by a state key, or that names another state, is shown as unverified.
+func TestStateHistoryUnverified(t *testing.T) {
+	h := newHarness(t)
+	base := h.signedStateAdmin(t)
+	st := do2(t, "POST", base, stateBody("car.driving", `,"backfill":"none"`))
+	waitCaught(t, h, st.ID)
+	for i, doc := range []string{
+		`{"name":"car.driving","active":true,"value":{"forged":true},"revision":90}`,
+		`{"name":"car.other","active":true,"value":1,"revision":91}`,
+	} {
+		m := nats.NewMsg("evt.pulse.state.changed.car.driving")
+		m.Header.Set(envelope.HeaderType, "pulse.state.changed.v1")
+		m.Data = []byte(doc)
+		if _, err := h.deps.JS.PublishMsg(context.Background(), m); err != nil {
+			t.Skipf("the test client cannot publish change events (%d): %v", i, err)
+		}
+	}
+	var hist StateHistory
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		_, body := do(t, "GET", base+"/"+st.ID+"/history", "", nil)
+		hist = decode[StateHistory](t, body)
+		if len(hist.Entries) >= 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("history: %s", body)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	for _, e := range hist.Entries {
+		if e.Verified {
+			t.Fatalf("an unsigned entry is verified: %+v", e)
+		}
 	}
 }

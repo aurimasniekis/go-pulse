@@ -182,6 +182,13 @@ export function StateActions({ stateId, stateName }: { stateId: string; stateNam
                         disabled
                       </Badge>
                     )}
+                    {a.hook_missing && (
+                      <Tooltip label="The outbound hook was deleted: deliveries are dropped. Edit the action to pick another hook.">
+                        <Badge size="xs" color="danger" variant="light" data-testid="action-broken">
+                          hook deleted
+                        </Badge>
+                      </Tooltip>
+                    )}
                     {a.alert_firing && (
                       <Badge size="xs" color="danger" variant="light">
                         firing
@@ -198,11 +205,16 @@ export function StateActions({ stateId, stateName }: { stateId: string; stateNam
                 <Table.Td>{targetText(a, hookName(a.hook_id))}</Table.Td>
                 <Table.Td ta="right">
                   <Tooltip
-                    label={`${formatNumber(a.suppressed)} suppressed by the cooldown, ${formatNumber(a.skipped)} skipped (older than 5 minutes), ${formatNumber(a.errors)} condition errors, ${formatNumber(a.pending)} waiting for delivery`}
+                    label={`${formatNumber(a.suppressed)} suppressed by the cooldown, ${formatNumber(a.skipped)} skipped (older than 5 minutes), ${formatNumber(a.dropped)} dropped (delivery queue full), ${formatNumber(a.errors)} condition errors, ${formatNumber(a.pending)} waiting for delivery`}
                   >
                     <span>
                       {formatNumber(a.fired)}
                       {(a.suppressed > 0 || a.skipped > 0) && <Text span c="dimmed"> (+{formatNumber(a.suppressed + a.skipped)})</Text>}
+                      {a.dropped > 0 && (
+                        <Badge size="xs" ml={4} color="warn" variant="light" data-testid="action-dropped">
+                          {formatNumber(a.dropped)} dropped
+                        </Badge>
+                      )}
                       {a.pending > 0 && (
                         <Badge size="xs" ml={4} color="info" variant="light">
                           {a.pending} queued

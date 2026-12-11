@@ -140,10 +140,11 @@ type Engine struct {
 	running    *request
 
 	// State actions (ADR-0054): the loaded actions by state ID, the firings and runtime changes the next commit writes.
-	actions   map[string][]*actionRule
-	actQ      []outboxRow
-	actDirty  map[string]bool
-	actReload chan struct{}
+	actions    map[string][]*actionRule
+	actQ       []outboxRow
+	actDirty   map[string]bool
+	actDropped []outboxRow // firings the last writeActions found no room for
+	actReload  chan struct{}
 
 	// Windows (§5.7), by state ID in definition order, and the min-heap of their expiry boundaries (§5.7.3).
 	wins        map[string][]*window

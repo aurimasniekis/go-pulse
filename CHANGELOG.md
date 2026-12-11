@@ -15,7 +15,8 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   changes. Admin API `/states/{id}/actions`, metric `pulse_state_actions_total`, database migration 0018. See ADR-0054.
 - State history: `GET /states/{id}/history` and a timeline on the state's page list its past values from its change events,
   with a time range and paging.
-- Dashboard: the state drawer has Overview, History and Actions tabs.
+- Dashboard: the state drawer has Overview, History and Actions tabs. Actions show a dropped counter and mark an action
+  whose hook was deleted.
 
 - MCP server (`PULSE_MCP`, off by default): AI apps read events and states over the Model Context Protocol at
   `/api/v1/mcp` on the public listener, with the same grant checks as the HTTP API. HTTP tokens work as bearer tokens;

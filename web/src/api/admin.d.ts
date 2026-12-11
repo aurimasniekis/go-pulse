@@ -2223,6 +2223,11 @@ export interface components {
             cooldown_seconds: number;
             /** Format: date-time */
             created_at: string;
+            /**
+             * Format: int64
+             * @description Firings lost because the delivery queue was full, not sent and not counted as fired
+             */
+            dropped: number;
             enabled: boolean;
             /**
              * Format: int64
@@ -2237,6 +2242,8 @@ export interface components {
             /** Format: int64 */
             held_seconds: number;
             hook_id: string;
+            /** @description A webhook action whose outbound hook was deleted: its deliveries are dropped */
+            hook_missing: boolean;
             id: string;
             include_value: boolean;
             last_error?: string;

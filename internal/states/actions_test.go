@@ -398,3 +398,147 @@ func TestActionValidation(t *testing.T) {
 		t.Fatalf("audit: %q %v", details, err)
 	}
 }
+
+// A change from before the action was armed never fires, even when it is processed afterwards (the guard in fire),
+// and a hold that began before arming does not fire for the deadline that passed (the guard in checkHeld).
+func TestActionArmedAtGuards(t *testing.T) {
+	f := setupEngine(t)
+	door := f.create(t, f.svc, frontDoorDef())
+	settle(t, f.db)
+	r := f.run(t, f.svc, EngineOptions{}) // a first start begins at the end of the stream
+	if err := r.stop(); err != nil {
+		t.Fatal(err)
+	}
+	s := f.pub(t, "evt.home.door.opened", `{"who":"alice"}`) // the engine is not running: processed after the actions exist
+	time.Sleep(20 * time.Millisecond)
+	change := f.action(t, door.ID, ActionInput{Name: "on-change", Trigger: TriggerChange})
+	held := f.action(t, door.ID, ActionInput{Name: "open-long", Trigger: TriggerHeld, HeldSeconds: 10})
+	r = f.run(t, f.svc, EngineOptions{})
+	f.caughtUp(t, r, s)
+	f.clock.Add(30 * time.Second)
+	time.Sleep(300 * time.Millisecond)
+	if got := fired(t, f.svc); len(got) != 0 {
+		t.Fatalf("fired for a change from before the actions were armed: %v", got)
+	}
+	if a := actionByID(t, f.svc, door.ID, change.ID); a.Fired != 0 || a.Skipped != 0 {
+		t.Fatalf("change action: %+v", a)
+	}
+	// Later changes and holds do fire.
+	s = f.pub(t, "evt.home.door.opened", `{"who":"bob"}`)
+	f.caughtUp(t, r, s)
+	f.clock.Add(30 * time.Second)
+	waitFired(t, f, []string{eid(change, 2, ""), eid(held, 2, "-held")})
+}
+
+// A cleared state that reports a changed initial value (reconcileInitial) is not a change that fires, and neither
+// does a held action arm for a value a backfill installed after the action was armed.
+func TestActionBackfillCauseGuards(t *testing.T) {
+	f := setupEngine(t)
+	door := f.create(t, f.svc, frontDoorDef())
+	settle(t, f.db)
+	change := f.action(t, door.ID, ActionInput{Name: "on-change", Trigger: TriggerChange})
+	set := f.action(t, door.ID, ActionInput{Name: "on-set", Trigger: TriggerSet})
+	// A new initial value is applied by the engine's start (cause backfill).
+	in := frontDoorDef()
+	in.Initial = json.RawMessage(`"unknown"`)
+	in.Version = door.Version
+	if _, err := f.svc.Update(context.Background(), door.ID, in, admin); err != nil {
+		t.Fatal(err)
+	}
+	settle(t, f.db)
+	r := f.run(t, f.svc, EngineOptions{})
+	f.waitFor(t, "initial applied", func() bool {
+		st, _ := f.svc.Get(context.Background(), door.ID)
+		return st != nil && string(st.Current.Value) == `"unknown"`
+	})
+	time.Sleep(200 * time.Millisecond)
+	if got := fired(t, f.svc); len(got) != 0 {
+		t.Fatalf("a reconciled initial value fired: %v", got)
+	}
+	_, _ = change, set
+	_ = r
+
+	// A value installed by a backfill after the held action was armed: its hold never starts.
+	g := setupEngine(t)
+	def := frontDoorDef()
+	def.Backfill = BackfillLast
+	d2 := g.create(t, g.svc, def)
+	held := g.action(t, d2.ID, ActionInput{Name: "open-long", Trigger: TriggerHeld, HeldSeconds: 10})
+	time.Sleep(20 * time.Millisecond)
+	g.pub(t, "evt.home.door.opened", `{"who":"alice"}`) // after the arming
+	startFrom(t, g.db, lastSeq(t, g))
+	g.run(t, g.svc, EngineOptions{})
+	g.waitFor(t, "backfill", func() bool {
+		st, _ := g.svc.Get(context.Background(), d2.ID)
+		return !st.Backfilling && st.Current.Active
+	})
+	g.clock.Add(time.Minute)
+	time.Sleep(300 * time.Millisecond)
+	if got := fired(t, g.svc); len(got) != 0 {
+		t.Fatalf("a held action fired for a backfilled value: %v", got)
+	}
+	_ = held
+}
+
+// A full outbox drops firings: they are counted as dropped, not as fired, set no cooldown and leave no alert firing;
+// a resolution is never dropped.
+func TestActionOutboxCap(t *testing.T) {
+	old := maxOutbox
+	maxOutbox = 1
+	t.Cleanup(func() { maxOutbox = old })
+	f := setupEngine(t)
+	door := f.create(t, f.svc, frontDoorDef())
+	settle(t, f.db)
+	first := f.action(t, door.ID, ActionInput{Name: "a-set", Trigger: TriggerSet, CooldownSeconds: 3600})
+	second := f.action(t, door.ID, ActionInput{Name: "b-change", Trigger: TriggerChange, CooldownSeconds: 3600})
+	third := f.action(t, door.ID, ActionInput{Name: "c-set", Trigger: TriggerSet})
+	r := f.run(t, f.svc, EngineOptions{})
+	s := f.pub(t, "evt.home.door.opened", "")
+	f.caughtUp(t, r, s)
+	waitFired(t, f, []string{eid(first, 1, "")})
+	f.waitFor(t, "dropped counted", func() bool { return actionByID(t, f.svc, door.ID, third.ID).Dropped == 1 })
+	if a := actionByID(t, f.svc, door.ID, first.ID); a.Fired != 1 || a.Dropped != 0 || !a.AlertFiring {
+		t.Fatalf("queued action: %+v", a)
+	}
+	if a := actionByID(t, f.svc, door.ID, second.ID); a.Fired != 0 || a.Dropped != 1 || !a.LastFiredAt.IsZero() {
+		t.Fatalf("dropped change action: %+v", a)
+	}
+	if a := actionByID(t, f.svc, door.ID, third.ID); a.Fired != 0 || a.Dropped != 1 || a.AlertFiring {
+		t.Fatalf("dropped alert action: %+v", a)
+	}
+	// The outbox is still full: the clear drops b-change again (the cooldown was not started by the dropped
+	// firing), and a-set's resolution is queued regardless.
+	s = f.pub(t, "evt.home.door.closed", "")
+	f.caughtUp(t, r, s)
+	waitFired(t, f, []string{eid(first, 1, ""), eid(first, 1, "-resolved")})
+	f.waitFor(t, "second drop", func() bool { return actionByID(t, f.svc, door.ID, second.ID).Dropped == 2 })
+	if a := actionByID(t, f.svc, door.ID, first.ID); a.AlertFiring || a.Suppressed != 0 {
+		t.Fatalf("resolved action: %+v", a)
+	}
+}
+
+// The engine's commit never brings back an alert the service ended meanwhile (disable, re-arm, other trigger).
+func TestActionAlertRevNotResurrected(t *testing.T) {
+	f := setupEngine(t)
+	door := f.create(t, f.svc, frontDoorDef())
+	settle(t, f.db)
+	a := f.action(t, door.ID, ActionInput{Name: "on-set", Trigger: TriggerSet})
+	ctx := context.Background()
+	e := NewEngine(f.svc, f.js, f.nc, EngineOptions{Now: f.clock.Now})
+	if err := e.loadActions(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rule := e.actions[door.ID][0]
+	rule.alertRev, rule.fired = 5, 1 // the engine fired an alert that is not committed yet
+	e.actDirty[a.ID] = true
+	if _, err := f.svc.UpdateAction(ctx, door.ID, a.ID, ActionInput{Name: "on-set", Trigger: TriggerSet, Target: TargetAlert}, admin); err != nil { // disabled
+		t.Fatal(err)
+	}
+	if err := f.db.Write(ctx, func(tx *sql.Tx) error { _, err := e.writeActions(ctx, tx); return err }); err != nil {
+		t.Fatal(err)
+	}
+	var rev, fired int64
+	if err := f.db.R().QueryRow("SELECT alert_rev, fired FROM state_actions WHERE id = ?", a.ID).Scan(&rev, &fired); err != nil || rev != 0 || fired != 1 {
+		t.Fatalf("alert_rev %d fired %d: %v", rev, fired, err)
+	}
+}

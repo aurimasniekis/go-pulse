@@ -1,4 +1,4 @@
-import { Alert, Badge, Button, Group, SimpleGrid, Stack, Text, Timeline, Tooltip } from '@mantine/core'
+import { Alert, Anchor, Badge, Button, Group, SimpleGrid, Stack, Text, Timeline, Tooltip } from '@mantine/core'
 import { IconHistory, IconShieldX } from '@tabler/icons-react'
 import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
@@ -66,9 +66,12 @@ export function StateHistory({ id, changeEvents }: { id: string; changeEvents: b
                 {e.source_seq ? (
                   <>
                     {' · '}
-                    <Link to="/explorer" search={{ start_seq: e.source_seq, dir: 'forward', limit: 1 }}>
+                    <Anchor
+                      size="xs"
+                      renderRoot={(props) => <Link to="/explorer" search={{ start_seq: e.source_seq, dir: 'forward', limit: 1 }} {...props} />}
+                    >
                       source #{e.source_seq}
-                    </Link>
+                    </Anchor>
                   </>
                 ) : null}
               </Text>

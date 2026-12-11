@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/aurimasniekis/go-pulse/internal/metrics"
 	"github.com/aurimasniekis/go-pulse/internal/store"
@@ -55,10 +56,11 @@ type ActionSinks struct {
 }
 
 const (
-	dispatchBatch   = 200
-	pausedRetry     = 5 * time.Second
-	dispatchIdle    = time.Minute
-	dispatchFailure = 5 * time.Second
+	dispatchBatch     = 500
+	dispatchPerTarget = 25 // rows per (target, hook) group looked at in a round
+	pausedRetry       = 5 * time.Second
+	dispatchIdle      = time.Minute
+	dispatchFailure   = 5 * time.Second
 )
 
 func (s ActionSinks) withDefaults() ActionSinks {
@@ -105,7 +107,10 @@ func (s *Service) RunActions(ctx context.Context, sinks ActionSinks) {
 	}
 }
 
-// dispatchOnce delivers every due row of one batch and returns how long to wait for the next round.
+// dispatchOnce delivers the due rows of one round and returns how long to wait for the next one. A round looks at
+// the oldest dispatchPerTarget rows of every (target, hook) group, so a paused or backing-off hook, however many rows
+// it holds, can neither starve another hook nor the alerts. It returns 0 only when it made progress (deleted a row);
+// otherwise it waits until the earliest next_at of the groups it could try.
 func (s *Service) dispatchOnce(ctx context.Context, sinks ActionSinks, log *slog.Logger) (time.Duration, error) {
 	sinks = sinks.withDefaults()
 	items, err := s.outbox(ctx)
@@ -114,6 +119,7 @@ func (s *Service) dispatchOnce(ctx context.Context, sinks ActionSinks, log *slog
 	}
 	now := store.Ms(sinks.Now())
 	next := int64(0)
+	progress := false
 	blocked := map[string]bool{}
 	later := func(at int64) {
 		if next == 0 || at < next {
@@ -146,6 +152,8 @@ func (s *Service) dispatchOnce(ctx context.Context, sinks ActionSinks, log *slog
 			if at > 0 {
 				blocked[key] = true
 				later(at)
+			} else {
+				progress = true
 			}
 		case TargetAlert:
 			if sinks.Alert == nil {
@@ -155,11 +163,12 @@ func (s *Service) dispatchOnce(ctx context.Context, sinks ActionSinks, log *slog
 			if err := s.deliverAlert(ctx, sinks, it); err != nil {
 				return 0, err
 			}
+			progress = true
 		}
 		now = store.Ms(sinks.Now())
 	}
-	if len(items) == dispatchBatch {
-		return 0, nil
+	if progress {
+		return 0, nil // more rows of a group may be due
 	}
 	if next == 0 {
 		return dispatchIdle, nil
@@ -167,9 +176,11 @@ func (s *Service) dispatchOnce(ctx context.Context, sinks ActionSinks, log *slog
 	return max(time.Millisecond, time.Duration(next-store.Ms(sinks.Now()))*time.Millisecond), nil
 }
 
+// outbox returns the oldest rows of every (target, hook) group, oldest first.
 func (s *Service) outbox(ctx context.Context) ([]outboxItem, error) {
-	rows, err := s.db.R().QueryContext(ctx, `SELECT id, action_id, target, hook_id, event_id, kind, payload, created_at, attempts, next_at
-		FROM state_action_outbox ORDER BY id LIMIT ?`, dispatchBatch)
+	rows, err := s.db.R().QueryContext(ctx, `SELECT id, action_id, target, hook_id, event_id, kind, payload, created_at, attempts, next_at FROM (
+			SELECT *, ROW_NUMBER() OVER (PARTITION BY target, hook_id ORDER BY id) AS rn FROM state_action_outbox)
+		WHERE rn <= ? ORDER BY id LIMIT ?`, dispatchPerTarget, dispatchBatch)
 	if err != nil {
 		return nil, err
 	}
@@ -276,10 +287,21 @@ func alertSummary(d ActionDoc) string {
 	if len(d.State.Value) > 0 && !d.Resolved {
 		v := string(d.State.Value)
 		if len(v) > maxSummaryValue {
-			v = v[:maxSummaryValue] + "…"
+			v = cutUTF8(v, maxSummaryValue) + "…"
 		}
 		b.WriteString(": ")
 		b.WriteString(v)
 	}
 	return b.String()
+}
+
+// cutUTF8 cuts s to at most n bytes without splitting a character.
+func cutUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }

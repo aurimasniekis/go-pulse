@@ -254,7 +254,7 @@ neither loses nor repeats one; a background sender delivers the queue. A deliver
   retries (12 attempts over about 2.3 hours) and delivery log as events. Headers: `Pulse-Event-Id`
   (`act-<action>-<revision>`, with `-held` or `-resolved` appended for those), `Pulse-Event-Type: pulse.state.action.v1`,
   `Pulse-Subject: evt.pulse.state.action.<state>` (nothing is stored on that subject). A paused hook holds its action
-  deliveries; deleting the hook drops them. Body:
+  deliveries; deleting the hook drops them (and the action is shown as broken). Body:
 
   ```json
   {"action": {"id": "01j…", "name": "door-open-long", "trigger": "held"},
@@ -268,7 +268,12 @@ neither loses nor repeats one; a background sender delivers the queue. A deliver
   a message to the notifiers, under their severity floors and rate limits. A `set` or `held` alert stays **firing**
   until the state next changes, which records **resolved**.
 
-Each action shows `fired`, `suppressed`, `skipped`, `errors` and the deliveries still queued;
+A hook that is paused or backing off holds back only its own deliveries; other hooks and the alerts keep going. The queue
+holds at most 10 000 deliveries: a firing that finds it full is counted as `dropped` (not as `fired`, no cooldown starts,
+an alert is not marked firing) and a resolution is always queued. An action whose hook was deleted is shown as "hook
+deleted" and its deliveries are dropped.
+
+Each action shows `fired`, `suppressed`, `skipped`, `dropped`, `errors` and the deliveries still queued;
 `pulse_state_actions_total{outcome}` counts them across all actions.
 
 ### Who can configure actions
