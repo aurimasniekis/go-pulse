@@ -8968,12 +8968,12 @@
             }
           },
           {
-            "description": "forward: first sequence; backward: last sequence (inclusive)",
+            "description": "forward: first sequence; backward: the newest sequence to read, inclusive (the scan goes down from it)",
             "explode": false,
             "in": "query",
             "name": "start_seq",
             "schema": {
-              "description": "forward: first sequence; backward: last sequence (inclusive)",
+              "description": "forward: first sequence; backward: the newest sequence to read, inclusive (the scan goes down from it)",
               "format": "int64",
               "minimum": 0,
               "type": "integer"

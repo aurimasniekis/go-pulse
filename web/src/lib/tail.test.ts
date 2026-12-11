@@ -72,6 +72,13 @@ describe('ingest', () => {
     expect(gap.kind === 'gap' && gapText(gap)).toContain('4 more events')
   })
 
+  it('keeps the count of a sampling gap row trimmed from the hold', () => {
+    const items = [notice(30), ...Array.from({ length: MAX_ROWS }, (_, i) => ev(i + 1))]
+    const s = ingest(emptyTail, items, true)
+    expect(s.held).toHaveLength(MAX_ROWS)
+    expect(s.lost).toBe(30)
+  })
+
   it('clear keeps the last sequence', () => {
     const s = clearTail(ingest(emptyTail, [ev(1), ev(2)], false))
     expect(s.rows).toEqual([])

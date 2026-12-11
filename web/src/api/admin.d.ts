@@ -6103,7 +6103,7 @@ export interface operations {
                 subject?: string[];
                 /** @description backward = newest first */
                 dir?: "forward" | "backward";
-                /** @description forward: first sequence; backward: last sequence (inclusive) */
+                /** @description forward: first sequence; backward: the newest sequence to read, inclusive (the scan goes down from it) */
                 start_seq?: number;
                 /** @description Stream time (RFC 3339), inclusive: forward, where to start (not with start_seq); newest first, the oldest event wanted. Not the ce-time header */
                 start_time?: string;

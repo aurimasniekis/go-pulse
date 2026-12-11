@@ -42,7 +42,7 @@ type EventsInput struct {
 	Stream    string    `query:"stream" default:"EVENTS" pattern:"^[A-Za-z0-9_-]{1,64}$"`
 	Subject   []string  `query:"subject,explode" doc:"Subject filter; repeat for several (wildcards allowed)"`
 	Dir       string    `query:"dir" enum:"forward,backward" default:"backward" doc:"backward = newest first"`
-	StartSeq  uint64    `query:"start_seq" doc:"forward: first sequence; backward: last sequence (inclusive)"`
+	StartSeq  uint64    `query:"start_seq" doc:"forward: first sequence; backward: the newest sequence to read, inclusive (the scan goes down from it)"`
 	StartTime time.Time `query:"start_time" doc:"Stream time (RFC 3339), inclusive: forward, where to start (not with start_seq); newest first, the oldest event wanted. Not the ce-time header"`
 	EndTime   time.Time `query:"end_time" doc:"Stream time (RFC 3339), inclusive: nothing newer is read, in either direction. Not the ce-time header"`
 	ToSeq     uint64    `query:"to_seq" doc:"Last sequence to read, inclusive, in either direction"`

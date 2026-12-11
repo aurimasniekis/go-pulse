@@ -124,7 +124,8 @@ export function ingest(state: TailState, items: Incoming[], hold: boolean): Tail
   if (!hold) return { ...s, rows: [...fresh.toReversed(), ...s.rows].slice(0, MAX_ROWS), lastSeq, gaps }
   const all = [...s.held, ...fresh]
   const over = Math.max(0, all.length - MAX_ROWS)
-  const lostEvents = all.slice(0, over).reduce((n, r) => n + (r.kind === 'event' ? 1 : 0), 0)
+  // A trimmed sampling gap row still stands for the events it counted as dropped.
+  const lostEvents = all.slice(0, over).reduce((n, r) => n + (r.kind === 'event' ? 1 : r.dropped), 0)
   return { ...s, held: all.slice(over), lost: s.lost + lostEvents, lastSeq, gaps }
 }
 

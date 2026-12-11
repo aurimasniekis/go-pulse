@@ -109,7 +109,7 @@ sequence the scan covered, in scan direction: how far a partial page got), and `
 Time bounds are stream time (when NATS stored the event), not the `ce-time` header. `start_time` and `end_time` are
 inclusive and work in both directions: with `dir=backward` the page is newest first within the range, `start_time` being
 the oldest event wanted (going forward it is where to start, and excludes `start_seq`). `to_seq` is an inclusive upper
-bound by sequence. A start after the end answers 422. A cursor is bound to the bounds as well as the filters.
+bound by sequence, in either direction. A start after the end answers 422. A cursor is bound to the bounds as well as the filters.
 
 ### Rollups
 

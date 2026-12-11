@@ -52,7 +52,7 @@ type Request struct {
 	Stream    string
 	Subjects  []string // filters; empty means everything in the stream
 	Dir       Direction
-	StartSeq  uint64    // forward: first sequence to read; backward: last sequence to read (inclusive)
+	StartSeq  uint64    // forward: first sequence to read; backward: the newest sequence to read, inclusive (the scan goes down from it)
 	StartTime time.Time // stream time, inclusive: forward, the first event to read (exclusive with StartSeq); backward, the oldest event wanted
 	EndTime   time.Time // stream time, inclusive: nothing newer is read, in either direction
 	EndSeq    uint64    // sequence, inclusive: nothing newer is read, in either direction

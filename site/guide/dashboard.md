@@ -86,7 +86,7 @@ still has every stored event. At most 10 tail sessions run at once.
 Edit the filters while the tail runs and it follows them. **Pause** holds new events instead of dropping them: a counter
 shows how many are waiting and **Resume** shows them all; the list also stands still while the pointer is over it. Sampled-out
 events appear as gap rows and in the sampling meter. The chip shows the connection (live, reconnecting, stopped, failed); after
-a stop or a failure **Fill the gap** replays what was stored since the last event you saw. Open a row's details, then
+a stop or a failure **Fill the gap** replays what was stored since the last event you saw, at the same 200 events per second (the excess shows as gap rows) and only as far back as the stream's retention keeps events. Open a row's details, then
 **Explorer**, to see it in the Explorer at its sequence. Filters can be saved as views in the browser.
 
 <Shot name="tail" alt="Live tail of incoming events" caption="Live tail" />

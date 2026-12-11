@@ -61,6 +61,9 @@ const tailKeys: KeyList = [
 const LIVE_EDIT_MS = 600
 const tableHeight = 'clamp(300px, calc(100vh - 480px), 900px)'
 
+/** Freeze on hover only where a mouse hovers: a tap on a touch screen fires mouseenter and never a leave. */
+const canHover = () => typeof window !== 'undefined' && window.matchMedia?.('(hover: hover) and (pointer: fine)').matches === true
+
 function Tail() {
   const applied = Route.useSearch()
   const navigate = useNavigate({ from: Route.fullPath })
@@ -139,12 +142,11 @@ function Tail() {
     setDraft(d)
     commit(d)
   }
-  const toggleRun = () => (running ? tail.stop() : start())
 
   const subjects = useRef<HTMLInputElement>(null)
   useHotkeys([
-    ['p', () => running && setPaused((p) => !p)],
-    ['s', toggleRun],
+    ['p', () => (running || paused) && setPaused((p) => !p)],
+    ['s', () => (running ? tail.stop() : !invalid && start())],
     ['c', () => tail.clear()],
     ['f', (e) => { e.preventDefault(); subjects.current?.focus() }],
     ['j', () => step(1)],
@@ -261,7 +263,7 @@ function Tail() {
         </Paper>
       )}
       <div className="pulse-explorer" data-docked={selected ? true : undefined}>
-        <div onMouseEnter={() => setHovering(true)} onMouseLeave={() => setHovering(false)} data-testid="tail-hover">
+        <div onMouseEnter={() => canHover() && setHovering(true)} onMouseLeave={() => setHovering(false)} data-testid="tail-hover">
           <TailTable
             rows={tail.rows}
             selected={selected ? eventKey(selected) : undefined}

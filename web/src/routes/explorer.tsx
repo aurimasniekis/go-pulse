@@ -79,11 +79,10 @@ function draftClash(d: Draft): string | null {
   return null
 }
 
-/** The sequence bounds point the wrong way for the order (the server answers 422). */
+/** Oldest first: the sequence bounds point the wrong way (the server answers 422). Newest first accepts any order. */
 function seqClash(d: Draft): string | null {
   if (d.start_seq === '' || d.to_seq === '') return null
   if (d.dir === 'forward' && d.start_seq > d.to_seq) return 'From seq is above Up to seq.'
-  if (d.dir === 'backward' && d.start_seq < d.to_seq) return 'Up to seq is below Down to seq.'
   return null
 }
 
@@ -230,8 +229,8 @@ function Explorer() {
             ]}
           />
         </Field>
-        <NumberInput label={draft.dir === 'forward' ? 'From seq' : 'Up to seq'} error={seqError} min={1} value={draft.start_seq} onChange={(v) => set('start_seq', typeof v === 'number' ? v : '')} allowDecimal={false} />
-        <NumberInput label={draft.dir === 'forward' ? 'Up to seq' : 'Down to seq'} min={1} value={draft.to_seq} onChange={(v) => set('to_seq', typeof v === 'number' ? v : '')} allowDecimal={false} />
+        <NumberInput label={draft.dir === 'forward' ? 'From seq' : 'Start at seq'} error={seqError} min={1} value={draft.start_seq} onChange={(v) => set('start_seq', typeof v === 'number' ? v : '')} allowDecimal={false} />
+        <NumberInput label={'Up to seq'} min={1} value={draft.to_seq} onChange={(v) => set('to_seq', typeof v === 'number' ? v : '')} allowDecimal={false} />
         <RangePicker value={draft.range} onChange={(r) => set('range', r)} label="Stored time" error={clash} />
       </FilterBar>
       <ErrorAlert error={events.error} />

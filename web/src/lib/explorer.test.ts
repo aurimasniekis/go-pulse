@@ -19,8 +19,12 @@ describe('scanProgress', () => {
     expect(scanProgress({ first_seq: 0, last_seq: 0, scanned_seq: 0 }, {})).toBeUndefined()
     expect(scanProgress(undefined, {})).toBeUndefined()
   })
-  it('ends at to_seq', () => {
-    expect(scanProgress({ ...page, scanned_seq: 400 }, { to_seq: 400 })).toMatchObject({ total: 601, percent: 100 })
+  it('treats to_seq as a ceiling newest first', () => {
+    expect(scanProgress({ ...page, scanned_seq: 421 }, { to_seq: 520 })).toMatchObject({ covered: 100, total: 520, percent: 19 })
+    expect(scanProgress({ ...page, scanned_seq: 250 }, { start_seq: 800, to_seq: 500 })).toMatchObject({ covered: 251, total: 500, percent: 50 })
+    expect(scanProgress({ ...page, scanned_seq: 250 }, { start_seq: 500, to_seq: 800 })).toMatchObject({ covered: 251, total: 500, percent: 50 })
+  })
+  it('ends at to_seq oldest first', () => {
     expect(scanProgress({ ...page, scanned_seq: 600 }, { dir: 'forward', to_seq: 600 })).toMatchObject({ total: 600, percent: 100 })
   })
   it('has no share under a time bound, only the last scanned sequence', () => {

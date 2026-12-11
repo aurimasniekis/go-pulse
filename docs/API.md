@@ -95,7 +95,7 @@ header; sequences are stream sequences, inclusive.
 
 - `start_time`: forward, the first event to read (not together with `start_seq`, which gives 400); newest first, the
   oldest event wanted.
-- `start_seq`: forward, the first sequence to read; newest first, the last sequence to read.
+- `start_seq`: forward, the first sequence to read; newest first, the newest sequence to read (the scan goes down from it).
 - `end_time` and `to_seq`: nothing newer than them is read.
 - `start_time` after `end_time`, or a forward `start_seq` after `to_seq`: 422.
 
