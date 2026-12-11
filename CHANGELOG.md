@@ -5,6 +5,12 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## [Unreleased]
 
+### Fixed
+
+- Dashboard: added a favicon (SVG, PNG fallbacks and apple-touch-icon) from the Pulse logo.
+- Dashboard: roomier table rows, so tag chips and badges no longer touch the row borders (dense tables are unchanged).
+- Dashboard: Clients page columns rebalanced; grants show as wrapped chips with "+N more" and the full list on hover.
+
 ## [0.2.0] - 2026-12-11
 
 ### Known limitations

@@ -551,7 +551,9 @@ test('documentation screenshots', async ({ browser, request }) => {
     for (const path of ['evt.home', 'evt.home.thermostat', 'evt.home.thermostat.reading']) await p.getByRole('button', { name: `Expand ${path}` }).click()
     await p.getByText('living-room', { exact: true }).first().click()
   })
-  await shoot(browser, 'light', '/streams', 'streams.png')
+  for (const scheme of ['light', 'dark'] as const) {
+    await shoot(browser, scheme, '/streams', scheme === 'light' ? 'streams.png' : 'streams-dark.png')
+  }
   await shoot(browser, 'light', '/streams/EVENTS', 'stream-detail.png', (p) => expect(p.getByTestId('consumers-table').getByRole('row').nth(1)).toBeVisible())
   await shoot(browser, 'light', '/explorer', 'publish-event.png', async (p) => {
     await p.getByRole('button', { name: 'Publish event' }).click()
