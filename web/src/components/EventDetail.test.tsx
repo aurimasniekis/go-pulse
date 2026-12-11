@@ -2,7 +2,7 @@ import { screen } from '@testing-library/react'
 import type { EventDTO } from '@/api/client'
 import { renderWithTheme } from '@/test/render'
 import { EventDetail } from './EventDetail'
-import { eventColumns } from './eventColumns'
+import { payloadCell, typeCell } from './EventTable'
 
 const placeholder: EventDTO = {
   stream: 'EVENTS',
@@ -26,13 +26,11 @@ test('an undecodable event shows a note instead of a payload', () => {
   expect(screen.getAllByText('undecodable').length).toBeGreaterThan(0)
 })
 
-test('the table marks an undecodable event in the type and payload columns', () => {
-  const type = eventColumns.find((c) => c.key === 'type')!
-  const payload = eventColumns.find((c) => c.key === 'preview')!
+test('the table marks an undecodable event in the type and payload cells', () => {
   renderWithTheme(
     <>
-      {type.render(placeholder)}
-      {payload.render(placeholder)}
+      {typeCell(placeholder)}
+      {payloadCell(placeholder)}
     </>,
   )
   expect(screen.getByText('undecodable')).toBeInTheDocument()
