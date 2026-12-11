@@ -2546,7 +2546,7 @@ export interface components {
             /** @description The name the app gave itself (not verified) */
             name: string;
             redirect_uris: string[];
-            /** @description The only MCP tools the app may list and call; absent means every tool */
+            /** @description The only MCP tools the app may list and call; absent means every tool, an empty list no tool */
             tools?: string[];
         };
         "Approve-mcp-requestRequest": {
@@ -3844,7 +3844,7 @@ export interface components {
             redirect_uri: string;
             /** @description What the app asks for; the operator chooses the grants within these */
             scopes: components["schemas"]["Scope"][];
-            /** @description The MCP tools the app is limited to now, if an operator limited it; absent means every tool */
+            /** @description The MCP tools the app is limited to now, if an operator limited it; absent means every tool, an empty list no tool */
             tools?: string[];
         };
         MCPToken: {
@@ -3853,7 +3853,7 @@ export interface components {
             last_used_at?: string;
             name: string;
             prefix: string;
-            /** @description The only MCP tools the token may list and call; absent means every tool */
+            /** @description The only MCP tools the token may list and call; absent means every tool, an empty list no tool */
             tools?: string[];
         };
         MCPToolInfo: {
@@ -5256,7 +5256,7 @@ export interface components {
             /** Format: date-time */
             last_used_at?: string;
             last_used_ip?: string;
-            /** @description The only MCP tools this token may list and call; absent means every tool */
+            /** @description The only MCP tools this token may list and call; absent means every tool, an empty list no tool */
             mcp_tools?: string[];
             name: string;
             /** @description The token has no expiry and stays active until revoked */
