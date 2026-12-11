@@ -18,8 +18,8 @@ export interface ScanProgress {
 
 /**
  * How far the scan got along the stream's sequence span, from the last page's scanned_seq: highest going forward,
- * lowest newest first. The span runs from start_seq (or the stream end the scan begins at) to to_seq (or the other
- * stream end). A time bound moves the scan's real start or end by an unknown number of sequences, so with one the
+ * lowest newest first. Oldest first the span runs from start_seq (or the first sequence) to to_seq (or the last); newest
+ * first it runs from the lower of start_seq and to_seq (or the last sequence) down to the first sequence. A time bound moves the scan's real start or end by an unknown number of sequences, so with one the
  * share is unknown (no percent), but the last scanned sequence still is.
  */
 export function scanProgress(
@@ -30,8 +30,10 @@ export function scanProgress(
   const forward = q.dir === 'forward'
   const first = Math.max(1, last.first_seq)
   if (q.start_time || q.end_time) return { covered: 0, total: 0, scannedSeq: last.scanned_seq }
-  const begin = forward ? Math.min(Math.max(q.start_seq ?? first, first), last.last_seq) : Math.max(Math.min(q.start_seq ?? last.last_seq, last.last_seq), first)
-  const far = forward ? Math.min(q.to_seq ?? last.last_seq, last.last_seq) : Math.max(q.to_seq ?? first, first)
+  // to_seq is a ceiling in both directions; newest first the scan starts at the lower of start_seq and to_seq and runs down to the first sequence.
+  const clamp = (n: number) => Math.min(Math.max(n, first), last.last_seq)
+  const begin = forward ? clamp(q.start_seq ?? first) : clamp(Math.min(q.start_seq ?? last.last_seq, q.to_seq ?? last.last_seq))
+  const far = forward ? Math.min(q.to_seq ?? last.last_seq, last.last_seq) : first
   const total = Math.max(1, forward ? far - begin + 1 : begin - far + 1)
   const covered = Math.min(total, Math.max(0, forward ? last.scanned_seq - begin + 1 : begin - last.scanned_seq + 1))
   return { covered, total, percent: Math.round((covered / total) * 100), scannedSeq: last.scanned_seq }

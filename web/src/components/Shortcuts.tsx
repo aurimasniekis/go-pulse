@@ -1,7 +1,9 @@
 import { Kbd, Popover, Stack, Group, Text } from '@mantine/core'
 import type { ReactElement } from 'react'
 
-const keys: [string[], string][] = [
+export type KeyList = [string[], string][]
+
+const explorerKeys: KeyList = [
   [['Tab'], 'Focus the event table'],
   [['↑', '↓'], 'Move the active row'],
   [['Enter'], 'Open the active row in the pane'],
@@ -11,8 +13,8 @@ const keys: [string[], string][] = [
   [['f'], 'Focus the subject filter'],
 ]
 
-/** A popover listing the Explorer's keyboard shortcuts around its trigger. */
-export function Shortcuts({ children }: { children: ReactElement }) {
+/** A popover listing a page's keyboard shortcuts (the Explorer's by default) around its trigger. */
+export function Shortcuts({ children, keys = explorerKeys }: { children: ReactElement; keys?: KeyList }) {
   return (
     <Popover position="bottom-end" withArrow shadow="md">
       <Popover.Target>{children}</Popover.Target>

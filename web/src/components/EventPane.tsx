@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { ActionIcon, Group, Loader, Paper, ScrollArea, Text, Tooltip } from '@mantine/core'
 import { IconChevronDown, IconChevronUp, IconX } from '@tabler/icons-react'
 import type { EventDTO } from '@/api/client'
@@ -21,6 +22,7 @@ export function EventPane({
   publicUrl,
   link,
   height,
+  actions,
 }: {
   event?: EventDTO
   loading?: boolean
@@ -34,6 +36,8 @@ export function EventPane({
   publicUrl: string
   link: string
   height: string
+  /** Extra controls in the header, before the step buttons. */
+  actions?: ReactNode
 }) {
   return (
     <Paper withBorder component="aside" aria-label="Event detail" data-testid="event-pane" className="pulse-pane" style={{ height }}>
@@ -47,6 +51,7 @@ export function EventPane({
               {position} of {formatNumber(count)}
             </Text>
           )}
+          {actions}
           <Tooltip label="Previous event (k or [)">
             <ActionIcon variant="subtle" color="gray" aria-label="Previous event" disabled={!onPrev} onClick={onPrev}>
               <IconChevronUp size={16} />

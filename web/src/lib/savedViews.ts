@@ -11,6 +11,7 @@ export interface SavedView {
 }
 
 export const savedViewsKey = 'pulse.explorer.views.v1'
+export const tailViewsKey = 'pulse.tail.views.v1'
 export const maxSavedViews = 30
 
 type Store = Pick<Storage, 'getItem' | 'setItem'>
@@ -41,18 +42,18 @@ function clean(raw: unknown): SavedView[] {
   return out.slice(0, maxSavedViews)
 }
 
-export function loadViews(store: Store | undefined = browserStore()): SavedView[] {
+export function loadViews(store: Store | undefined = browserStore(), key = savedViewsKey): SavedView[] {
   if (!store) return []
   try {
-    return clean(JSON.parse(store.getItem(savedViewsKey) ?? '[]'))
+    return clean(JSON.parse(store.getItem(key) ?? '[]'))
   } catch {
     return []
   }
 }
 
-export function persistViews(views: SavedView[], store: Store | undefined = browserStore()): void {
+export function persistViews(views: SavedView[], store: Store | undefined = browserStore(), key = savedViewsKey): void {
   try {
-    store?.setItem(savedViewsKey, JSON.stringify(views.slice(0, maxSavedViews)))
+    store?.setItem(key, JSON.stringify(views.slice(0, maxSavedViews)))
   } catch {
     // quota or blocked storage: the view list stays in memory for this session
   }

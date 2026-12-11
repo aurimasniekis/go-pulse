@@ -43,6 +43,15 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   detail opens in a docked pane (JSON / Text / Hex payload, previous and next, copy as curl with a placeholder token, JSON,
   payload, replay command or link, and filter by a value); the focused event is the `focus` URL parameter. Filters can be saved
   as views in the browser's storage. Shortcuts: `f` subject filter, `j` `k` or `[` `]` step, `Esc` close.
+- Dashboard: Live tail is redesigned on the shared filter bar (stream, subjects, type, headers, payload contains, JSON path and
+  value; the filters are kept in the URL and a change applies by itself while the tail runs). **Pause** now buffers: events keep
+  arriving, a counter shows "N new", and Resume shows every one of them (before, a paused tail dropped them). The list also
+  freezes while the pointer is over it. Events sampled out by the 200/s limit show as gap rows and in a sampling meter; the
+  connection chip reads live, connecting, reconnecting (the browser resumes by itself after the last event it got), stopped or
+  failed, and after a stop or a failure **Fill the gap** replays stored events from the last sequence seen (`from_seq`) and
+  skips repeats. A row opens in the Explorer at its sequence (`focus` and a `to_seq` just above it, with the same filters).
+  Filters can be saved as views in the browser's storage. Shortcuts: `p` pause, `s` start or stop, `c` clear, `f` subject
+  filter, `j` `k` or `[` `]` step, `e` open in the Explorer, `Esc` close.
 - Dashboard: the States page shows an engine strip (health and lag, definitions in use, memory, errors since start) and a
   status pill per state (active, cleared, backfilling, disabled); the create button is now "New state".
 
