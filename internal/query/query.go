@@ -52,8 +52,10 @@ type Request struct {
 	Stream    string
 	Subjects  []string // filters; empty means everything in the stream
 	Dir       Direction
-	StartSeq  uint64    // forward: first sequence to read; backward: last sequence to read (inclusive)
-	StartTime time.Time // forward only, alternative to StartSeq
+	StartSeq  uint64    // forward: first sequence to read; backward: the newest sequence to read, inclusive (the scan goes down from it)
+	StartTime time.Time // stream time, inclusive: forward, the first event to read (exclusive with StartSeq); backward, the oldest event wanted
+	EndTime   time.Time // stream time, inclusive: nothing newer is read, in either direction
+	EndSeq    uint64    // sequence, inclusive: nothing newer is read, in either direction
 	Limit     int
 	Type      string            // exact ce-type, or UntypedType
 	Headers   map[string]string // exact header values
@@ -72,6 +74,10 @@ type Message struct {
 	Headers map[string][]string `json:"headers"`
 	Data    []byte              `json:"data"`
 	Size    int                 `json:"size"`
+	// Undecodable marks a placeholder for an event whose stored header block cannot be parsed, so it cannot be read
+	// through direct get. It carries the sequence, stored time and subject only (no headers or payload); Reason says why.
+	Undecodable bool   `json:"undecodable,omitempty"`
+	Reason      string `json:"reason,omitempty"`
 }
 
 // Result is a page.
@@ -84,6 +90,9 @@ type Result struct {
 	Reason       string    `json:"reason,omitempty"` // msgs | bytes | time when Partial
 	FirstSeq     uint64    `json:"first_seq"`
 	LastSeq      uint64    `json:"last_seq"`
+	// ScannedSeq is the last sequence the scan covered, in scan direction (the highest one going forward, the lowest
+	// going backward); 0 when nothing was scanned. With a partial page it shows how far the scan got.
+	ScannedSeq uint64 `json:"scanned_seq"`
 }
 
 // Errors.
@@ -123,8 +132,14 @@ func (r *Request) normalize() error {
 	if r.Limit > MaxLimit {
 		r.Limit = MaxLimit
 	}
-	if !r.StartTime.IsZero() && (r.StartSeq != 0 || r.Dir == Backward) {
-		return fmt.Errorf("%w: start time is forward-only and exclusive with start sequence", ErrRequest)
+	if !r.StartTime.IsZero() && r.StartSeq != 0 && r.Dir == Forward {
+		return fmt.Errorf("%w: start time and start sequence are exclusive going forward", ErrRequest)
+	}
+	if !r.StartTime.IsZero() && !r.EndTime.IsZero() && r.StartTime.After(r.EndTime) {
+		return fmt.Errorf("%w: start time is after end time", ErrRequest)
+	}
+	if r.Dir == Forward && r.StartSeq != 0 && r.EndSeq != 0 && r.StartSeq > r.EndSeq {
+		return fmt.Errorf("%w: start sequence is after end sequence", ErrRequest)
 	}
 	if (r.JSONPath == "") != (r.JSONValue == "") {
 		return fmt.Errorf("%w: json path and value go together", ErrRequest)
@@ -137,12 +152,84 @@ func (r *Request) normalize() error {
 	return nil
 }
 
+// Validate reports whether the request is well formed, as Run would, without reading anything.
+func (r Request) Validate() error { return r.normalize() }
+
 type run struct {
 	e       *Engine
 	r       *Request
 	res     *Result
 	started time.Time
 	ctx     context.Context
+	// floor and ceil bound the sequences the run reads (inclusive): the stream's first and last, narrowed by the time
+	// and sequence bounds of the request.
+	floor, ceil uint64
+	hitCeil     bool
+	minSeen     uint64
+	maxSeen     uint64
+}
+
+// seqAtOrAfter is the sequence of the first message stored at or after t; ok is false when every message is older.
+func (e *Engine) seqAtOrAfter(ctx context.Context, stream string, t time.Time) (seq uint64, ok bool, err error) {
+	msgs, err := jetstreamext.GetBatch(ctx, e.js, stream, 1, jetstreamext.GetBatchStartTime(t))
+	if err != nil {
+		return 0, false, err
+	}
+	for m, err := range msgs {
+		if errors.Is(err, jetstreamext.ErrNoMessages) {
+			return 0, false, nil
+		}
+		if err != nil && errors.Is(WrapReadErr(err), ErrUndecodable) {
+			// The message at the bound has an unparsable header block; its stored time and sequence are still known.
+			seq, _, _, rerr := e.rawTimeAtOrAfter(ctx, stream, t)
+			if errors.Is(rerr, errNoMessage) {
+				return 0, false, nil
+			}
+			return seq, rerr == nil, rerr
+		}
+		if err != nil {
+			return 0, false, err
+		}
+		return StoredSequence(m.Sequence, m.Header), true, nil
+	}
+	return 0, false, nil
+}
+
+// bounds narrows [FirstSeq, LastSeq] by the request's time and sequence bounds. Times are resolved to sequences with
+// one direct get each, which is exact because stream time grows with the sequence. It reports false when nothing in
+// the stream can match.
+func (x *run) bounds(st jetstream.StreamState) (bool, error) {
+	x.floor, x.ceil = st.FirstSeq, st.LastSeq
+	if x.r.EndSeq != 0 {
+		x.ceil = min(x.ceil, x.r.EndSeq)
+	}
+	if !x.r.EndTime.IsZero() {
+		seq, ok, err := x.e.seqAtOrAfter(x.ctx, x.r.Stream, x.r.EndTime.Add(time.Nanosecond))
+		if err != nil {
+			return false, err
+		}
+		if ok {
+			x.ceil = min(x.ceil, seq-1)
+		}
+	}
+	if x.r.Dir == Backward && !x.r.StartTime.IsZero() {
+		seq, ok, err := x.e.seqAtOrAfter(x.ctx, x.r.Stream, x.r.StartTime)
+		if err != nil {
+			return false, err
+		}
+		if !ok {
+			return false, nil
+		}
+		x.floor = max(x.floor, seq)
+	}
+	return x.floor <= x.ceil, nil
+}
+
+func (x *run) saw(seq uint64) {
+	x.maxSeen = max(x.maxSeen, seq)
+	if x.minSeen == 0 || seq < x.minSeen {
+		x.minSeen = seq
+	}
 }
 
 func (x *run) exhausted() bool {
@@ -231,16 +318,27 @@ func MessageSize(subject string, h nats.Header, data []byte) int {
 func (x *run) consider(stream string, seq uint64, subject string, t time.Time, h nats.Header, data []byte) {
 	StripReadHeaders(h)
 	x.res.Scanned++
+	x.saw(seq)
 	size := MessageSize(subject, h, data)
 	x.res.ScannedBytes += int64(size)
-	if !matchesAny(x.r.Subjects, subject) || !x.r.matches(h, data) {
+	if !matchesAny(x.r.Subjects, subject) || !x.r.Matches(h, data) {
 		return
 	}
 	x.res.Messages = append(x.res.Messages, Message{Stream: stream, Seq: seq, Subject: subject, Time: t.UTC(),
 		Headers: h, Data: data, Size: size})
 }
 
-func (r *Request) matches(h nats.Header, data []byte) bool {
+// ValidateFilters checks the content filters (type, headers, payload) a live tail shares with the Explorer.
+func (r *Request) ValidateFilters() error {
+	if (r.JSONPath == "") != (r.JSONValue == "") {
+		return fmt.Errorf("%w: json path and value go together", ErrRequest)
+	}
+	return nil
+}
+
+// Matches reports whether an event's headers and payload pass the type, header and payload filters (subjects are
+// matched elsewhere).
+func (r *Request) Matches(h nats.Header, data []byte) bool {
 	if r.Type != "" {
 		t := h.Get("ce-type")
 		if r.Type == UntypedType {
@@ -329,13 +427,19 @@ func (e *Engine) Run(ctx context.Context, r Request) (*Result, error) {
 		if err != nil {
 			return nil, err
 		}
-		r.StartSeq, r.StartTime = c.Seq, time.Time{}
+		r.StartSeq = c.Seq
+		if r.Dir == Forward {
+			r.StartTime = time.Time{}
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, e.budget.MaxTime+time.Second)
 	defer cancel()
 	x := &run{e: e, r: &r, res: res, started: time.Now(), ctx: ctx}
 	if st.Msgs == 0 {
 		return res, nil
+	}
+	if ok, err := x.bounds(st); err != nil || !ok {
+		return res, err
 	}
 	var next uint64
 	if r.Dir == Forward {
@@ -345,6 +449,16 @@ func (e *Engine) Run(ctx context.Context, r Request) (*Result, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	switch {
+	case next != 0 && r.Dir == Forward:
+		res.ScannedSeq = next - 1
+	case next != 0:
+		res.ScannedSeq = next + 1
+	case r.Dir == Forward:
+		res.ScannedSeq = x.maxSeen
+	default:
+		res.ScannedSeq = x.minSeen
 	}
 	if next != 0 {
 		res.Next = encodeCursor(cursor{Stream: r.Stream, Dir: r.Dir, Seq: next, Hash: filterHash(&r)})
@@ -361,21 +475,23 @@ func (x *run) forward(st jetstream.StreamState) (uint64, error) {
 	if seq == 0 && x.r.StartTime.IsZero() {
 		seq = st.FirstSeq
 	}
-	if seq > st.LastSeq {
+	if seq == 0 {
+		// Resolve the start time to a sequence first: the message at the bound may be one whose headers cannot be read.
+		s, ok, err := x.e.seqAtOrAfter(x.ctx, x.r.Stream, x.r.StartTime)
+		if err != nil || !ok {
+			return 0, err
+		}
+		seq = max(s, x.floor)
+	}
+	if seq > x.ceil {
 		return 0, nil
 	}
-	useTime := seq == 0
 	for len(x.res.Messages) < x.r.Limit {
 		if x.exhausted() {
 			return seq, nil
 		}
 		opts := []jetstreamext.GetBatchOpt{}
-		if useTime {
-			opts = append(opts, jetstreamext.GetBatchStartTime(x.r.StartTime))
-			useTime = false
-		} else {
-			opts = append(opts, jetstreamext.GetBatchSeq(seq))
-		}
+		opts = append(opts, jetstreamext.GetBatchSeq(seq))
 		if len(x.r.Subjects) == 1 {
 			opts = append(opts, jetstreamext.GetBatchSubject(x.r.Subjects[0]))
 		}
@@ -384,48 +500,159 @@ func (x *run) forward(st jetstream.StreamState) (uint64, error) {
 		if err != nil {
 			return 0, err
 		}
-		n, last, err := x.drain(msgs, func() bool { return len(x.res.Messages) >= x.r.Limit })
+		n, last, cut, err := x.drain(msgs, seq, func() bool { return len(x.res.Messages) >= x.r.Limit })
 		if err != nil {
 			return 0, err
 		}
-		if n == 0 {
+		if n == 0 || x.hitCeil {
 			return 0, nil
 		}
 		seq = last + 1
 		if len(x.res.Messages) >= x.r.Limit {
-			if seq > st.LastSeq {
+			if seq > x.ceil {
 				return 0, nil
 			}
 			return seq, nil
 		}
-		if n < batch || last >= st.LastSeq {
+		if (n < batch && !cut) || last >= x.ceil {
 			return 0, nil
 		}
 	}
 	return seq, nil
 }
 
-// drain consumes a GetBatch iterator, stopping early when stop() is true. It returns how many messages were read and
-// the last sequence read.
-func (x *run) drain(msgs iter.Seq2[*jetstream.RawStreamMsg, error], stop func() bool) (int, uint64, error) {
-	n := 0
-	var last uint64
+// drain consumes a GetBatch iterator that started at from, stopping early when stop() is true. It returns how many
+// messages were read and the last sequence read. cut reports that the batch ended at a message that could not be
+// decoded: that message is counted (and listed as a placeholder when it passes the filters) and the caller continues
+// after last.
+func (x *run) drain(msgs iter.Seq2[*jetstream.RawStreamMsg, error], from uint64, stop func() bool) (n int, last uint64, cut bool, err error) {
 	for m, err := range msgs {
 		if errors.Is(err, jetstreamext.ErrNoMessages) {
 			break
 		}
+		if errors.Is(err, jetstreamext.ErrInvalidResponse) {
+			seq, ok, perr := x.skipUndecodable(max(from, last+1, x.floor))
+			if perr != nil || !ok {
+				return n, last, false, err
+			}
+			if seq > x.ceil {
+				x.hitCeil = true
+				break
+			}
+			return n + 1, seq, true, nil
+		}
 		if err != nil {
-			return n, last, err
+			return n, last, false, err
+		}
+		subject, seq, t := StoredMeta(m)
+		if seq > x.ceil {
+			x.hitCeil = true
+			break
 		}
 		n++
-		subject, seq, t := StoredMeta(m)
 		last = seq
 		x.consider(x.r.Stream, seq, subject, t, m.Header, m.Data)
 		if stop() {
 			break
 		}
 	}
-	return n, last, nil
+	return n, last, false, nil
+}
+
+// ErrUndecodable is returned when a single event cannot be read because its stored header block is malformed.
+var ErrUndecodable = errors.New("the event's stored header block is malformed, so it cannot be read")
+
+// WrapReadErr turns the error a direct get of one message gives for an unparsable header block into ErrUndecodable.
+// Other errors pass through.
+func WrapReadErr(err error) error {
+	if err != nil && (errors.Is(err, jetstreamext.ErrInvalidResponse) || strings.Contains(err.Error(), "response should have headers")) {
+		return ErrUndecodable
+	}
+	return err
+}
+
+// ReasonUndecodable is the Reason of a placeholder for an event whose stored header block cannot be parsed.
+const ReasonUndecodable = "malformed header block"
+
+// rawGet reads the first message stored at or after from that matches subject (a filter, or ">" for any) through the
+// stream's message API instead of direct get: its reply is JSON, so it works for a message whose header block the
+// NATS client cannot parse. It returns the message's sequence, stored subject and time.
+func (e *Engine) rawGet(ctx context.Context, stream string, from uint64, subject string) (uint64, string, time.Time, error) {
+	if subject == "" {
+		subject = ">"
+	}
+	return e.rawGetReq(ctx, stream, map[string]any{"seq": from, "next_by_subj": subject})
+}
+
+// errNoMessage is returned by rawGetReq when nothing is stored at or after the requested point.
+var errNoMessage = errors.New("no message")
+
+// rawTimeAtOrAfter is rawGet for the first message stored at or after t. It reads only the stored time, subject and
+// sequence, so it works for a message whose header block cannot be parsed.
+func (e *Engine) rawTimeAtOrAfter(ctx context.Context, stream string, t time.Time) (uint64, string, time.Time, error) {
+	return e.rawGetReq(ctx, stream, map[string]any{"start_time": t.UTC()})
+}
+
+func (e *Engine) rawGetReq(ctx context.Context, stream string, body map[string]any) (uint64, string, time.Time, error) {
+	req, _ := json.Marshal(body)
+	prefix := "$JS.API."
+	if o := e.js.Options(); o.APIPrefix != "" {
+		prefix = strings.TrimSuffix(o.APIPrefix, ".") + "."
+	} else if o.Domain != "" {
+		prefix = "$JS." + o.Domain + "."
+	}
+	reply, err := e.js.Conn().RequestWithContext(ctx, prefix+"STREAM.MSG.GET."+stream, req)
+	if err != nil {
+		return 0, "", time.Time{}, err
+	}
+	var resp struct {
+		Error *struct {
+			Code        int    `json:"code"`
+			Description string `json:"description"`
+		} `json:"error"`
+		Message *struct {
+			Subject string    `json:"subject"`
+			Seq     uint64    `json:"seq"`
+			Time    time.Time `json:"time"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal(reply.Data, &resp); err != nil {
+		return 0, "", time.Time{}, err
+	}
+	if resp.Error != nil && resp.Error.Code == 404 {
+		return 0, "", time.Time{}, errNoMessage
+	}
+	if resp.Error != nil || resp.Message == nil {
+		return 0, "", time.Time{}, errors.New("message lookup failed")
+	}
+	return resp.Message.Seq, resp.Message.Subject, resp.Message.Time, nil
+}
+
+// skipUndecodable finds the message a direct-get batch stopped at (the first one at or after from that matches the
+// request's subject filter), records it as a placeholder when it passes the filters, and returns its sequence. ok is
+// false when it cannot be found, and the original error then stands.
+func (x *run) skipUndecodable(from uint64) (seq uint64, ok bool, err error) {
+	filter := ""
+	if len(x.r.Subjects) == 1 {
+		filter = x.r.Subjects[0]
+	}
+	seq, subject, t, err := x.e.rawGet(x.ctx, x.r.Stream, from, filter)
+	if err != nil {
+		return 0, false, err
+	}
+	if seq < from || (x.r.Dir == Forward && !x.r.StartTime.IsZero() && t.Before(x.r.StartTime)) {
+		return 0, false, nil // not the message the batch stopped at
+	}
+	x.res.Scanned++
+	x.saw(seq)
+	x.res.ScannedBytes += int64(len(subject))
+	// A placeholder has no headers or payload to test, so it only stands in for events when no content filter is set.
+	r := x.r
+	if seq <= x.ceil && matchesAny(r.Subjects, subject) && r.Type == "" && len(r.Headers) == 0 && r.Contains == "" && r.JSONPath == "" {
+		x.res.Messages = append(x.res.Messages, Message{Stream: r.Stream, Seq: seq, Subject: subject, Time: t.UTC(),
+			Size: len(subject), Undecodable: true, Reason: ReasonUndecodable})
+	}
+	return seq, true, nil
 }
 
 func (x *run) forwardConsumer(st jetstream.StreamState) (uint64, error) {
@@ -457,17 +684,21 @@ func (x *run) forwardConsumer(st jetstream.StreamState) (uint64, error) {
 			if err != nil {
 				continue
 			}
+			if md.Sequence.Stream > x.ceil {
+				x.hitCeil = true
+				continue
+			}
 			last, pending = md.Sequence.Stream, md.NumPending
 			x.consider(x.r.Stream, last, m.Subject(), md.Timestamp, m.Headers(), m.Data())
 		}
 		if batch.Error() != nil && !errors.Is(batch.Error(), nats.ErrTimeout) {
 			return 0, batch.Error()
 		}
-		if got == 0 || pending == 0 {
+		if got == 0 || pending == 0 || x.hitCeil {
 			return 0, nil
 		}
 	}
-	if last == 0 || last >= st.LastSeq {
+	if last == 0 || last >= x.ceil {
 		return 0, nil
 	}
 	return last + 1, nil
@@ -476,15 +707,15 @@ func (x *run) forwardConsumer(st jetstream.StreamState) (uint64, error) {
 // backward walks windows of sequences from the top down and returns matches newest first.
 func (x *run) backward(st jetstream.StreamState) (uint64, error) {
 	hi := x.r.StartSeq
-	if hi == 0 || hi > st.LastSeq {
-		hi = st.LastSeq
+	if hi == 0 || hi > x.ceil {
+		hi = x.ceil
 	}
-	for hi >= st.FirstSeq && len(x.res.Messages) < x.r.Limit {
+	for hi >= x.floor && len(x.res.Messages) < x.r.Limit {
 		if x.exhausted() {
 			return hi, nil
 		}
-		lo := st.FirstSeq
-		if hi >= st.FirstSeq+window {
+		lo := x.floor
+		if hi >= x.floor+window {
 			lo = hi - window + 1
 		}
 		var page []Message
@@ -494,22 +725,37 @@ func (x *run) backward(st jetstream.StreamState) (uint64, error) {
 		if len(x.r.Subjects) == 1 {
 			opts = append(opts, jetstreamext.GetBatchSubject(x.r.Subjects[0]))
 		}
-		msgs, err := jetstreamext.GetBatch(x.ctx, x.e.js, x.r.Stream, int(hi-lo+1), opts...) //nolint:gosec // hi-lo < window
-		if err != nil {
-			return 0, err
-		}
-		for m, err := range msgs {
-			if errors.Is(err, jetstreamext.ErrNoMessages) {
-				break
-			}
+		// A message that cannot be decoded ends its batch; it is listed as a placeholder and the read goes on after it.
+		read := lo - 1 // the last sequence read in this window
+		for cur := lo; cur <= hi; {
+			opts[0] = jetstreamext.GetBatchSeq(cur)
+			msgs, err := jetstreamext.GetBatch(x.ctx, x.e.js, x.r.Stream, int(hi-cur+1), opts...) //nolint:gosec // hi-cur < window
 			if err != nil {
 				return 0, err
 			}
-			subject, seq, t := StoredMeta(m)
-			if seq > hi {
-				break // a sparse subject filter can jump past the window
+			cur = hi + 1
+			for m, err := range msgs {
+				if errors.Is(err, jetstreamext.ErrNoMessages) {
+					break
+				}
+				if errors.Is(err, jetstreamext.ErrInvalidResponse) {
+					seq, ok, perr := x.skipUndecodable(max(lo, read+1))
+					if perr != nil || !ok || seq > hi {
+						return 0, err
+					}
+					read, cur = seq, seq+1 // the next skip must start after this one
+					break
+				}
+				if err != nil {
+					return 0, err
+				}
+				subject, seq, t := StoredMeta(m)
+				if seq > hi {
+					break // a sparse subject filter can jump past the window
+				}
+				read = seq
+				x.consider(x.r.Stream, seq, subject, t, m.Header, m.Data)
 			}
-			x.consider(x.r.Stream, seq, subject, t, m.Header, m.Data)
 		}
 		page = x.res.Messages
 		x.res.Messages = saved
@@ -520,19 +766,19 @@ func (x *run) backward(st jetstream.StreamState) (uint64, error) {
 			}
 			x.res.Messages = append(x.res.Messages, page[i])
 		}
-		if lo == st.FirstSeq {
+		if lo == x.floor {
 			return 0, nil
 		}
 		hi = lo - 1
 	}
 	if len(x.res.Messages) == x.r.Limit {
 		oldest := x.res.Messages[len(x.res.Messages)-1].Seq
-		if oldest <= st.FirstSeq {
+		if oldest <= x.floor {
 			return 0, nil
 		}
 		return oldest - 1, nil
 	}
-	if hi < st.FirstSeq {
+	if hi < x.floor {
 		return 0, nil
 	}
 	return hi, nil

@@ -76,6 +76,17 @@ func TestWebhooksAPI(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("no delivery")
 	}
+	// The receiver answers before the delivery is logged: wait for that row so the test send below logs after it.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, out := do(t, "GET", base+"/hooks/outbound/"+ob.Hook.ID+"/deliveries", "", nil); strings.Contains(out, `"outcome":"delivered"`) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the delivery was never logged")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	if resp, out := do(t, "POST", base+"/hooks/outbound/"+ob.Hook.ID+"/test", `{}`, csrfH); resp.StatusCode != http.StatusOK || !strings.Contains(out, `"outcome":"test"`) {
 		t.Fatalf("test send: %d %s", resp.StatusCode, out)
 	}

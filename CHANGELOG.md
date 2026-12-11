@@ -5,6 +5,209 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-11
+
+### Known limitations
+
+- No external review: nobody other than the author has reviewed the code, the key handling or the backup format.
+- The reference deployment is not yet verified on a real VM behind Cloudflare (firewall, ban enforcement, IPv6 client
+  addresses and host roles were tested in containers only).
+- The sizing spike (about 10 GB of events, 5,000 subjects) has not been run, so the memory budget and the
+  subject-cardinality guideline are provisional.
+- Webhook verifiers are tested against documented vectors, not live GitHub or Stripe deliveries; single sign-on is
+  tested against an in-process identity provider, not a live one such as Keycloak or Entra ID.
+- The MCP server is tested against in-process clients, not live Claude or ChatGPT connections, and state actions are
+  not verified against live Telegram or Discord notifiers.
+- A `subscribe` grant can pull from another client's consumer on the same stream if it knows the consumer's name.
+- `EVENTS` cannot be shrunk from Pulse: a lower `PULSE_EVENTS_MAX_BYTES` is ignored with a warning.
+- Exactly-once delivery beyond JetStream's two-minute de-duplication window is not provided, and shared-secret webhooks
+  have no replay protection.
+- No visual regression tests for the dashboard; browser tests run in Chromium only.
+- States are read from `EVENTS` only (one ordered consumer, no user streams), a state cannot read another state's
+  value, and a decay tick does not re-run `set` or `clear`. The SSE watch, a NATS read path with SDK helpers and `pulse
+  state get` in the CLI are not in this release.
+- The prod-profile refusals do not yet cover every unsafe combination, and the refusal to put the database on a network filesystem is implemented but untested.
+- The Terraform provider's `pulse_state_action` resource and MCP tool allowlists arrive with the provider's own release.
+
+### Security
+
+- Changes that widen access, so review them before you enable the features: the MCP server with its OAuth 2.1 flow and
+  new credential types (ADR-0049, ADR-0050); `publish_event`, the first MCP tool that publishes, behind the
+  `events:publish` scope and a `publish` grant; the `webhooks.replay` permission for replaying stored events to a
+  webhook (ADR-0053); state actions, which send state values to outbound webhooks and alert notifiers (ADR-0054);
+  and a `blobs` grant that may now delete consumers. The MCP server is off by default.
+- Hardening: corrupt or stale MCP tool allowlists fail closed, deleted MCP apps are remembered so their tokens stay
+  refused, client account updates that shrink the account are always applied, and the state-read grant check no longer depends on whether the state exists.
+
+### Added
+
+- `pulse sub --until <time|duration>`: stop the subscription (exit 0) once events pass that stored time, inclusive, for replay
+  windows. It takes the same forms as `--since` (a duration counts back from now) and works with `--since`, `--seq` and `--new`;
+  once the local clock is past the time, it ends when the server has nothing left to deliver (not on a quiet period), and fails after 2 minutes without progress. A date-only value is local midnight. `--since` after `--until`, `--new` with a past `--until`, and `--durable` are errors. SDK: `pulse.Event.Pending` (JetStream NumPending) and `Subscription.Pending(ctx)`, the number of matching events the subscription has not finished with (still to be delivered, or delivered but not yet handled or dropped), counted in consumer sequences so other subjects and a start past the end never hold it up.
+
+- State actions: call an outbound webhook or send an alert when a state is set, cleared or changes, or has held its value
+  for a while, with an optional condition, a cooldown and a switch to leave the value out. Firings are queued in the same
+  transaction as the change, so a crash or restart neither loses nor repeats one; backfills, and changes more than 5 minutes
+  old when processed, never fire. Webhook actions use the hook's signing, destination checks, retries and delivery log
+  (`Pulse-Event-Id` for de-duplication); alert actions use the alert history and notifiers, and resolve when the state next
+  changes. Admin API `/states/{id}/actions`, metric `pulse_state_actions_total`, database migration 0018. See ADR-0054.
+- State history: `GET /states/{id}/history` and a timeline on the state's page list its past values from its change events,
+  with a time range and paging.
+- Dashboard: the state drawer has Overview, History and Actions tabs. Actions show a dropped counter and mark an action
+  whose hook was deleted.
+- Explorer saved views are kept in pulsed, per user (`/explorer/views`: list, save, rename, replace, delete; at most 50
+  per user), so they follow you across browsers; views kept in the browser by earlier versions can be imported once. See
+  ADR-0052.
+- Explorer export streams from the server (`GET /events/export`, NDJSON or CSV) for the applied filters instead of the loaded rows,
+  within the Explorer's read budgets and hard caps (10,000 events by default, at most 50,000; 1,000,000 scanned messages, 64 MiB,
+  60 s). A stopped export ends with a marker line and the dashboard says why and where to continue. CSV cells that could run as
+  spreadsheet formulas are quoted. A client that stops reading is dropped by a per-write deadline and frees its export slot. Every export is audited
+  (`events.export`).
+- Replay stored events to an outbound webhook (`POST /hooks/outbound/{id}/replays`; Webhooks page and Explorer, administrators
+  only through the new `webhooks.replay` permission): filters and time range, oldest first, through the normal delivery path
+  (signature, SSRF guard, delivery log), marked with `Pulse-Replay` headers and a `replay_job` in the log, capped (10,000
+  events), rate limited (50 a second), cancellable, with visible progress and audit entries. See ADR-0053.
+
+- MCP server (`PULSE_MCP`, off by default): AI apps read events and states over the Model Context Protocol at
+  `/api/v1/mcp` on the public listener, with the same grant checks as the HTTP API. HTTP tokens work as bearer tokens;
+  with `PULSE_MCP_OAUTH`, remote apps such as Claude and ChatGPT connect with OAuth 2.1 (metadata, dynamic registration,
+  PKCE, refresh rotation, revocation) after an operator approves them on a consent page with the grants they may use.
+  Twelve tools: `whoami`, `system_info`, `search_events` (time range, type, text and JSON filters, newest first, paged),
+  `get_event`, `read_events`, `publish_event`, `list_states`, `read_state` (optionally with the signed latest change and its
+  verification), `list_streams`, `stream_stats`, `list_alerts` and `alert_history`, plus three read-only resources. Each runs the
+  HTTP API's grant checks; pages hold at most 50 events of at most 1 KiB of payload; every call is audited (`mcp.call`) and
+  counted (`pulse_mcp_tool_calls_total`). Publishing needs the new `events:publish` scope and a `publish` grant the operator types
+  at consent. See the "AI apps (MCP)" guide and ADR-0049 and ADR-0050.
+- Dashboard: an MCP apps page (connection snippets, the tools and the grant each needs, OAuth status, connected apps with
+  disconnect and delete) and the consent page for apps connecting with OAuth.
+- MCP tool allowlists: an operator can limit an OAuth app or an HTTP token to some MCP tools, on the MCP apps page
+  (**Limit tools**) or, for an app, on the consent page. Tools outside the list are hidden from `tools/list` and refused on
+  every call (audited as denied); the grants still apply to the tools that are allowed. The default stays every tool.
+  Admin API: `PUT /mcp/apps/{id}/tools`, `PUT /mcp/tokens/{id}/tools`, `tools` on `/mcp/requests/approve`; `/mcp/apps` also
+  lists the tools, prompts and active HTTP tokens. See ADR-0055.
+- MCP prompts: `summarize_events`, `state_changes_today` and `explain_alert`, offered only to apps that may use the tools
+  they need, rate limited and audited like tool calls.
+- Python and TypeScript SDKs verify state change signatures, as the Go SDK does: subscriptions on `evt.pulse.state.>` drop and
+  report events that fail (`state_keys`/`stateKeys`, `state_keys_func`/`stateKeysFunc`, opt-out `unverified_state_changes`/
+  `unverifiedStateChanges`), with `verify_state_change`/`verifyStateChange` and `fetch_state_keys`/`fetchStateKeys` for direct use.
+  The Python package now depends on PyNaCl.
+- Conformance vectors for the state signature (`sdk/conformance/statesig.json`): fixed test keys, valid messages and negative
+  cases (wrong subject, ID or body, unknown key, malformed or duplicate headers, mismatched `Nats-Subject`). The Go, Python and
+  TypeScript tests all read them, so a plain NATS client can check its own verifier against them.
+- Python and TypeScript SDKs: `respond` serves request/reply (needs a `reply` grant). `make test-sdk-interop` now covers
+  request/reply and state change verification from Python and TypeScript, against a Go requester and responder, under the
+  ADR-0044 reply grants.
+- Admin API: `/mcp/apps`, `/mcp/requests` (get, approve, deny), `/mcp/connections/{id}/revoke`, `DELETE /mcp/apps/{id}`.
+- Admin API: `GET /states/engine` reports the States engine's health (lag, progress, evaluation, error and abort counters
+  since start, memory) from what the `pulse_state_*` metrics already measure.
+- Admin API: `GET /system/info` `server` also reports TLS settings, the connection limit, routes, leaf nodes, the cluster and
+  leaf listeners and the JetStream domain.
+- Explorer API: `end_time` and `to_seq` bound a query by stream time or sequence in both directions, `start_time` now also works
+  newest first (as the oldest event wanted), and pages report `scanned_seq`, the last sequence the scan covered. A start after the
+  end answers 422. Times are stream time, not `ce-time`.
+- Public API: `GET /events` takes `until` (stream time, inclusive).
+- Live tail (admin): `type`, `header`, `contains` and `json_path`/`json_value` filters with the Explorer's semantics, and a
+  `from_seq` parameter to replay from a sequence before going live.
+
+### Changed
+
+- Built with Go 1.27.5; `golang.org/x/net` and the other `golang.org/x/` modules are refreshed.
+- Docs: the README and the website cover States and AI apps (MCP): feature entries, a refreshed screenshot table (Overview,
+  Live tail, States, the MCP apps page and the consent page among them), and a dashboard guide section for the MCP apps
+  page and the consent page. The screenshots were regenerated for the current dashboard (the MCP apps entry in the
+  sidebar, the MCP settings) and the screenshot stack now runs with MCP and OAuth on.
+- Docs site tooling: vite and esbuild are pinned to patched versions through a pnpm override (vite 6.4.6, esbuild 0.25.12),
+  which closes the nine Dependabot alerts in `site/pnpm-lock.yaml`. The site content is unchanged.
+- Python and TypeScript SDKs: a subscription to events under `evt.pulse.state.>` (or `evt.>`) now verifies each state change
+  signature before yielding it. An existing subscriber that has no state keys stops receiving those events (a single
+  `StateKeysMissing` error is reported through `on_error`/`onError`) until it passes `state_keys`/`stateKeys` or
+  `state_keys_func`/`stateKeysFunc`, or opts out with `unverified_state_changes`/`unverifiedStateChanges`. Python now depends on
+  `pynacl>=1.5,<2`.
+- MCP OAuth (security review of the first release, ADR-0050): a known OAuth token that has expired or been replaced by a
+  refresh answers 401 without feeding the ban detector (only values that are no token do), and the previous access token
+  works for 60 seconds after a refresh; the registration, authorization, token and revoke limits count IPv6 callers by /64
+  and a refused request never spends the shared ceiling; an app has at most 20 open authorization requests and expired ones
+  are deleted when a new one is stored; a refresh needs `client_id` and may not name a scope other than the connection's.
+- `PULSE_MCP_OAUTH_REGISTRATION=false` now stops only new registrations: apps that are already connected keep working
+  (before, it also stopped their tokens).
+- Dashboard: new design tokens for light and dark (indigo accent, four status tones, 12/13/14/16/20 px type, 28 px action
+  icons, sentence-case badges and table headers, focus ring), checked by a contrast test; a refreshed sidebar and header with a
+  firing-alert count on the Alerts entry, an icon on every page header, and shared empty-state and card-heading components.
+- Dashboard: helper text now sits under its input (label, input, description, error) in every form, and monospace
+  fields no longer make their label monospace.
+- Dashboard: every status badge, alert and button uses one of four status tones through `statusColor()` instead of
+  per-page hues.
+- Dashboard: Settings is split into Preferences (this browser), Server configuration (read-only) and Single sign-on;
+  the server configuration moved to `/settings?tab=server`. The drawer-or-route rule is recorded in ADR-0047.
+- Dashboard: the Overview opens with a health strip (NATS, JetStream, States engine, backups, certificates, alerts), a stream
+  picker and a range control kept in the URL (`?stream=&range=`), KPIs with the change against the previous period, a streams
+  table with fill bars, NATS server and storage cards (TLS, mode, leaf nodes and routes, connections, slow consumers,
+  JetStream errors) and a needs-attention list built from firing alerts, state errors, failed webhooks and active bans. Cards
+  for pages a user may not read are left out.
+- Dashboard: the Explorer is redesigned. A shared filter bar (Field wrapper, labelled Order control) takes a range picker with a
+  start and an end, either of them optional, for both newest-first and oldest-first reads (`start_time`, `end_time`, `to_seq`
+  in the URL); the Audit filters and the Alerts history use the same range picker. A scan strip shows the last scanned
+  sequence, the share of the stream scanned, the matches, the browser-timed seconds, **Continue scan** and **Scan to end**, and a
+  partial scan with no match yet reads "No match yet", never "No events match". The table is an ARIA grid with keyboard
+  navigation, a compact or comfortable density, a row-actions menu and a client-side NDJSON export of the loaded rows. The
+  detail opens in a docked pane (JSON / Text / Hex payload, previous and next, copy as curl with a placeholder token, JSON,
+  payload, replay command or link, and filter by a value); the focused event is the `focus` URL parameter. Filters can be saved
+  as views in the browser's storage. Shortcuts: `f` subject filter, `j` `k` or `[` `]` step, `Esc` close.
+- Dashboard: Live tail is redesigned on the shared filter bar (stream, subjects, type, headers, payload contains, JSON path and
+  value; the filters are kept in the URL and a change applies by itself while the tail runs). **Pause** now buffers: events keep
+  arriving, a counter shows "N new", and Resume shows every one of them (before, a paused tail dropped them). The list also
+  freezes while the pointer is over it. Events sampled out by the 200/s limit show as gap rows and in a sampling meter; the
+  connection chip reads live, connecting, reconnecting (the browser resumes by itself after the last event it got), stopped or
+  failed, and after a stop or a failure **Fill the gap** replays stored events from the last sequence seen (`from_seq`) and
+  skips repeats. A row opens in the Explorer at its sequence (`focus` and a `to_seq` just above it, with the same filters).
+  Filters can be saved as views in the browser's storage. Shortcuts: `p` pause, `s` start or stop, `c` clear, `f` subject
+  filter, `j` `k` or `[` `]` step, `e` open in the Explorer, `Esc` close.
+- Dashboard: the States page shows an engine strip (health and lag, definitions in use, memory, errors since start) and a
+  status pill per state (active, cleared, backfilling, disabled); the create button is now "New state".
+- Docs: the dashboard guide and every screenshot in `site/public/screenshots` show the v0.2.0 interface (placeholder data),
+  including the Overview, Explorer, Live tail, States and the three Settings tabs, with the keyboard shortcuts.
+- Dashboard (States): a state grant on a token is checked against the state name grammar as you type; the "wide" badge
+  marks every filter that matches events of every domain (`evt.*.…`), not only `evt.>`; a dry run's result is marked
+  stale once the definition is edited after it; a list with more than one page loaded (a search) refreshes once a minute
+  instead of every 10 seconds.
+- Docs: the States guide lists the expression builtins (allowed, changed from expr-lang, Pulse-only and disabled),
+  checked against the code by a test, and says that change announcements go out once per commit batch with the latest
+  value.
+
+### Fixed
+
+- `pulsed banagent` no longer logs a WARN when pulsed is still starting: failed polls of the ban feed before the first
+  success (for up to 30 seconds) log at INFO. A feed that is lost after it has worked, or that stays down past that,
+  still warns.
+- MCP: an allowlist that names no tools is now reported as `[]` by the admin API (apps, pending requests, tokens, and `mcp_tools` of an HTTP token) instead of being left out, which read as "every tool". The access check already allowed no tools; only the report was wrong.
+- MCP consent: approving a consent page no longer puts back a tool list that an operator narrowed after the page was opened;
+  the page sends its tools only when the operator changed them there. A stored tool list that is corrupt (a JSON `null`)
+  now allows no tools instead of every tool.
+- MCP: deleting an app no longer makes its old tokens look like guessed ones. The tokens are remembered (as hashes) until a
+  day after they would have expired, so a deleted app that keeps calling gets 401 `invalid_token` without feeding the ban
+  detector.
+- Client account updates that shrink the account (for example after a revocation) are always applied, even when the
+  account is over the size limit, so the sync no longer fails on the size guard in that state.
+- The Explorer, the replay API and the dashboard no longer fail a whole page because one stored event has an unreadable
+  header block: it is listed in place as a marked placeholder (`undecodable`, with its sequence, subject and stored
+  time, and no headers or payload), and reading that one event answers a clear error (422; the MCP `get_event` answers
+  "event not found"). Newest-first paging past two or more adjacent unreadable events, and a start or end time that
+  lands on one, no longer repeat or fail the page.
+- A manual webhook retry and the state change recovery check drop the read headers of a stored event before using it,
+  and are covered by tests with a publisher-set `Nats-Subject` header.
+- A `blobs` grant lets a client delete the object-store read consumers it creates, on the blobs stream only, which
+  quiets a permissions violation the TypeScript client caused.
+- A state read checks the token's grants whether or not the state exists, so a missing state and an ungranted one do the
+  same work. The public state document's `$schema` link is documented, and tests pin the ETag's visibility prefix and
+  that publishing to the reserved state and alert subjects stays denied for a broad publish grant.
+- States: a value that a backfill re-derived while rebuilding windows could be committed and announced with
+  `window.<name>.partial == true` until the next decay tick when a bucket boundary fell between
+  the newest replayed event and the time the backfill started. The hand-over now runs the decay tick that is already due,
+  so the first committed value reads the windows at engine time (ADR-0051). Complete history is still claimed only from
+  where the backfill started reading.
+- States: a definition compile stopped because pulsed was shutting down is no longer kept as the definition's compile
+  error.
+
 ## [0.1.9] - 2026-12-01
 
 ### Known limitations
@@ -357,7 +560,8 @@ clients, webhooks, bans, alerts and backups. The image is `docker.io/aurimasniek
   throttled, audited and, on the public listener, count toward bans (`dashboard` source).
 - Outbound webhook delivery errors never include the destination URL, which can carry a secret.
 
-[Unreleased]: https://github.com/aurimasniekis/go-pulse/compare/v0.1.9...HEAD
+[Unreleased]: https://github.com/aurimasniekis/go-pulse/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/aurimasniekis/go-pulse/compare/v0.1.9...v0.2.0
 [0.1.9]: https://github.com/aurimasniekis/go-pulse/compare/v0.1.8...v0.1.9
 [0.1.8]: https://github.com/aurimasniekis/go-pulse/compare/v0.1.7...v0.1.8
 [0.1.7]: https://github.com/aurimasniekis/go-pulse/compare/v0.1.6...v0.1.7

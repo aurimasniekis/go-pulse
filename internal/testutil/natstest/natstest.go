@@ -2,20 +2,28 @@
 package natstest
 
 import (
+	"bufio"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"math/big"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nkeys"
 
 	"github.com/aurimasniekis/go-pulse/internal/bootstrap"
 	"github.com/aurimasniekis/go-pulse/internal/certs"
@@ -45,16 +53,39 @@ type Env struct {
 // RawHost is the public NATS hostname the environment is initialised with.
 const RawHost = "r.pulse.test"
 
-// FreePort returns an unused TCP port on 127.0.0.1.
+var (
+	portMu   sync.Mutex
+	portUsed = map[int]bool{}
+)
+
+// FreePort returns an unused TCP port on 127.0.0.1. It never returns the same port twice in a process and picks below
+// the OS ephemeral range (32768 and up on Linux): a port the kernel just gave back from ":0" is a likely source port for
+// a client connection of a parallel test, which then makes the server fail to listen ("nats server not ready").
 func FreePort(t testing.TB) int {
 	t.Helper()
+	const lo, hi = 12000, 30000
 	var lc net.ListenConfig
-	l, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	portMu.Lock()
+	defer portMu.Unlock()
+	for range 200 {
+		r, err := rand.Int(rand.Reader, big.NewInt(hi-lo))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := lo + int(r.Int64())
+		if portUsed[p] {
+			continue
+		}
+		l, err := lc.Listen(context.Background(), "tcp", fmt.Sprintf("127.0.0.1:%d", p))
+		if err != nil {
+			continue
+		}
+		_ = l.Close()
+		portUsed[p] = true
+		return p
 	}
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port
+	t.Fatal("no free port found")
+	return 0
 }
 
 // Options tweak Start.
@@ -134,9 +165,36 @@ func (e *Env) boot() {
 	}
 	go s.Start()
 	if !s.ReadyForConnections(10 * time.Second) {
-		e.T.Fatal("nats server not ready")
+		s.Shutdown()
+		e.T.Fatalf("nats server not ready: %s", e.probePorts())
 	}
 	e.Server = s
+}
+
+// probePorts says which of the server's ports another socket holds (EADDRINUSE), to tell a port collision from a slow
+// start when the server does not become ready.
+func (e *Env) probePorts() string {
+	var lc net.ListenConfig
+	var out []string
+	for _, p := range []struct {
+		name string
+		port int
+	}{{"client", e.port}, {"monitor", e.monPort}, {"websocket", e.wsPort}} {
+		if p.port == 0 {
+			continue
+		}
+		l, err := lc.Listen(context.Background(), "tcp", fmt.Sprintf("127.0.0.1:%d", p.port))
+		switch {
+		case err == nil:
+			_ = l.Close()
+			out = append(out, fmt.Sprintf("%s port %d free", p.name, p.port))
+		case errors.Is(err, syscall.EADDRINUSE):
+			out = append(out, fmt.Sprintf("%s port %d in use (EADDRINUSE)", p.name, p.port))
+		default:
+			out = append(out, fmt.Sprintf("%s port %d: %v", p.name, p.port, err))
+		}
+	}
+	return strings.Join(out, ", ")
 }
 
 var (
@@ -286,4 +344,57 @@ func (e *Env) ConnectCreds(creds []byte, opts ...nats.Option) (*nats.Conn, error
 func IsAuthErr(err error) bool {
 	return err != nil && (strings.Contains(strings.ToLower(err.Error()), "authorization") ||
 		strings.Contains(strings.ToLower(err.Error()), "authentication"))
+}
+
+// PublishMalformedHeaders stores a message whose header block is malformed (a line without a colon). The NATS client refuses to
+// build such a block, so this speaks the protocol directly, as a publisher with a raw connection could.
+func PublishMalformedHeaders(t testing.TB, env *Env, subject, payload string) {
+	t.Helper()
+	tok, seed, err := env.Keys.AppUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(context.Background(), "tcp", strings.TrimPrefix(env.ClientURL, "tls://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	_ = raw.SetDeadline(time.Now().Add(10 * time.Second))
+	line, err := bufio.NewReader(raw).ReadString('\n') // the INFO line is the first thing the server sends
+	if err != nil || !strings.HasPrefix(line, "INFO ") {
+		t.Fatalf("info: %q %v", line, err)
+	}
+	conn := tls.Client(raw, env.ClientTLS())
+	if err := conn.HandshakeContext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	rd := bufio.NewReader(conn)
+	var info struct {
+		Nonce string `json:"nonce"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "INFO ")), &info); err != nil {
+		t.Fatal(err)
+	}
+	kp, err := nkeys.FromSeed(seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, _ := kp.Sign([]byte(info.Nonce))
+	pub, _ := kp.PublicKey()
+	cn, _ := json.Marshal(map[string]any{"jwt": tok, "nkey": pub, "sig": base64.RawURLEncoding.EncodeToString(sig),
+		"verbose": false, "pedantic": false, "headers": true, "protocol": 1, "tls_required": true})
+	hdr := "NATS/1.0\r\nthis line has no colon\r\n\r\n"
+	fmt.Fprintf(conn, "CONNECT %s\r\nHPUB %s %d %d\r\n%s%s\r\nPING\r\n", cn, subject, len(hdr), len(hdr)+len(payload), hdr, payload)
+	for {
+		line, err := rd.ReadString('\n')
+		if err != nil {
+			t.Fatalf("publish: %v", err)
+		}
+		if strings.HasPrefix(line, "PONG") {
+			return
+		}
+		if strings.HasPrefix(line, "-ERR") {
+			t.Fatalf("publish refused: %s", line)
+		}
+	}
 }

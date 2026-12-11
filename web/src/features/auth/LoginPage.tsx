@@ -67,7 +67,7 @@ function LocalLoginForm({ onResult }: { onResult: (step: Step | 'done') => void 
           value={email} onChange={(e) => setEmail(e.currentTarget.value)} />
         <PasswordInput label="Password" autoComplete="current-password" required value={password}
           onChange={(e) => setPassword(e.currentTarget.value)} />
-        {error !== null && <Alert color="red">{errorMessage(error)}</Alert>}
+        {error !== null && <Alert color="danger">{errorMessage(error)}</Alert>}
         <Button type="submit" loading={pending} fullWidth>
           Sign in
         </Button>
@@ -115,7 +115,7 @@ export function LoginForms({
   if (step === 'enroll') {
     return (
       <Stack gap="sm">
-        <Alert color="blue" title="Set up two-factor authentication">
+        <Alert color="info" title="Set up two-factor authentication">
           Your account requires an authenticator app before you can continue.
         </Alert>
         <TotpEnrollment
@@ -144,12 +144,12 @@ export function LoginForms({
   }
 
   const providers = config.providers
-  const error = ssoError ? <Alert color="red">{ssoErrorMessage(ssoError)}</Alert> : null
+  const error = ssoError ? <Alert color="danger">{ssoErrorMessage(ssoError)}</Alert> : null
   if (!config.local_login && providers.length === 0) {
     return (
       <Stack gap="sm">
         {error}
-        <Alert color="yellow" title="No sign-in method is enabled">
+        <Alert color="warn" title="No sign-in method is enabled">
           An administrator can restore access with <Code>pulsed admin recover</Code> on the server.
         </Alert>
       </Stack>
@@ -158,9 +158,9 @@ export function LoginForms({
   return (
     <Stack gap="sm">
       {error}
-      {linked && <Alert color="teal">Your single sign-on identity is linked. Sign in to continue.</Alert>}
+      {linked && <Alert color="ok">Your single sign-on identity is linked. Sign in to continue.</Alert>}
       {config.bootstrap_required && (
-        <Alert color="blue" title="Pulse is not set up yet">
+        <Alert color="info" title="Pulse is not set up yet">
           Run <Code>pulsed admin bootstrap</Code> on the server and open the setup link it prints.
         </Alert>
       )}
@@ -220,7 +220,7 @@ export function LoginPage({
           <Loader size="sm" />
         </Center>
       ) : config.isError ? (
-        <Alert color="red" title="Sign-in options unavailable">
+        <Alert color="danger" title="Sign-in options unavailable">
           {errorMessage(config.error)}
         </Alert>
       ) : (

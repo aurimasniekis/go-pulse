@@ -114,6 +114,9 @@ type Event struct {
 	Stream     string
 	Sequence   uint64
 	StreamTime time.Time
+	// Pending is how many matching events the server still had to deliver to the consumer when it sent this one
+	// (JetStream NumPending); 0 means this was the last stored event for the subscription at that moment.
+	Pending uint64
 }
 
 // Untyped reports whether the event lacks ce-type (e.g. a raw `nats pub`).

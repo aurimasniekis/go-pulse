@@ -23,6 +23,8 @@ import (
 	"github.com/aurimasniekis/go-pulse/internal/streams"
 	"github.com/aurimasniekis/go-pulse/internal/sysapi"
 	"github.com/aurimasniekis/go-pulse/internal/testutil/natstest"
+	"github.com/aurimasniekis/go-pulse/pkg/pulse/envelope"
+	"github.com/aurimasniekis/go-pulse/pkg/pulse/statesig"
 )
 
 type got struct {
@@ -78,7 +80,9 @@ type fx struct {
 	svc *Service
 }
 
-func setup(t *testing.T, allow []string) *fx {
+func setup(t *testing.T, allow []string) *fx { return setupKeys(t, allow, nil) }
+
+func setupKeys(t *testing.T, allow []string, keys []statesig.Key) *fx {
 	t.Helper()
 	env := natstest.Start(t)
 	ctx := context.Background()
@@ -94,7 +98,7 @@ func setup(t *testing.T, allow []string) *fx {
 	if _, err := streams.EnsureEvents(ctx, js, 256<<20, false, nil); err != nil {
 		t.Fatal(err)
 	}
-	svc, err := New(db, js, env.MasterKey, Options{Backoff: []time.Duration{50 * time.Millisecond, 50 * time.Millisecond}, Allow: allow, Version: "test"})
+	svc, err := New(db, js, env.MasterKey, Options{Backoff: []time.Duration{50 * time.Millisecond, 50 * time.Millisecond}, Allow: allow, Version: "test", StateKeys: keys})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,6 +108,26 @@ func setup(t *testing.T, allow []string) *fx {
 	}
 	t.Cleanup(func() { cancel(); svc.Wait() })
 	return &fx{js: js, db: db, svc: svc}
+}
+
+// waitDeliveries polls until the delivery log of the hook has n rows. The sink answers before the service writes the log
+// row for that attempt, so a request seen by the sink does not mean its row exists yet.
+func (f *fx) waitDeliveries(t *testing.T, hookID string, n int) []Delivery {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		ds, err := f.svc.Deliveries(context.Background(), hookID, 0, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(ds) >= n {
+			return ds
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("delivery log has %d rows, want %d: %+v", len(ds), n, ds)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func (f *fx) pub(t *testing.T, subject, data string) {
@@ -153,8 +177,7 @@ func TestDeliveryOrderSignatureAndRetry(t *testing.T) {
 	if want := Sign([]byte(secret), []byte(r.body), time.Unix(atoi(ts), 0)); want != sig {
 		t.Fatalf("signature %s want %s", sig, want)
 	}
-	time.Sleep(100 * time.Millisecond)
-	ds, _ := f.svc.Deliveries(ctx, h.ID, 0, 10)
+	ds := f.waitDeliveries(t, h.ID, 3)
 	if len(ds) != 3 || ds[2].Outcome != "retry" || ds[2].StatusCode != 500 || ds[1].Outcome != "delivered" || ds[0].Seq != 2 {
 		t.Fatalf("log %+v", ds)
 	}
@@ -188,8 +211,7 @@ func TestDeadLetterThenNext(t *testing.T) {
 	if reqs[3].body != "2" {
 		t.Fatalf("after dead letter: %q", reqs[3].body)
 	}
-	time.Sleep(100 * time.Millisecond)
-	ds, _ := f.svc.Deliveries(ctx, h.ID, 0, 10)
+	ds := f.waitDeliveries(t, h.ID, 4)
 	outcomes := []string{}
 	for i := len(ds) - 1; i >= 0; i-- {
 		outcomes = append(outcomes, ds[i].Outcome)
@@ -204,6 +226,76 @@ func TestDeadLetterThenNext(t *testing.T) {
 	}
 	if reqs := sk.wait(t, 5); reqs[4].body != "1" {
 		t.Fatalf("manual retry body %q", reqs[4].body)
+	}
+}
+
+// A manual retry reports the subject the event is stored under, not a Nats-Subject header a publisher set.
+func TestRetryIgnoresForgedSubjectHeader(t *testing.T) {
+	f := setup(t, []string{"127.0.0.0/8"})
+	ctx := context.Background()
+	sk, srv := newSink(func(int) int { return http.StatusOK })
+	defer srv.Close()
+	h, _, err := f.svc.Create(ctx, Input{Name: "forged", Filter: "evt.fg.>", URL: srv.URL}, audit.System)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := nats.NewMsg("evt.fg.real.one")
+	m.Data = []byte("1")
+	m.Header.Set("ce-type", "test.v1")
+	m.Header.Set("Nats-Subject", "evt.other.forged.subject")
+	if _, err := f.js.PublishMsg(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	if reqs := sk.wait(t, 1); reqs[0].headers.Get("Pulse-Subject") != "evt.fg.real.one" {
+		t.Fatalf("delivery subject %q", reqs[0].headers.Get("Pulse-Subject"))
+	}
+	ds := f.waitDeliveries(t, h.ID, 1)
+	if _, err := f.svc.Retry(ctx, ds[0].ID, audit.System); err != nil {
+		t.Fatal(err)
+	}
+	reqs := sk.wait(t, 2)
+	if got := reqs[1].headers.Get("Pulse-Subject"); got != "evt.fg.real.one" {
+		t.Fatalf("retry subject %q", got)
+	}
+	if ds, _ := f.svc.Deliveries(ctx, h.ID, 0, 10); len(ds) < 2 || ds[0].Subject != "evt.fg.real.one" || ds[0].Outcome != "manual" {
+		t.Fatalf("retry log %+v", ds)
+	}
+}
+
+// A manual retry of a signed state change event verifies the stored event, which the server reads back with its own
+// Nats-Subject header after the one the publisher set. The publisher's copy is dropped first, so the event that
+// passed verification when it was delivered still passes when it is retried.
+func TestRetryVerifiesStateEventWithPublisherSubjectHeader(t *testing.T) {
+	signer, err := statesig.GenerateSigner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := setupKeys(t, []string{"127.0.0.0/8"}, []statesig.Key{signer.Key()})
+	ctx := context.Background()
+	sk, srv := newSink(func(int) int { return http.StatusOK })
+	defer srv.Close()
+	h, _, err := f.svc.Create(ctx, Input{Name: "state-forged", Filter: "evt.pulse.state.>", URL: srv.URL}, audit.System)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const subject = "evt.pulse.state.test.one"
+	m := nats.NewMsg(subject)
+	m.Data = []byte("1")
+	m.Header.Set("ce-type", "test.v1")
+	m.Header.Set(envelope.HeaderID, "state-forged-1")
+	m.Header.Set("Nats-Subject", subject) // a single copy equal to the subject still verifies when delivered live
+	signer.SignMsg(m)
+	if _, err := f.js.PublishMsg(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	sk.wait(t, 1)
+	ds := f.waitDeliveries(t, h.ID, 1)
+	d, err := f.svc.Retry(ctx, ds[0].ID, audit.System)
+	if err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if d.Subject != subject || d.Outcome != "manual" {
+		t.Fatalf("retry %+v", d)
 	}
 }
 

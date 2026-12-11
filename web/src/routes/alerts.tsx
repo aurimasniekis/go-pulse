@@ -1,18 +1,22 @@
-import { ActionIcon, Alert, Badge, Button, Card, Group, Modal, NumberInput, SegmentedControl, Select, SimpleGrid, Stack, Switch, Table, Text, TextInput, Title, Tooltip } from '@mantine/core'
+import { ActionIcon, Alert, Badge, Button, Card, Group, Modal, NumberInput, SegmentedControl, Select, SimpleGrid, Stack, Switch, Table, Text, TextInput, Tooltip } from '@mantine/core'
 import { useForm } from '@mantine/form'
 import { IconAlertTriangle, IconBell, IconCircleCheck, IconInfoCircle, IconPencil, IconPlayerPlay, IconPlus, IconSend, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { admin, unwrap } from '@/api/client'
 import { useAlertHistory, useAlerts } from '@/api/queries'
+import { CardHeader } from '@/components/CardHeader'
+import { EmptyState } from '@/components/EmptyState'
 import { ConfirmModal } from '@/components/ConfirmModal'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { PageHeader } from '@/components/PageHeader'
+import { RangePicker } from '@/components/RangePicker'
 import { Can } from '@/components/Can'
 import { useCan } from '@/api/auth'
 import { kindFields, paramSummary, severityColor, type AlertParams, type AlertRule } from '@/lib/alerts'
 import { formatTime, timeAgo } from '@/lib/format'
+import { inRange, type TimeRange } from '@/lib/range'
 import { notifyErr, notifyOk } from '@/lib/notify'
 
 export const Route = createFileRoute('/alerts')({ component: Alerts })
@@ -34,10 +38,7 @@ function SeverityBadge({ severity }: { severity: string }) {
 function Section({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
   return (
     <Card mb="sm">
-      <Group justify="space-between" mb="xs">
-        <Title order={5}>{title}</Title>
-        {action}
-      </Group>
+      <CardHeader title={title} actions={action} />
       {children}
     </Card>
   )
@@ -226,7 +227,22 @@ function Alerts() {
   })
   const rules = alerts.data?.rules ?? []
   const firing = useMemo(() => rules.flatMap((r) => r.instances.filter((i) => i.state === 'firing').map((i) => ({ rule: r, inst: i }))), [rules])
-  const hist = history.data?.pages.flat() ?? []
+  const loaded = useMemo(() => history.data?.pages.flat() ?? [], [history.data])
+  // The history endpoint has no time filter: the range is applied to what is loaded, and older pages load until the
+  // range's start is reached (or the history ends).
+  const [range, setRange] = useState<TimeRange>({})
+  const hist = useMemo(() => loaded.filter((h) => inRange(h.time, range)), [loaded, range])
+  const oldest = loaded.at(-1)?.time
+  // Older pages load until the oldest loaded entry reaches the Start, or, with only an End, until it is older than it.
+  const needMore =
+    !!history.hasNextPage &&
+    !!oldest &&
+    (range.start ? Date.parse(oldest) >= Date.parse(range.start) : !!range.end && Date.parse(oldest) > Date.parse(range.end))
+  useEffect(() => {
+    if (needMore && !history.isFetching) void history.fetchNextPage()
+  }, [needMore, history.isFetching, loaded.length]) // eslint-disable-line react-hooks/exhaustive-deps
+  const filtered = !!range.start || !!range.end
+  const partial = filtered && !!history.hasNextPage
   const notifiers = alerts.data?.notifiers ?? []
 
   return (
@@ -250,7 +266,7 @@ function Alerts() {
       <Section title={`Firing now (${firing.length})`}>
         {firing.length === 0 ? (
           <Group gap={6} data-testid="no-firing">
-            <IconCircleCheck size={16} color="var(--mantine-color-teal-6)" />
+            <IconCircleCheck size={16} color="var(--mantine-color-ok-text)" />
             <Text size="sm" c="dimmed">
               Nothing is firing.
             </Text>
@@ -319,7 +335,7 @@ function Alerts() {
                   </Table.Td>
                   <Table.Td>
                     {n.last_error ? (
-                      <Text size="xs" c="red">
+                      <Text size="xs" c="danger">
                         {n.last_error}
                       </Text>
                     ) : (
@@ -396,7 +412,7 @@ function Alerts() {
                         </Badge>
                       ) : r.last_error ? (
                         <Tooltip label={r.last_error} multiline maw={360}>
-                          <Badge variant="dot" color="red">
+                          <Badge variant="dot" color="danger">
                             evaluation error
                           </Badge>
                         </Tooltip>
@@ -411,11 +427,11 @@ function Alerts() {
                           {nFiring} firing
                         </Badge>
                       ) : nPending > 0 ? (
-                        <Badge variant="dot" color="yellow">
+                        <Badge variant="dot" color="warn">
                           {nPending} pending
                         </Badge>
                       ) : (
-                        <Badge variant="dot" color="teal">
+                        <Badge variant="dot" color="ok">
                           ok
                         </Badge>
                       )}
@@ -430,7 +446,7 @@ function Alerts() {
                           <IconPencil size={16} />
                         </ActionIcon>
                         {!r.builtin && (
-                          <ActionIcon variant="subtle" color="red" aria-label={`Delete ${r.name}`} onClick={() => setDeleting(r)}>
+                          <ActionIcon variant="subtle" color="danger" aria-label={`Delete ${r.name}`} onClick={() => setDeleting(r)}>
                             <IconTrash size={16} />
                           </ActionIcon>
                         )}
@@ -446,6 +462,9 @@ function Alerts() {
       </Section>
 
       <Section title="History">
+        <div className="pulse-filters" style={{ marginBottom: 'var(--mantine-spacing-sm)' }} data-testid="history-range">
+          <RangePicker label="Time" value={range} onChange={setRange} />
+        </div>
         <Table data-testid="alert-history" verticalSpacing={4}>
           <Table.Thead>
             <Table.Tr>
@@ -459,9 +478,7 @@ function Alerts() {
             {hist.length === 0 && (
               <Table.Tr>
                 <Table.Td colSpan={4}>
-                  <Text size="sm" c="dimmed">
-                    No alert has fired yet.
-                  </Text>
+                  <EmptyState title={filtered ? (needMore || history.isFetching ? 'Loading older history…' : partial ? 'No alert in the loaded history yet' : 'No alert in this range') : 'No alert has fired yet.'} py="md" />
                 </Table.Td>
               </Table.Tr>
             )}
@@ -476,7 +493,7 @@ function Alerts() {
                   {h.state === 'firing' ? (
                     <SeverityBadge severity={h.severity} />
                   ) : (
-                    <Badge color="teal" variant="light" leftSection={<IconCircleCheck size={12} />}>
+                    <Badge color="ok" variant="light" leftSection={<IconCircleCheck size={12} />}>
                       resolved
                     </Badge>
                   )}
@@ -496,6 +513,11 @@ function Alerts() {
             ))}
           </Table.Tbody>
         </Table>
+        {partial && (
+          <Text size="xs" c="dimmed" mt="xs" data-testid="history-partial">
+            Only the loaded history is searched so far; older entries may match. Load more to look further back.
+          </Text>
+        )}
         {history.hasNextPage && (
           <Group justify="center" mt="xs">
             <Button size="xs" variant="default" loading={history.isFetchingNextPage} onClick={() => void history.fetchNextPage()}>

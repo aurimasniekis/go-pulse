@@ -5,7 +5,7 @@ export function ErrorAlert({ error, title = 'Request failed' }: { error: unknown
   if (!error) return null
   const msg = error instanceof Error ? error.message : String(error)
   return (
-    <Alert color="red" icon={<IconAlertCircle size={16} />} title={title} mb="sm">
+    <Alert color="danger" icon={<IconAlertCircle size={16} />} title={title} mb="sm">
       {msg}
     </Alert>
   )

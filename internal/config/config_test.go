@@ -276,3 +276,32 @@ func TestStatesLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestMCPSettings(t *testing.T) {
+	kf := keyFile(t)
+	c, err := Load(env(tlsProd(kf, nil)))
+	if err != nil || c.MCP || c.MCPOAuth || !c.MCPOAuthRegistration {
+		t.Fatalf("defaults: %+v %v", c, err)
+	}
+	c, err = Load(env(tlsProd(kf, map[string]string{"PULSE_MCP": "true", "PULSE_MCP_OAUTH": "true", "PULSE_PUBLIC_HOST": "events.example.com",
+		"PULSE_MCP_OAUTH_REGISTRATION": "false"})))
+	if err != nil || !c.MCP || !c.MCPOAuth || c.MCPOAuthRegistration || c.PublicURL != "https://events.example.com" {
+		t.Fatalf("enabled: %+v %v", c, err)
+	}
+	if _, err := Load(env(map[string]string{"PULSE_MASTER_KEY_FILE": kf, "PULSE_PROFILE": "dev", "PULSE_MCP": "true", "PULSE_MCP_OAUTH": "true",
+		"PULSE_PUBLIC_URL": "http://localhost:8443"})); err != nil {
+		t.Fatalf("http localhost in dev: %v", err)
+	}
+	for name, m := range map[string]map[string]string{
+		"oauth without mcp":      tlsProd(kf, map[string]string{"PULSE_MCP_OAUTH": "true", "PULSE_PUBLIC_HOST": "events.example.com"}),
+		"oauth without url":      tlsProd(kf, map[string]string{"PULSE_MCP": "true", "PULSE_MCP_OAUTH": "true"}),
+		"oauth with a path":      tlsProd(kf, map[string]string{"PULSE_MCP": "true", "PULSE_MCP_OAUTH": "true", "PULSE_PUBLIC_URL": "https://events.example.com/x"}),
+		"oauth over plain http":  tlsProd(kf, map[string]string{"PULSE_MCP": "true", "PULSE_MCP_OAUTH": "true", "PULSE_PUBLIC_URL": "http://events.example.com"}),
+		"http localhost in prod": tlsProd(kf, map[string]string{"PULSE_MCP": "true", "PULSE_MCP_OAUTH": "true", "PULSE_PUBLIC_URL": "http://localhost:8443"}),
+		"mcp without listener":   {"PULSE_MASTER_KEY_FILE": kf, "PULSE_PUBLIC_ADDR": "off", "PULSE_MCP": "true"},
+	} {
+		if _, err := Load(env(m)); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

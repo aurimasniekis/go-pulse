@@ -1,4 +1,5 @@
 import type { EventsQuery } from '@/api/queries'
+import { normalizeInstant } from './range'
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() !== '' ? v.trim() : undefined)
 const strs = (v: unknown): string[] | undefined => {
@@ -18,7 +19,10 @@ export function parseEventsSearch(s: Record<string, unknown>): EventsQuery {
     subject: strs(s.subject),
     dir: s.dir === 'forward' ? 'forward' : s.dir === 'backward' ? 'backward' : undefined,
     start_seq: num(s.start_seq),
-    start_time: str(s.start_time),
+    start_time: normalizeInstant(s.start_time),
+    end_time: normalizeInstant(s.end_time),
+    to_seq: num(s.to_seq),
+    focus: num(s.focus),
     type: str(s.type),
     header: strs(s.header),
     contains: str(s.contains),

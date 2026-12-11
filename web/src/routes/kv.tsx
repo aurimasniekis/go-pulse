@@ -7,6 +7,7 @@ import { useState } from 'react'
 import { admin, apiError, unwrap, type Schemas } from '@/api/client'
 import { sessionFetch } from '@/api/session'
 import { useBuckets, useKVEntry, useKVKeys, useObjects } from '@/api/queries'
+import { EmptyState } from '@/components/EmptyState'
 import { ConfirmModal } from '@/components/ConfirmModal'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { PageHeader } from '@/components/PageHeader'
@@ -97,7 +98,7 @@ function PutKeyModal({ bucket, initialKey, onClose }: { bucket: string; initialK
       <form onSubmit={form.onSubmit((v) => put.mutate(v))}>
         <Stack gap="sm">
           <TextInput label="Key" required disabled={!!initialKey} {...form.getInputProps('key')} />
-          <Textarea label="Value" autosize minRows={4} styles={{ input: { fontFamily: 'var(--mantine-font-family-monospace)' } }} {...form.getInputProps('value')} />
+          <Textarea label="Value" autosize minRows={4} className="mono" {...form.getInputProps('value')} />
           <Group justify="flex-end">
             <Button variant="default" onClick={onClose}>
               Cancel
@@ -161,9 +162,7 @@ function KVTab({ bucket }: { bucket: string }) {
         onRowClick={(k) => setOpen(k.key)}
         height="calc(100vh - 360px)"
         empty={
-          <Text size="sm" c="dimmed">
-            {keys.isLoading ? 'Loading…' : 'No keys'}
-          </Text>
+          <EmptyState title={keys.isLoading ? 'Loading…' : 'No keys'} py="md" />
         }
         footer={
           <Text size="xs" c="dimmed">
@@ -183,7 +182,7 @@ function KVTab({ bucket }: { bucket: string }) {
                 <Button size="xs" variant="default" leftSection={<IconKey size={12} />} onClick={() => setPutting({ key: open! })}>
                   Set value
                 </Button>
-                <Button size="xs" color="red" variant="light" leftSection={<IconTrash size={12} />} loading={del.isPending} onClick={() => del.mutate(open!)}>
+                <Button size="xs" color="danger" variant="light" leftSection={<IconTrash size={12} />} loading={del.isPending} onClick={() => del.mutate(open!)}>
                   Delete
                 </Button>
               </Group>
@@ -203,7 +202,7 @@ function KVTab({ bucket }: { bucket: string }) {
                       </Text>
                     </Table.Td>
                     <Table.Td>
-                      <Badge size="xs" variant="light" color={h.operation === 'put' ? 'gray' : 'orange'}>
+                      <Badge size="xs" variant="light" color={h.operation === 'put' ? 'gray' : 'warn'}>
                         {h.operation}
                       </Badge>
                     </Table.Td>
@@ -294,9 +293,7 @@ function ObjectsTab({ bucket, managed }: { bucket: string; managed: boolean }) {
             {rows.length === 0 && (
               <Table.Tr>
                 <Table.Td colSpan={5}>
-                  <Text size="sm" c="dimmed">
-                    {objs.isLoading ? 'Loading…' : 'No objects'}
-                  </Text>
+                  <EmptyState title={objs.isLoading ? 'Loading…' : 'No objects'} py="md" />
                 </Table.Td>
               </Table.Tr>
             )}
@@ -333,7 +330,7 @@ function ObjectsTab({ bucket, managed }: { bucket: string; managed: boolean }) {
                     </ActionIcon>
                     {!managed && (
                       <Can perm="streams.write">
-                        <ActionIcon variant="subtle" color="red" aria-label={`Delete ${o.name}`} onClick={() => setDeleting(o)}>
+                        <ActionIcon variant="subtle" color="danger" aria-label={`Delete ${o.name}`} onClick={() => setDeleting(o)}>
                           <IconTrash size={16} />
                         </ActionIcon>
                       </Can>
@@ -411,9 +408,7 @@ function KVPage() {
         </Tabs.List>
       </Tabs>
       {list.length === 0 ? (
-        <Text size="sm" c="dimmed">
-          {buckets.isLoading ? 'Loading…' : tab === 'kv' ? 'No KV buckets yet.' : 'No object stores yet.'}
-        </Text>
+        <EmptyState title={buckets.isLoading ? 'Loading…' : tab === 'kv' ? 'No KV buckets yet.' : 'No object stores yet.'} py="md" />
       ) : (
         <>
           <Group mb="sm" align="flex-end">
@@ -445,7 +440,7 @@ function KVPage() {
             )}
             {!managed && bucket && (
               <Can perm="streams.write">
-                <Button variant="subtle" color="red" ml="auto" leftSection={<IconTrash size={14} />} onClick={() => setDropping(true)}>
+                <Button variant="subtle" color="danger" ml="auto" leftSection={<IconTrash size={14} />} onClick={() => setDropping(true)}>
                   Delete bucket
                 </Button>
               </Can>

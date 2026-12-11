@@ -59,7 +59,7 @@ export function PublishModal({ opened, onClose }: { opened: boolean; onClose: ()
               {...form.getInputProps('contentType')}
             />
           </Group>
-          <Textarea label="Payload" autosize minRows={4} maxRows={14} ff="monospace" {...form.getInputProps('data')} />
+          <Textarea label="Payload" autosize minRows={4} maxRows={14} className="mono" {...form.getInputProps('data')} />
           <TagsInput label="Extra headers" placeholder="key=value" {...form.getInputProps('headers')} />
           <Group justify="flex-end">
             <Button variant="default" onClick={onClose}>

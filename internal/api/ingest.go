@@ -51,19 +51,54 @@ func (d *Deps) authorize(ctx context.Context, authz string, action natsauth.Acti
 		}
 		return nil, unauthorized()
 	}
-	if subject != "" && (action == natsauth.ActPublish || action == natsauth.ActRequest) {
-		if err := reservedSubject(subject); err != nil {
-			return nil, err
-		}
-	}
-	if subject != "" && !natsauth.Allows(tok.Grants, action, subject) {
-		return nil, huma.Error403Forbidden("token has no " + string(action) + " grant for " + subject)
+	if err := checkGrant(tok.Grants, action, subject); err != nil {
+		return nil, err
 	}
 	return tok, nil
 }
 
+// checkGrant is the grant decision of the token API (PL-ING-007), shared with the MCP tools (ADR-0049): publishing and
+// requests under reserved subjects are refused whatever the grants, and otherwise one grant must allow the action on
+// the subject (403).
+func checkGrant(grants []natsauth.Grant, action natsauth.Action, subject string) error {
+	if subject != "" && (action == natsauth.ActPublish || action == natsauth.ActRequest) {
+		if err := reservedSubject(subject); err != nil {
+			return err
+		}
+	}
+	if subject != "" && !natsauth.Allows(grants, action, subject) {
+		return huma.Error403Forbidden("token has no " + string(action) + " grant for " + subject)
+	}
+	return nil
+}
+
+// replayParams is a replay of EVENTS on one subject (pattern), oldest first.
+type replayParams struct {
+	Subject      string
+	Since, Until time.Time
+	Seq          uint64
+	Limit        int
+	Cursor       string
+}
+
+// replay reads a page of EVENTS for the replay endpoint and the read_events MCP tool. The caller has checked a subscribe
+// grant covering p.Subject.
+func (d *Deps) replay(ctx context.Context, p replayParams) (EventsPage, error) {
+	if !p.Since.IsZero() && !p.Until.IsZero() && p.Since.After(p.Until) {
+		return EventsPage{}, huma.Error422UnprocessableEntity("since is after until")
+	}
+	r := query.Request{Stream: streams.Events, Subjects: []string{p.Subject}, Dir: query.Forward, StartSeq: p.Seq,
+		StartTime: p.Since, EndTime: p.Until, Limit: p.Limit, Cursor: p.Cursor}
+	res, err := d.Query.Run(ctx, r)
+	if err != nil {
+		return EventsPage{}, mapQueryErr(d, "replay", err)
+	}
+	return d.eventsPage(res), nil
+}
+
 // reservedSubject refuses publishing and requests under the state change events', alert and state notification subjects whatever the token's grants:
-// pulsed is their only publisher (docs/design/states.md §5.6). The request bridge sends on pulsed's own connection,
+// pulsed is their only publisher (state change events: docs/design/states.md §5.6; alert events: PL-OBS-005 and the
+// alerts section of docs/API.md; the fixed client denies: PL-AUTH-006). The request bridge sends on pulsed's own connection,
 // which the client publish deny does not cover, so it needs this check too.
 func reservedSubject(subject string) error {
 	if natsauth.InsideReserved(subject) {
@@ -239,24 +274,18 @@ func registerIngest(api huma.API, d *Deps) {
 			Subject       string    `query:"subject" required:"true" maxLength:"256"`
 			Since         time.Time `query:"since"`
 			Seq           uint64    `query:"seq"`
+			Until         time.Time `query:"until" doc:"Stop at this time (RFC 3339, inclusive). Times are the stream's storage time, not the ce-time header"`
 			Limit         int       `query:"limit" default:"100" minimum:"1" maximum:"500"`
 			Cursor        string    `query:"cursor" maxLength:"512"`
 		}) (*struct{ Body EventsPage }, error) {
 			if _, err := d.authorize(ctx, in.Authorization, natsauth.ActSubscribe, in.Subject); err != nil {
 				return nil, err
 			}
-			r := query.Request{Stream: streams.Events, Subjects: []string{in.Subject}, Dir: query.Forward, StartSeq: in.Seq,
-				StartTime: in.Since, Limit: in.Limit, Cursor: in.Cursor}
-			res, err := d.Query.Run(ctx, r)
+			page, err := d.replay(ctx, replayParams{Subject: in.Subject, Since: in.Since, Seq: in.Seq, Until: in.Until, Limit: in.Limit, Cursor: in.Cursor})
 			if err != nil {
-				return nil, mapQueryErr(d, "replay", err)
+				return nil, err
 			}
-			p := EventsPage{Events: make([]EventDTO, 0, len(res.Messages)), Next: res.Next, Scanned: res.Scanned,
-				ScannedBytes: res.ScannedBytes, Partial: res.Partial, Reason: res.Reason, FirstSeq: res.FirstSeq, LastSeq: res.LastSeq}
-			for _, m := range res.Messages {
-				p.Events = append(p.Events, d.eventDTO(m))
-			}
-			return &struct{ Body EventsPage }{p}, nil
+			return &struct{ Body EventsPage }{page}, nil
 		})
 
 	// The SSE handler commits a 200 before its body runs, so authentication happens in an operation middleware that can
@@ -375,6 +404,11 @@ func streamTail(ctx context.Context, d *Deps, r tail.Request, send sse.Sender) {
 }
 
 func (d *Deps) publishOne(ctx context.Context, tok *tokens.Token, e BatchEvent, data []byte) (*PublishOutput, error) {
+	return d.publishVia(ctx, "http", tok, e, data)
+}
+
+// publishVia is publishOne counted under the pulse_ingest_events_total label via ("http", or "mcp" for the MCP tool).
+func (d *Deps) publishVia(ctx context.Context, via string, tok *tokens.Token, e BatchEvent, data []byte) (*PublishOutput, error) {
 	if len(data) > streams.MaxMsgSize-8192 {
 		return nil, huma.Error413RequestEntityTooLarge("payload above ~1 MiB; store it as a blob and publish a reference")
 	}
@@ -396,6 +430,6 @@ func (d *Deps) publishOne(ctx context.Context, tok *tokens.Token, e BatchEvent, 
 	if err != nil {
 		return nil, d.internalErr("publish", err)
 	}
-	metrics.IngestEvents.WithLabelValues("http").Inc()
+	metrics.IngestEvents.WithLabelValues(via).Inc()
 	return &PublishOutput{Stream: ack.Stream, Seq: ack.Sequence, ID: msg.Header.Get(envelope.HeaderID), Duplicate: ack.Duplicate}, nil
 }

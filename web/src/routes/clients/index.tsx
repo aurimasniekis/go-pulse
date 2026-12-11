@@ -6,12 +6,14 @@ import { createFileRoute, Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import { admin, unwrap, type ClientDTO, type Grant } from '@/api/client'
 import { useClients, useSystemInfo } from '@/api/queries'
+import { EmptyState } from '@/components/EmptyState'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { cleanGrants, GrantsEditor } from '@/components/GrantsEditor'
 import { PageHeader } from '@/components/PageHeader'
 import { Can } from '@/components/Can'
 import { SecretModal } from '@/components/SecretModal'
 import { Snippets } from '@/components/Snippets'
+import { statusColor } from '@/lib/status'
 import { timeAgo } from '@/lib/format'
 import { notifyErr } from '@/lib/notify'
 import { clientSnippets } from '@/lib/snippets'
@@ -19,7 +21,7 @@ import { clientSnippets } from '@/lib/snippets'
 export const Route = createFileRoute('/clients/')({ component: Clients })
 
 export function StatusBadge({ c }: { c: ClientDTO }) {
-  const color = c.status === 'active' ? (c.expires_soon ? 'yellow' : 'teal') : c.status === 'revoked' ? 'red' : 'gray'
+  const color = c.status === 'active' && c.expires_soon ? 'warn' : statusColor(c.status)
   return (
     <Badge color={color} variant="light">
       {c.status === 'active' && c.expires_soon ? 'expires soon' : c.status}
@@ -135,9 +137,7 @@ function Clients() {
             {clients.data?.length === 0 && (
               <Table.Tr>
                 <Table.Td colSpan={6}>
-                  <Text size="sm" c="dimmed">
-                    No clients yet.
-                  </Text>
+                  <EmptyState title="No clients yet." py="md" />
                 </Table.Td>
               </Table.Tr>
             )}

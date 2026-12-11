@@ -24,6 +24,16 @@ function Root() {
       <RouterDevtools position="bottom-right" />
     </Suspense>
   )
+  if (path === '/connect') {
+    // The MCP consent page: signed in, but framed like the sign-in pages (no sidebar).
+    return (
+      <AuthGate>
+        <Outlet />
+        <ReauthModal />
+        {devtools}
+      </AuthGate>
+    )
+  }
   if (isPublicPath(path)) {
     return (
       <>
@@ -54,7 +64,7 @@ function AuthGate({ children }: { children: ReactNode }) {
   if (me.isError) {
     return (
       <Center h="100vh" p="md">
-        <Alert color="red" title="Pulse is unreachable" maw={480}>
+        <Alert color="danger" title="Pulse is unreachable" maw={480}>
           <Stack gap="xs" align="flex-start">
             <Text size="sm">{errorMessage(me.error)}</Text>
             <Button size="xs" onClick={() => void me.refetch()}>

@@ -22,7 +22,7 @@ The public listener has its own liveness routes, `GET /healthz` and `GET /api/v1
 | `pulse_nats_connected` | gauge | — (1 while pulsed's NATS connection is up) |
 | `pulse_http_requests_total` | counter | `listener`, `route`, `method`, `code` |
 | `pulse_http_request_duration_seconds` | histogram | `listener`, `route` (SSE streams count until they end) |
-| `pulse_ingest_events_total` | counter | `via`: `http`, `hook`, `admin` |
+| `pulse_ingest_events_total` | counter | `via`: `http`, `hook`, `admin`, `mcp` |
 | `pulse_rollup_events_total`, `pulse_rollup_bytes_total` | counter | `stream` (every publisher, including raw NATS) |
 | `pulse_auth_failures_total` | counter | `source` |
 | `pulse_bans_total` | counter | `source`: `nats`, `http_token`, `webhook`, `dashboard`, `manual` |
@@ -43,7 +43,9 @@ The public listener has its own liveness routes, `GET /healthz` and `GET /api/v1
 | `pulse_state_lag_messages` | gauge | — (messages matching the engine's filters it has not processed yet) |
 | `pulse_state_memory_bytes`, `pulse_state_window_memory_bytes` | gauge | — (estimated memory for definitions, compiled expressions and values; for window buckets and distinct keys) |
 | `pulse_state_ticks_total` | counter | — (window decay ticks committed) |
+| `pulse_mcp_tool_calls_total` | counter | `tool` (the MCP tool name); `outcome`: `ok`, `denied`, `error` |
 | `pulse_state_reads_total` | counter | `result`: `ok`, `not_modified`, `not_found`, `unauthorized`, `rate_limited` (reads on the public API) |
+| `pulse_state_actions_total` | counter | `outcome`: `queued`, `suppressed`, `skipped`, `error`, `dropped` (firings) and `delivered`, `retry`, `dead` (deliveries) |
 | `pulse_state_change_events_total` | counter | `result`: `published`, `duplicate`, `error` (change events stored in `EVENTS`) |
 | `pulse_state_change_events_coalesced_total` | counter | — (changes not published on their own because a newer change of the same state replaced them within a second) |
 | `pulse_state_backfill_messages_total` | counter | — (messages read from `EVENTS` by backfills) |

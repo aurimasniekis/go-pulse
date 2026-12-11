@@ -1,4 +1,9 @@
-import { bodyFromForm, emptyStateForm, formFromState, parseJSON, readCurl, stateWarnings, validateStateForm, valueText, validStateName, type AdminState } from './states'
+import type { Schemas } from '@/api/client'
+import {
+  bodyFromForm, broadFilter, definitionKey, emptyStateForm, engineStrip, formFromState, parseJSON, readCurl, statePatternError, statesRefetchInterval, stateStatus, stateWarnings,
+  validateStateForm, valueText, validStateName, visibilityTone, type AdminState,
+} from './states'
+import { statusColor } from './status'
 
 const ok = { ...emptyStateForm, name: 'car.driving', filters: ['evt.car.>'] }
 
@@ -66,4 +71,68 @@ test('warnings: public, protected with change events, replay', () => {
   expect(stateWarnings({ visibility: 'protected', change_events: true, backfill: 'last' })[0]).toMatch(/EVENTS/)
   expect(stateWarnings({ visibility: 'protected', change_events: false, backfill: 'last' })).toEqual([])
   expect(stateWarnings({ visibility: 'protected', change_events: false, backfill: 'replay' })).toHaveLength(1)
+})
+
+test('a state shows one status word with a tone', () => {
+  const s = (enabled: boolean, backfilling: boolean, active: boolean) => ({ enabled, backfilling, current: { active } })
+  expect(stateStatus(s(true, false, true))).toBe('active')
+  expect(stateStatus(s(true, false, false))).toBe('cleared')
+  expect(stateStatus(s(true, true, false))).toBe('backfilling')
+  expect(stateStatus(s(false, true, true))).toBe('disabled')
+  expect(['active', 'cleared', 'backfilling', 'disabled'].map((w) => statusColor(w))).toEqual(['ok', 'gray', 'warn', 'gray'])
+  expect(visibilityTone('public')).toBe('info')
+  expect(visibilityTone('protected')).toBe('gray')
+})
+
+describe('engineStrip', () => {
+  const engine = {
+    running: true, caught_up: true, lag_messages: 0, evaluated_total: 1204, eval_errors_total: 3, memory_bytes: 1.8 * 1024 ** 2,
+    window_memory_bytes: 640 * 1024, eval_aborted_total: { budget: 2 },
+  } as unknown as Schemas['StatesEngineHealth']
+  const limits = { states: 14, max_states: 256, windows: 9, max_windows: 64, public: false } as Schemas['StateLimits']
+  it('reports engine, definitions, memory and errors from the API', () => {
+    const [e, d, m, err] = engineStrip(engine, limits, [{ current: { errors: 3 } }, { current: { errors: 0 } }] as Schemas['AdminState'][])
+    expect(e).toMatchObject({ title: 'Engine', tone: 'warn', value: 'Running · lag 0 messages', meta: '1,204 events evaluated since start' })
+    expect(d).toMatchObject({ value: '14 of 256 states', meta: '9 windows of 64 · public reads off', plain: true })
+    expect(m).toMatchObject({ value: '1.8 MiB', meta: 'windows 640.0 KiB' })
+    expect(err).toMatchObject({ tone: 'warn', value: '3 since start', meta: '1 state affected · 2 aborted' })
+  })
+  it('shows a quiet strip without errors and placeholders while loading', () => {
+    const quiet = engineStrip({ ...engine, eval_errors_total: 0, eval_aborted_total: {} }, limits, [])
+    expect(quiet[3]).toMatchObject({ tone: 'ok', value: 'None since start', meta: 'no state affected' })
+    expect(quiet[0].tone).toBe('ok')
+    const loading = engineStrip(undefined, undefined, [])
+    expect(loading.map((i) => i.tone)).toEqual(['gray', 'gray', 'gray', 'gray'])
+    expect(loading[1].value).toBe('—')
+  })
+})
+
+test('statePatternError follows the server grammar for state grants', () => {
+  for (const ok of ['car.driving', 'car.*', 'home.>', '>', '*', 'a-b.c_d.e.f', '']) expect(statePatternError(ok), ok).toBeNull()
+  expect(statePatternError('a.>.b')).toMatch("'>' must be the last")
+  expect(statePatternError('a.b.c.d.e')).toMatch('At most 4')
+  expect(statePatternError('Car.driving')).toMatch('Invalid token "Car"')
+  expect(statePatternError('car..x')).toMatch('Empty token')
+  expect(statePatternError('car.')).toMatch('Empty token')
+  expect(statePatternError('$sys')).toMatch('Invalid token')
+  expect(statePatternError('a'.repeat(129))).toMatch('128 bytes')
+})
+
+test('broadFilter flags filters that match every domain', () => {
+  for (const f of ['evt.>', 'evt.*.door', 'evt.*.>', 'evt.*']) expect(broadFilter(f), f).toBe(true)
+  for (const f of ['evt.home.>', 'evt.home.*.open', 'evt.car.ignition.on']) expect(broadFilter(f), f).toBe(false)
+})
+
+test('statesRefetchInterval slows down once more than the first page is loaded', () => {
+  expect(statesRefetchInterval(0)).toBe(10_000)
+  expect(statesRefetchInterval(1)).toBe(10_000)
+  expect(statesRefetchInterval(3)).toBe(60_000)
+})
+
+test('definitionKey changes with anything the dry run evaluates', () => {
+  const a = { ...emptyStateForm, filters: ['evt.car.>'], set: 'true' }
+  expect(definitionKey(a)).toBe(definitionKey({ ...a }))
+  expect(definitionKey({ ...a, set: 'false' })).not.toBe(definitionKey(a))
+  expect(definitionKey({ ...a, windows: [{ name: 'w', duration_seconds: 600, where: '', value: '', key: '' }] })).not.toBe(definitionKey(a))
+  expect(definitionKey({ ...a, name: '' })).toBe(definitionKey({ ...a, name: 'test' }))
 })

@@ -5,6 +5,14 @@
   background: var(--mantine-color-body);
 }
 
+.grid {
+  outline: none;
+}
+
+.grid:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--pulse-focus);
+}
+
 .header,
 .row {
   display: grid;
@@ -17,8 +25,6 @@
   height: 28px;
   font-size: var(--mantine-font-size-xs);
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.02em;
   color: var(--mantine-color-dimmed);
   background: var(--mantine-color-default-hover);
   border-bottom: 1px solid var(--mantine-color-default-border);
@@ -44,6 +50,22 @@
 
 .row[data-selected] {
   background: var(--mantine-primary-color-light);
+}
+
+/* The keyboard's active row: visible only while the grid has focus. */
+.grid:focus-visible .row[data-active] {
+  box-shadow: inset 2px 0 0 var(--pulse-focus), inset 0 0 0 1px var(--pulse-border);
+}
+
+/* Row actions appear on hover, on the active or selected row and when something inside has focus. */
+.row :global(.pulse-row-actions) {
+  opacity: 0;
+}
+.row:hover :global(.pulse-row-actions),
+.row[data-selected] :global(.pulse-row-actions),
+.row[data-active] :global(.pulse-row-actions),
+.row:focus-within :global(.pulse-row-actions) {
+  opacity: 1;
 }
 
 .cell {

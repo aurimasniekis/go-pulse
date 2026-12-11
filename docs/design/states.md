@@ -854,7 +854,8 @@ Details the windows settled while implementing §5.7.1–§5.7.3; none relaxes a
 - **Busy windows rarely tick:** a window that gets an event in every bucket is pruned by those events. The benchmark
   forces the worst case of §5.7.5 instead (1 024 one-minute windows, each losing a non-empty bucket every second, 256
   values re-evaluated per tick): tick plus commit p99 47–58 ms on the reference node (`BenchmarkTickLatency`;
-  `TestTickLatency` runs the same check in CI's timing gate, `make test-cost`, without the race detector).
+  `TestTickLatency` runs the same check in CI's timing gate, `make test-cost`, without the race detector, with its
+  database on a memory filesystem so the runner's disk flush stays out of it: ADR-0048).
 - **Program memory (open, R-07).** `pulse_state_memory_bytes` estimates compiled programs from their source length,
   calibrated on expr-lang v1.18.1: about 1.6 KiB for `window.opens.count`, 8.7 KiB for the reducer of §4.3 (b), and
   97 KiB for an expression at the 256-node cap. §5.5's "≤ ~16 KiB per state" holds for typical definitions but not for
@@ -923,6 +924,11 @@ Details the backfill settled while implementing §5.4 and §5.7.4; none relaxes 
   `pulse_state_backfill_failures_total` counts it; saving the definition again retries. "complete_from = the start of
   the last attempt's span" could not be honoured: that attempt never reached the checkpoint, so committing its data
   would skip events or need an unbounded read, and the windows report where their data actually starts instead.
+- **Re-derived values read the windows at engine time.** When windows were rebuilt and the value was re-derived, the
+  hand-over drops what left the windows by engine time and, if something left or `partial` ended, evaluates `value`
+  once as a decay tick at the latest such boundary, as the live tick would. Without it a value last evaluated at the
+  newest replayed event's stream time could read `partial` (that window reaches back before the read's start) until
+  the next tick (ADR-0051).
 - **Window-only changes re-evaluate once.** When windows were rebuilt but the value was not re-derived, the hand-over
   evaluates `value` once like a decay tick at engine time (`trigger == 'tick'`, §4.1), so a value reading a rebuilt
   window does not wait for the next event; reducer guards keep counters intact.

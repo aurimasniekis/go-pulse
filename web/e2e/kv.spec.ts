@@ -24,14 +24,14 @@ test('kv: create bucket, set and read a key, history, delete', async ({ page, re
   await expect(page.getByText(/devices.lamp set \(revision \d+\)/)).toBeVisible()
 
   const keys = page.getByTestId('kv-keys')
-  await expect(keys.getByRole('row')).toHaveCount(2)
+  await expect(keys.getByRole('row')).toHaveCount(3) // header + 2 keys
   await keys.getByRole('row', { name: /ui\.mode/ }).click()
   const drawer = page.getByRole('dialog', { name: 'ui.mode' })
   await expect(drawer.getByTestId('payload')).toContainText('"mode": "day"')
   await expect(drawer.getByRole('row')).toHaveCount(2) // two revisions
   await drawer.getByRole('button', { name: 'Delete' }).click()
   await expect(page.getByText('Key deleted')).toBeVisible()
-  await expect(keys.getByRole('row')).toHaveCount(1)
+  await expect(keys.getByRole('row')).toHaveCount(2) // header + 1 key
 
   await page.getByRole('button', { name: 'Delete bucket' }).click()
   const confirm = page.getByRole('dialog', { name: `Delete bucket ${bucket}` })
@@ -79,9 +79,10 @@ test('audit: time filter and settings time zone', async ({ page }) => {
   await expect(page).toHaveURL(/since=/)
   await expect(page.getByTestId('audit-table')).toBeVisible()
 
-  await page.goto('/settings')
+  await page.goto('/settings?tab=server')
   await expect(page.getByTestId('config')).toContainText('PULSE_BACKUP_ENABLED')
   await expect(page.getByTestId('config')).not.toContainText('pulse-dev-not-a-secret')
+  await page.goto('/settings')
   await page.getByTestId('tz').getByText('UTC').click()
   await expect(page.getByTestId('tz-example')).toContainText(/\d{2}:\d{2}:\d{2}\.\d{3}Z/)
   await page.reload()

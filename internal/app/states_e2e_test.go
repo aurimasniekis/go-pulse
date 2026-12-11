@@ -53,6 +53,30 @@ func TestStatesCarDrivingEndToEnd(t *testing.T) {
 		}
 	}
 	a.StateEng.Reload()
+	// Wait until the engine has taken over every create request (§5.4 skip point) and finished it. Create only
+	// signals the engine; until it rereads the definitions, an event is already behind the skip point it will record.
+	// car.recent has backfill "none", so its rules never see such an event (its rebuilt window does), and its value
+	// would stay at the initial 0.
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		pending := ""
+		for _, name := range []string{"car.driving", "car.engine", "car.trips", "car.recent"} {
+			st, err := a.States.GetByName(ctx, name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if st.Backfilling {
+				pending = name
+				break
+			}
+		}
+		if pending == "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s: create backfill not finished within 10s", pending)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 
 	// A token for the protected car states only: a narrow wildcard state grant, no publish.
 	_, secret, err := tokens.New(a.DB).Create(ctx, tokens.CreateInput{Name: "car-widget", ExpiresIn: time.Hour,
@@ -86,15 +110,20 @@ func TestStatesCarDrivingEndToEnd(t *testing.T) {
 		t.Helper()
 		deadline := time.Now().Add(within)
 		var code int
-		var body string
+		var body, lastOK string
 		for {
-			if code, body = read(name, token); code == http.StatusOK && body == want {
-				return
+			code, body = read(name, token)
+			if code == http.StatusOK {
+				if body == want {
+					return
+				}
+				lastOK = body
 			}
 			if time.Now().After(deadline) {
-				t.Fatalf("%s: want %s within %s, last read %d %q", name, want, within, code, body)
+				t.Fatalf("%s: want %s within %s, last read %d %q, last successful read %q", name, want, within, code, body, lastOK)
 			}
-			time.Sleep(10 * time.Millisecond)
+			// The public listener allows 20 requests/s per address (burst 40): poll below that or the polling itself gets 429.
+			time.Sleep(100 * time.Millisecond)
 		}
 	}
 

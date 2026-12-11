@@ -97,7 +97,7 @@ test('tokens: create, publish through the public API, revoke', async ({ page, re
   expect(denied.status()).toBe(403)
 
   await page.goto(`/explorer?subject=evt.tok${run}.>`)
-  await expect(page.getByTestId('events-table').getByRole('row')).toHaveCount(1)
+  await expect(page.getByTestId('events-table').getByRole('row')).toHaveCount(2) // header + 1 event
   await expect(page.getByTestId('events-table')).toContainText('ci.build.done.v1')
 
   await page.goto('/tokens')

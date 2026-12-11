@@ -1,4 +1,7 @@
 import type { Schemas } from '@/api/client'
+import { formatBytes, formatNumber } from '@/lib/format'
+import { enginePulse, type HealthItem } from '@/lib/overview'
+import type { StatusTone } from '@/theme/tokens'
 
 export type AdminState = Schemas['AdminState']
 export type StateBody = Schemas['StateBody']
@@ -144,6 +147,47 @@ export function validateStateForm(v: StateFormValues, isNew: boolean): Record<st
   return e
 }
 
+/** Server limits of a state name or `state` grant pattern. */
+export const maxStatePatternBytes = 128
+export const maxStatePatternTokens = 4
+const stateTokenRe = /^[a-z0-9_-]+$/
+
+/**
+ * Checks a `state` grant's name or pattern against the server's grammar: up to 4 dot-separated tokens of [a-z0-9_-],
+ * '*' for one token and '>' only as the last. Null when valid or empty (the server reports a missing one).
+ */
+export function statePatternError(s: string): string | null {
+  if (s === '') return null
+  if (new TextEncoder().encode(s).length > maxStatePatternBytes) return `At most ${maxStatePatternBytes} bytes`
+  const toks = s.split('.')
+  if (toks.length > maxStatePatternTokens) return `At most ${maxStatePatternTokens} dot-separated tokens`
+  for (const [i, t] of toks.entries()) {
+    if (t === '>') {
+      if (i !== toks.length - 1) return "'>' must be the last token"
+    } else if (t !== '*' && !stateTokenRe.test(t)) {
+      return t === '' ? 'Empty token (two dots or a dot at an end)' : `Invalid token "${t}": use a-z, 0-9, _ and -, '*' or a final '>'`
+    }
+  }
+  return null
+}
+
+/** A filter that matches events of every domain (`evt.>`, `evt.*.…`): the engine reads far more than one area. */
+export function broadFilter(f: string): boolean {
+  const toks = f.split('.')
+  return toks[0] === 'evt' && (toks.length < 2 || toks[1] === '*' || toks[1] === '>')
+}
+
+/** Refetch cadence of the states list: each refetch re-reads every loaded page, so once a search has loaded more
+ * than the first page it slows from every 10 s to once a minute. */
+export function statesRefetchInterval(pages: number): number {
+  return pages > 1 ? 60_000 : 10_000
+}
+
+/** What a dry run evaluates for these form values: a run is stale once this differs from the run's. */
+export function definitionKey(v: StateFormValues): string {
+  return JSON.stringify(bodyFromForm({ ...v, name: v.name || 'test' }))
+}
+
 /** JSON text of a value for the table: compact and truncated. */
 export function valueText(v: unknown, max = 60): string {
   const t = JSON.stringify(v ?? null) ?? 'null'
@@ -166,4 +210,64 @@ export function stateWarnings(v: Pick<StateFormValues, 'visibility' | 'change_ev
   }
   if (v.backfill === 'replay') out.push('Replay re-applies up to 7 days of events: counters older than that come out low; use reset if a counter drifts.')
   return out
+}
+
+/** The status word a state's pill shows (colour comes from statusColor, so the word is what carries the meaning). */
+export function stateStatus(s: Pick<AdminState, 'enabled' | 'backfilling'> & { current: Pick<AdminState['current'], 'active'> }): 'disabled' | 'backfilling' | 'active' | 'cleared' {
+  if (!s.enabled) return 'disabled'
+  if (s.backfilling) return 'backfilling'
+  return s.current.active ? 'active' : 'cleared'
+}
+
+/** Tone of a visibility pill: public is called out, protected is the quiet default. */
+export function visibilityTone(visibility: string): StatusTone {
+  return visibility === 'public' ? 'info' : 'gray'
+}
+
+/** The four cards of the States engine strip: engine, definitions, memory and errors. */
+export function engineStrip(
+  engine: Schemas['StatesEngineHealth'] | undefined,
+  limits: Schemas['StateLimits'] | undefined,
+  states: readonly Pick<AdminState, 'current'>[],
+  engineError?: unknown,
+): HealthItem[] {
+  const pulse = enginePulse(engine, engineError)
+  const affected = states.filter((s) => s.current.errors > 0).length
+  const aborted = engine ? Object.values(engine.eval_aborted_total).reduce((n, v) => n + v, 0) : 0
+  const errors = engine?.eval_errors_total ?? 0
+  const lagText = engine ? `${pulse.value.replace(/ · lag \d[\d,]*$/, '')} · lag ${formatNumber(engine.lag_messages)} ${engine.lag_messages === 1 ? 'message' : 'messages'}` : pulse.value
+  return [
+    {
+      key: 'engine',
+      title: 'Engine',
+      tone: pulse.tone,
+      value: lagText,
+      meta: engine ? `${formatNumber(engine.evaluated_total)} events evaluated since start` : ' ',
+    },
+    {
+      key: 'definitions',
+      title: 'Definitions',
+      tone: 'gray',
+      plain: true,
+      value: limits ? `${formatNumber(limits.states)} of ${formatNumber(limits.max_states)} states` : '—',
+      meta: limits ? `${formatNumber(limits.windows)} windows of ${formatNumber(limits.max_windows)} · public reads ${limits.public ? 'on' : 'off'}` : ' ',
+    },
+    {
+      key: 'memory',
+      title: 'Memory',
+      tone: 'gray',
+      plain: true,
+      value: engine ? formatBytes(engine.memory_bytes) : '—',
+      meta: engine ? `windows ${formatBytes(engine.window_memory_bytes)}` : ' ',
+    },
+    {
+      key: 'errors',
+      title: 'Errors',
+      tone: errors > 0 ? 'warn' : engine ? 'ok' : 'gray',
+      value: engine ? (errors > 0 ? `${formatNumber(errors)} since start` : 'None since start') : '—',
+      meta: engine
+        ? [affected > 0 ? `${affected} ${affected === 1 ? 'state' : 'states'} affected` : '', aborted > 0 ? `${formatNumber(aborted)} aborted` : ''].filter(Boolean).join(' · ') || 'no state affected'
+        : ' ',
+    },
+  ]
 }

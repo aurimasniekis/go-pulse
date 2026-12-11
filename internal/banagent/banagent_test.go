@@ -1,13 +1,18 @@
 package banagent
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"math/big"
+	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -102,6 +107,108 @@ func (f *fakeBackend) Apply(add, del []Element, _ time.Time) error {
 	f.mu.Unlock()
 	f.ch <- struct{}{}
 	return nil
+}
+
+type lockedBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuf) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+func (l *lockedBuf) String() string { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }
+
+// A feed that is down at startup logs no WARN; once it has answered, a later outage does.
+func TestStartupFailureIsNotWarned(t *testing.T) {
+	var down atomic.Bool
+	var answered atomic.Bool
+	down.Store(true)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if down.Load() {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
+		time.Sleep(20 * time.Millisecond) // stand in for the long poll
+		_, _ = w.Write([]byte(`{"generation":1,"bans":[]}`))
+		answered.Store(true)
+	}))
+	defer srv.Close()
+	buf := &lockedBuf{}
+	a := &Agent{URL: srv.URL, Token: "tok", Backend: &fakeBackend{set: map[netip.Prefix]time.Time{}, ch: make(chan struct{}, 10)},
+		Log: slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug}))}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = a.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	waitFor := func(sub string) {
+		t.Helper()
+		for range 100 {
+			if strings.Contains(buf.String(), sub) {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatalf("no %q in log:\n%s", sub, buf.String())
+	}
+	waitFor("waiting for pulsed ban feed")
+	if strings.Contains(buf.String(), "level=WARN") {
+		t.Fatalf("WARN at startup:\n%s", buf.String())
+	}
+	down.Store(false)
+	// The retry after the 1 s backoff gets an answer: wait for that, not for a fixed time.
+	for range 100 {
+		if answered.Load() {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !answered.Load() {
+		t.Fatalf("retry never reached the feed; log:\n%s", buf.String())
+	}
+	down.Store(true)
+	waitFor("level=WARN")
+}
+
+// Still failing StartupGrace after the start, with no fetch ever answered, is a real outage and logs WARN. The clock is
+// fake: the second attempt happens after the grace period, so the test does not have to wait for it.
+func TestStartupFailureWarnsAfterGrace(t *testing.T) {
+	epoch := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	var offset atomic.Int64 // nanoseconds since epoch
+	now := func() time.Time { return epoch.Add(time.Duration(offset.Load())) }
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if attempts.Add(1) == 2 {
+			offset.Store(int64(StartupGrace + time.Second))
+		}
+		http.Error(w, "down", http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	buf := &lockedBuf{}
+	a := &Agent{URL: srv.URL, Token: "tok", Now: now,
+		Backend: &fakeBackend{set: map[netip.Prefix]time.Time{}, ch: make(chan struct{}, 10)},
+		Log:     slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug}))}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = a.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	for range 100 {
+		if strings.Contains(buf.String(), "level=WARN") {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "waiting for pulsed ban feed") {
+		t.Fatalf("first failure not logged at INFO:\n%s", out)
+	}
+	if !strings.Contains(out, "level=WARN") {
+		t.Fatalf("no WARN %s after start without a successful fetch (attempts %d):\n%s", StartupGrace, attempts.Load(), out)
+	}
 }
 
 func TestAgentFollowsFeed(t *testing.T) {

@@ -4,7 +4,7 @@ export type AlertRule = Schemas['AlertRule']
 export type AlertParams = Schemas['RuleParams']
 
 /** Severity badge colour and label; the label always names the severity (never colour alone). */
-export const severityColor: Record<string, string> = { critical: 'red', warning: 'orange', info: 'blue' }
+export const severityColor: Record<string, string> = { critical: 'danger', warning: 'warn', info: 'info' }
 
 /** One-line summary of a rule's thresholds for the rules table. */
 export function paramSummary(kind: string, p: AlertParams): string {

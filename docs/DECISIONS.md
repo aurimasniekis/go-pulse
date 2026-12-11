@@ -174,7 +174,7 @@
 - **Status:** accepted; amended at M0 (security fix)
 - **Decision:** The plan named Go 1.27.2. At M0, govulncheck reported GO-2026-6809 (crypto/x509 distrust of compromised
   intermediates) in 1.27.2, fixed in 1.27.3, so `go.mod` declares `go 1.27.3`, the build image is `golang:1.27.3-trixie` and CI
-  installs 1.27.3 with `GOTOOLCHAIN=local`. Amended again for GO-2026-6859 (`net/http`, fixed in 1.27.4): `go.mod`, the build image and CI now use 1.27.4. Later patch releases are adopted the same way when govulncheck requires it.
+  installs 1.27.3 with `GOTOOLCHAIN=local`. Amended again for GO-2026-6859 (`net/http`, fixed in 1.27.4): `go.mod`, the build image and CI now use 1.27.4. Amended for the 1.27.5 patch release: `go.mod`, the build image (digest-pinned), CI, release and the scripts now use 1.27.5. Later patch releases are adopted the same way when govulncheck requires it.
 
 ### ADR-0020 — Rollups via headers-only ordered consumers, stored in SQLite
 - **Status:** accepted (storage amended by ADR-0024)
@@ -586,7 +586,7 @@
     state name, or a pattern without `>` of at least 2 tokens whose first token is literal and not `pulse` (`car.*`). The publish rule
     is unchanged (literal `evt.<domain>.<entity>` prefix, at least 4 tokens, no `>`); `subscribe`, `request` and
     every other action still disqualify the token. A token with only narrow `state` grants qualifies.
-  - **Change announcements:** every committed change is published on core NATS as `_sys.state.<name>`
+  - **Change announcements:** each commit that changes a state publishes it once, with its latest value, on core NATS as `_sys.state.<name>`
     (`pulse.state.changed.v1`, not stored; `_sys.state.>` becomes grantable for `subscribe`), and, for states with
     `change_events` on (the default), **also stored in `EVENTS`** as `evt.pulse.state.changed.<name>` with the same
     versioned type and document (**operator decision B**), at most once per state per second (coalesced to the latest
@@ -741,6 +741,480 @@ bound (100 ms, 2.6x the baseline p99) does not catch it either. The median bound
 provisional: revisit it once the CI medians are visible in the green logs, and move it to the CI baseline if the runners
 are slower than this machine. This is not a relaxation of a security requirement.
 Cost: a failing gate takes up to twice as long.
+Refined by ADR-0048: the gate's database is on a memory filesystem and its median is judged against a reference
+operation run on the same machine.
+
+### ADR-0047 — v0.2.0 dashboard design system: tokens, field order, status tones, drawer-vs-route, Settings split
+
+Status: accepted (operator approved the mock-ups on 2026-12-10). Refines ADR-0014; not a security-relevant change.
+
+- **Tokens.** Colours live in `web/src/theme/tokens.ts` and reach Mantine through `cssVariablesResolver`. Dark follows the
+  sibling projects' ladder (canvas, sidebar, surface, hover, elevated); light is a matching ladder. Accent is indigo; four
+  status tones (ok, warn, danger, info) replace the former seven ad-hoc hues. Font sizes 12/13/14/16/20, radii 4/6/8/10/12,
+  action icons 28 px, sentence-case badges. `theme/contrast.test.ts` checks every text token against its surfaces (WCAG AA,
+  4.5:1), including text over its own tint. Deviation from the mock-up: the light "ok" text is #036648 (the mock-up's
+  #047857 is 4.4:1 on its own tint over the canvas); the filled solid stays #047857.
+- **Field order.** The theme sets `inputWrapperOrder` to label, input, description, error, so helper text sits under the
+  box and inputs in a row line up. A monospace field uses `className="mono"` on the field (the wrapper rule makes only the
+  input mono); `ff="monospace"` stays valid on plain text but not on inputs.
+- **Status colour.** Components name a tone (`ok`, `warn`, `danger`, `info`, `gray`), never a hue; `statusColor()` in
+  `web/src/lib/status.ts` maps status words to tones.
+- **Drawer or route.** A detail view is a *drawer* when it is a read-mostly peek at a row of a list the user keeps in view
+  (a delivery log, a KV entry, a subject, a backup, a state). It is a *route* when the entity has its own sections or tabs,
+  its own destructive or credential actions, or is something people link to (a client, a user, a stream). Forms that create
+  or edit are modals. A drawer is never nested in another drawer; if it needs to grow tabs it becomes a route.
+- **Settings split.** Settings has three tabs: *Preferences* (stored in this browser only: time zone, colour scheme),
+  *Server configuration* (read-only effective configuration of pulsed) and *Single sign-on* (server, administrators).
+  `/settings?tab=server` and `?tab=sso` select the latter two.
+
+### ADR-0048 — The tick latency gate measures the engine on a memory filesystem, against a reference operation
+
+Status: accepted (proposed by the implementor in the CI de-flake work; refines ADR-0046). Not a security-relevant change:
+production code and its durability settings are unchanged.
+
+ADR-0046's two attempts did not stop `TestTickLatency` failing on CI: run 48609403373 failed both attempts (median 36 ms,
+p99 213 ms and 144 ms, max 242 ms), as did 46704815304 (median 36 ms, p99 139 ms and 151 ms). Green runs show medians of
+23–30 ms and p99 of 26–42 ms. The failing runs' medians rose only about 20%, yet each attempt took twice as long, so the
+extra time sat in a few very slow operations, not in the engine's work.
+
+Splitting each tick at the start of its commit showed where the time goes. On the reference node's disk a tick is 24 ms
+median: 1.8 ms of in-memory work (pruning 1 024 windows, evaluating 256 values) and 22 ms of commit, almost all of it
+the device flush that `synchronous=FULL` waits for. The commit also held the whole tail (max 146 ms, work max 5 ms). On
+tmpfs the same commit takes 9 ms and the tick 11 ms (p99 13 ms). A runner's disk that stalls for 100–300 ms puts those
+stalls into the tick's p99, and a second attempt on the same disk stalls again. The gate was measuring the runner's
+disk, not the engine.
+
+Decision: the gate's database lives on a memory filesystem (`/dev/shm`, checked to be tmpfs; on other systems it falls back
+to disk and says so in the log). Every SQLite statement, page write and fsync call still runs. Only the device's flush
+latency is left out, and that is a property of the host's storage, not of the code. Two checks keep the gate from going
+blind where the flush used to show a regression:
+
+- **One commit per tick.** `tickLatencies` counts the commits of each tick (the engine's `commit:*` crash points) and
+  fails on anything but one. A change that splits a tick into several transactions (several durable syncs in
+  production) fails at once, whatever the disk. It is a count, so noise cannot affect it.
+- **The median is judged against the machine, not in milliseconds.** The first attempt at this ADR moved the median
+  bound to the tmpfs baseline (20 ms, then 25 ms). CI then showed that runners differ by 1.7× in speed: tick medians of
+  15.3, 16.7 and 25.9 ms, each with a tight tail (p99 17, 21 and 31 ms; run 48640790422 attempt 2 failed 25 ms on a
+  runner that was uniformly slower, not noisy). An absolute median bound cannot tell a slow runner from a regression.
+  ADR-0046's 50 ms on disk had the same flaw, and did not catch an engine slowdown either: the in-memory work it was
+  meant to guard was 2 ms of a 24 ms tick. So before each tick the gate now runs a reference operation (`tickRef`): in
+  one transaction on its own tmpfs database, the same SQL shape as a tick's commit (prune and append a bucket in 1 024
+  windows' rows, rewrite 256 values) plus JSON encoding of 256 values, with no engine code. The bound is on the ratio of
+  the medians: tick ÷ reference < 4. On the reference node the ratio is 2.47–2.50 idle, 2.27–2.30 with the CPU
+  shared 2× and 2.74–2.84 at 3×, while the medians themselves range from 11 to 31 ms. Injected CPU work in the engine's
+  tick: about 1.7× (median 19.3 ms) gives 4.25 idle (fails) and 3.84 under 2× sharing (passes, just under). 2× (22.6 ms)
+  gives 5.0 idle and 4.5 under 2× sharing (both fail). The p99 bound stays §5.7.5's absolute 100 ms (CI p99 on tmpfs:
+  17–31 ms).
+
+The gate keeps ADR-0046's two attempts. It still logs median, p99 and max of every attempt, now with the part before
+the commit, the reference median and the ratio, so CI shows them on green runs too. The ratio bound of 4 is provisional:
+revisit it if CI ratios turn out to differ from the reference node's. Cost: about 9 s per attempt on the reference node
+(it was 12–28 s on disk).
+
+### ADR-0049 — MCP server: streamable HTTP on the public listener, bearer tokens and OAuth for remote apps
+
+Status: accepted (operator request for v0.2.0, 2026-12-10). **Security-relevant change**: it adds a new credential type
+(OAuth access and refresh tokens for MCP apps), a new unauthenticated surface on the public listener (OAuth metadata,
+registration, authorization and token endpoints) and an operator consent flow. It does not relax any existing
+requirement: every MCP read passes the same grant checks as the token API. New requirements PL-MCP-001..008.
+
+**Transport.** pulsed serves the Model Context Protocol (go-sdk, the library the sibling projects use) at
+`/api/v1/mcp` on the public listener, as stateless streamable HTTP with JSON responses: every POST carries its own
+credential, so there is no session to steal or pin to a replica. Off by default (`PULSE_MCP`), it needs the public
+listener. The SDK's localhost DNS-rebinding guard is disabled because it rejects non-loopback Host headers behind the
+edge; it is redundant here because every request needs a bearer credential in a header (a browser page cannot attach
+one cross-origin without the token) and CORS answers `*` without credentials. The listener's route allowlist, per-IP
+limit (20 req/s), AOP and ban feed apply unchanged.
+
+**Identities and grants (least privilege).** An MCP caller is one of:
+
+- an existing HTTP token (`Authorization: Bearer pulse_<prefix>_<secret>`), authenticated by the same code as the token
+  API (hash lookup, expiry, revocation, source networks), with that token's grants;
+- an OAuth connection: a registered app that an operator approved. The connection carries the natsauth grants the
+  operator typed on the consent page, nothing else. Scopes are coarse requests (`events:read` → `subscribe` grants,
+  `states:read` → `state` grants); a grant whose action no requested scope covers is refused, as are durable names,
+  streams other than `EVENTS` and reserved subjects (the same validation as client grants), at most 32 grants. The scope
+  table is the extension point for MCP 2/2; a new scope must map to an existing grant action and its checks.
+
+Personal access tokens (dashboard credentials) are refused, so an MCP app never acts with an operator's dashboard rights.
+Tools call the same functions as the HTTP API: `checkGrant` for `subscribe` on reads of events (403 text "no subscribe
+grant") and `stateReads.resolve` for states (the same "not found" for missing and ungranted states). MCP 1/2 ships four
+read-only tools: `whoami`, `list_states`, `read_state`, `read_events` (at most 50 events a call, cursor paging).
+
+**OAuth 2.1 (authorization server inside pulsed).** Ported from go-playhead's design and kept to what remote MCP apps use:
+
+- metadata: RFC 9728 protected-resource metadata at `/.well-known/oauth-protected-resource/api/v1/mcp` (and without the
+  path), RFC 8414 server metadata; a 401 from the MCP endpoint names the resource metadata in `WWW-Authenticate`;
+- RFC 7591 dynamic registration of public clients only (`token_endpoint_auth_method=none`, no secrets); redirect URIs
+  must be `https`, or `http` on a loopback address; no custom schemes, fragments, credentials or non-ASCII; at most 5.
+  Client ID metadata documents are not supported (deferred). `PULSE_MCP_OAUTH_REGISTRATION=false` closes new
+  registrations (amended by ADR-0050: existing apps keep working);
+- authorization code with PKCE `S256` only (no `plain`), exact string match of the redirect URI against the registered
+  list, RFC 8707 `resource` (must be the MCP endpoint, else `invalid_target`), RFC 9207 `iss` on the redirect.
+  Errors before the redirect URI is validated render a page on pulsed and never redirect;
+- consent in the dashboard (`PULSE_ADMIN_URL` + `/connect`): the operator must be signed in (password or SSO, sign-in
+  returns to the page), mutations carry the session's CSRF token and pass the same-origin check, approving needs
+  `clients.write` and recent authentication; denying needs only a session. The page shows the app's self-asserted name
+  as unverified and where it returns to;
+- tokens: opaque 256-bit values (`pulse_oat_` access, `pulse_ort_` refresh), stored as SHA-256 only. The access token is
+  bound to the MCP resource: the token API and the admin API do not accept it.
+
+**Lifetimes.** Authorization request 10 min; code 1 min, single use (a second use revokes the connection, RFC 9700);
+access token 1 h; refresh token 30 d, rotated on every use (reuse of a spent refresh token revokes the connection);
+connection 90 d, after which the operator approves again. No token outlives its connection. Unused registrations beyond
+100 make room by dropping the oldest unconnected ones; an hourly purge deletes expired rows.
+
+**Revocation.** The app can revoke (RFC 7009, any token of the connection ends the connection). The operator can
+disconnect a connection or delete an app on the MCP apps page (`clients.write`); both take effect on the next request.
+A connection also stops working when the approving user is disabled or loses `clients.write`.
+
+**Audit.** Every tool call writes `mcp.call` (target: tool; actor `token:<name>` or `app:<connection>`; result
+`ok`/`denied`/`error`; details: via, tool, token or app, the subject or state asked for, the error), including
+rate-limited and refused calls. OAuth writes `oauth.register`, `oauth.approve`, `oauth.deny`, `oauth.connect`,
+`oauth.revoke` and `oauth.client.delete`. No token, code or verifier is ever logged.
+
+**Rate limits.** Registration 10/h per address and 100/h overall; authorize 30/min per address; token 1/s (burst 30) per
+address; revoke 30/min; tool calls 2/s (burst 60) per identity; plus the listener's 20 req/s per address. Invalid MCP
+bearer tokens answer 401 `invalid_token` and feed the ban detector like the token API (`http_token`); a request with no token gets a 401
+challenge without a ban feed, which MCP clients need for discovery.
+
+**Deferred to MCP 2/2:** the full tool set (and write tools, which will need new scopes and their own review), client ID
+metadata documents, per-app tool allowlists. The tool set and the review follow-ups are ADR-0050.
+
+### ADR-0050 — MCP tools for events, publishing, streams, system and alerts; follow-ups to ADR-0049
+
+Status: accepted (operator request for v0.2.0, 2026-12-10). **Security-relevant change**: it adds the first MCP tool that
+writes (publishing), a new OAuth scope, and tightens the OAuth authorization server. It relaxes nothing: every tool
+passes the checks of the HTTP API and no new credential type or grant action exists. Requirements PL-MCP-009 and
+PL-MCP-010; PL-MCP-002, -004, -006 and -008 are refined.
+
+**Tool set (twelve).** The four of ADR-0049 stay. New: `search_events`, `get_event`, `publish_event`, `list_streams`,
+`stream_stats`, `system_info`, `list_alerts`, `alert_history`. `read_state` takes `verify`. Each tool is registered through
+`addTool` (rate limit, metrics, `mcp.call` audit), calls the HTTP API's own functions (`checkGrant`, `stateReads.resolve`,
+the query engine, `publishOne`, the overview and alert services) and has no grant action of its own. What each needs:
+
+| Tool | Needs | Notes |
+|---|---|---|
+| `search_events` | `subscribe` grant covering the subject | The Explorer's engine: `since` / `until` (stream time, inclusive both ways), newest first by default, `type`, `contains`, `json_path` / `json_value`, cursor paging. 1–50 events a page (default 20); each payload is cut at 1 KiB and marked `data_truncated`; the raw headers are not returned. State change events carry `verified` (pulsed's Ed25519 signature checked against the state keys). |
+| `get_event` | `subscribe` grant covering the event's subject | By sequence in `EVENTS`, payload cut at `max_bytes` (default 16 KiB, at most 64 KiB). The grant is checked after the read, and a missing event and one outside the grants give the same "event not found" (as states do), so sequence numbers do not reveal what exists. |
+| `publish_event` | `publish` grant covering the subject | The token API's checks: reserved subjects (state changes, alerts, state notifications) are refused whatever the grants. Payload at most 64 KiB, `id` is the idempotency key (`Nats-Msg-Id`), source defaults to `mcp:<name>`. Not read-only, not destructive. `events:publish` is the scope; no connection holds it unless the app asked for it by name **and** the operator typed publish grants. |
+| `read_state` `verify` | `state` grant; also a `subscribe` grant on `evt.pulse.state.changed.<name>` for the change | Returns the latest change event with `verified`; without the second grant only the state, with the reason. |
+| `list_streams` | any `subscribe` grant | Only streams the grants name (`EVENTS` for apps), with totals. |
+| `stream_stats` | `subscribe` grant on the stream | The Overview's KPIs: totals, events in the last hour and day, disk forecast. The subject, prefix and type rankings are left out: they would name subjects the grants do not cover. Totals are for the whole stream: a subscribe grant on a stream already lets the holder read its info with NATS `$JS.API.STREAM.INFO` (the same totals), so the tool shows nothing the grant does not. The subject index's cap is not returned (a setting, PL-MCP-010). |
+| `system_info` | any identity | Version, readiness, uptime. No profile, Go version, addresses, certificates, CA or settings. |
+| `list_alerts`, `alert_history` | `subscribe` grant covering `_sys.alert.>` | The subject pulsed publishes alert notifications on, which operators can already grant. Rules (without `last_error`, which can quote configuration), what fires, history (1–50 a page, `before_id` paging). Notifier settings are not returned. 503 "alert engine is not running" when it is off. |
+
+The grant model is unchanged on purpose: dashboard permissions (`dashboard.read`, `system.read`) belong to operators, and an MCP
+identity has none. Where the HTTP API has no grant-based equivalent (streams, alerts) a `subscribe` grant on the data the tool
+describes stands in, and anything broader than that (settings, connection details, subject rankings) is not offered.
+Not offered at all: stream, consumer, state, hook, alert-rule or client management, KV and object stores, the request
+bridge, and anything that needs an operator's session.
+
+**Scopes.** `events:read` (`subscribe`), `states:read` (`state`), new `events:publish` (`publish`). An authorization request
+that names no known scope is offered the two read scopes only; publishing has to be asked for. The consent page already
+lists scopes and takes grants per action; approval still refuses grants the app did not ask for, reserved subjects and more
+than 32 grants. The MCP apps page lists the tools and what each needs.
+
+**Context limits.** Pages are at most 50 events of at most 1 KiB of payload; one event is at most 64 KiB; list_states 200;
+list_alerts 100 rules; alert_history 50. Cursors and `next` values are opaque; anything beyond the limits is a 422 naming it.
+
+**Follow-ups to ADR-0049 (security review of PR 50).**
+
+1. *Ban feed.* An OAuth access token that no row matches (malformed, never issued, purged) still feeds the ban detector like
+   any bad bearer token. Revoking a connection keeps its token rows, and expired ones are purged a day after they expire, so a known token is never mistaken for a guess. A token that is known but expired, replaced by a refresh or revoked answers 401 `invalid_token`
+   without a feed: a well-behaved app meets that every hour. (`oauth.ErrUnknownToken` vs `ErrInvalidToken`.) A refresh keeps the
+   previous access token valid for 60 seconds (`oauth.RefreshGrace`) or until its own expiry, so calls in flight do not fail. Reuse
+   of a spent refresh token still ends the connection and every token at once.
+2. *Limiters.* The token, authorize, register and revoke limiters key IPv6 callers by /64, since one subscriber holds the whole
+   prefix; each caller's bucket is checked before the shared ceiling, so a refused request never spends the ceiling and one
+   prefix can use at most its own burst of it (30, then 1 a second against the ceiling's 10 a second).
+3. *Pending requests.* Each app has at most 20 open authorization requests (429 `temporarily_unavailable` beyond), and expired
+   undecided requests are deleted on every insert, not only by the hourly purge.
+4. *Registration switch.* `PULSE_MCP_OAUTH_REGISTRATION=false` stops new registrations and removes the registration endpoint
+   from the metadata; apps that registered earlier keep their connections, refresh, and can ask for approval again. To cut an
+   app off, disconnect or delete it. This replaces the sentence in ADR-0049 that said it also stops existing apps' tokens.
+5. *Refresh details.* A refresh needs `client_id` (every client is public), and its `scope`, when sent, must equal the
+   connection's scope (order does not matter): this server does not narrow a connection's scope, and a request for anything else
+   is `invalid_scope` rather than an answer that claims more than was asked.
+
+**Resources.** The sibling projects (go-playhead, go-orbit) serve read-only MCP resources and no prompts; Pulse follows: `pulse://whoami`,
+`pulse://states` (what `list_states` returns) and `pulse://guide` (static text). A read takes the same identity, per-identity rate
+limit and audit record (`mcp.call`, tool `resource:<name>`) as a tool call and returns only what the matching tool would.
+
+**Deferred.** Prompts, per-app tool allowlists, client ID metadata documents, and a `system`-style grant action that would let
+an operator hand out stream or settings access to an app.
+
+### ADR-0051 — A catch-up's hand-over runs the decay tick that is already due
+
+Status: accepted (implementor, v0.2.0 hardening). Not a security-relevant change: no access rule changes, and no
+window claims more history than before.
+
+A catch-up that rebuilds windows sets their `complete_from` to the start of its read, engine time − range when it
+started (§5.7.4). A value it re-derives (`replay`, `last` with a range) is last evaluated at the newest replayed
+event's stream time. When a bucket boundary falls between that event and engine time, the window at the event's time
+reaches back before `complete_from`, so the committed and announced value read `window.x.partial == true`; the
+live engine's decay tick for the end of `partial` (§5.7.3) corrected it shortly after, as a second revision and a
+second change event. Counts were right; the flag was transiently wrong (seen as a ~2% flake of
+`TestBackfillEnableRebuildsWindows` under `-race`, made tolerant by PR #41).
+
+Decision: when windows were rebuilt and the value was re-derived, the hand-over drops what left the windows by engine
+time and, if something left or `partial` ended, evaluates `value` once as a decay tick at the latest such boundary,
+exactly as `ticks` would, before it commits. The window-only case already re-evaluated at engine time (§5.7.4
+*Window-only changes re-evaluate once*) and is unchanged.
+
+Rejected: anchoring `complete_from` to what the value was evaluated against instead. The window at the last
+replayed event's time genuinely covers time before the read started (for an old last event, arbitrarily far
+before), so `partial` there is honest. Making it false would mean reading further back than the range or claiming
+completeness for time that was never read.
+
+Why this never claims completeness for time that was not replayed: `complete_from` and `partialAt` are untouched.
+The tick reads the window at a boundary at or after the end of `partial`, where the window's lowest bucket starts at
+or after `complete_from`; every event stored from `complete_from` up to the hand-over checkpoint H was read by the
+catch-up, and everything after H goes through the live engine. The result is the value the live tick would have
+produced (the window content at the latest boundary equals the content at engine time, §5.7.3), committed in the
+hand-over's transaction instead of after it. Like the existing window-only re-evaluation, the tick time is engine
+time without the sweep's consumer check (§5.5); while the engine lags, engine time is the newest processed stream
+time, so no undelivered event can precede it.
+
+Test: `TestBackfillHandOverRederivedValueAtEngineTime` moves the test clock 25 s past the events (10 s buckets), so
+the old behaviour fails on every run (revision 2 or `[10,true]`); `TestBackfillEnableRebuildsWindows` asserts
+`[n,false]` at once again.
+
+### ADR-0052 — Saved Explorer views per user, in SQLite; a capped, audited event export
+
+Status: accepted (implementor, v0.2.0). Not a security-relevant change: no access rule is relaxed, and the export
+reads only what `GET /events` already returns to the same permission (`events.read`).
+
+**Saved views.** Explorer views were kept in the browser (`localStorage`). They are now rows of `explorer_views`
+(migration 0017) owned by the signed-in dashboard user: `id`, `user_id` (cascade on user delete), `name` (unique per
+user, case-insensitive), the filter set as JSON (`stream`, `subject[]`, `dir`, `start_seq`, `to_seq`,
+`start_time`, `end_time`, `type`, `header[]`, `contains`, `json_path`, `json_value`) and the relative range
+`preset` (`24h`: opening the view recomputes the start, as before). `GET/POST /explorer/views`,
+`PUT/DELETE /explorer/views/{id}` need `events.read`; every query filters on the caller's `user_id`, so another
+user's view answers 404, never 403 (no existence leak). A view is validated with the same rules as `GET /events`
+(header `key=value`, `json_path` with `json_value`, start not after end), so a saved view always opens. At most 50
+views per user (422 beyond), a duplicate name answers 409. Views hold filters, not events, and are not audited.
+Views left in a browser are offered for a one-time import (they are POSTed one by one, then removed locally); the tail
+page's browser views are unchanged.
+
+**Export.** `GET /events/export?format=ndjson|csv&max=N` plus the Explorer's filters streams the matching events,
+paging the same query engine under its own budgets (50k messages, 64 MB, 3 s per page), and adds hard limits per
+export: `max` events (default 10,000, at most 50,000), 1,000,000 scanned messages, 64 MiB of body and 60 s. At most
+two exports run at once (429 otherwise). The first page is read before the response starts, so a bad request or a
+busy engine answers with a status. A stopped export ends with a marker, because headers are gone by then and a
+browser cannot read trailers: a final `{"_pulse_export":{"truncated":true,"reason","exported","last_seq","max"}}`
+line (NDJSON) or `# truncated: reason=… exported=… last_seq=… max=…` line (CSV). A complete export has none. The
+dashboard reads it and says why it stopped and where to continue (`last_seq`, with `start_seq` in the scan
+direction). CSV (`seq, stream_time, subject, type, id, source, content_type, size, encoding, data`) prefixes cells that
+start with `= + - @` or a control character with a quote, so a spreadsheet does not run payload text as a formula.
+Every write to the client has a deadline (15 s, never past the time cap plus one write timeout), so a client that stops
+reading is dropped after a failed write, ends the export with reason `write`, and gives its slot back. The byte cap is
+checked after every event, not every page. Every export is audited as `events.export` (target: stream; format, events, scanned messages, bytes, whether and why
+it stopped, and which filters were set, with payload filters reduced to a flag).
+
+Rejected: an unbounded export (a stream can hold terabytes and a client can stall the engine), a cursor in the marker
+(a stop mid-page has no cursor; `last_seq` resumes exactly), and HTTP trailers (invisible to `fetch`).
+
+### ADR-0053 — Replaying stored events to an outbound webhook
+
+Status: accepted (implementor, v0.2.0). **security-relevant change**: a new permission, `webhooks.replay`, lets an
+administrator send stored event payloads to a hook's URL. It adds no new destination (only an existing hook's URL,
+after the SSRF guard) and no new reader (administrators already read every event).
+
+**What it does.** `POST /hooks/outbound/{id}/replays` starts a job that reads stored EVENTS matching a filter and
+time range, **oldest first**, and POSTs each to the hook through the normal delivery path: the hook's current URL,
+headers and secret (reloaded per event), the same `Pulse-Signature` (signed at send time, so a receiver's replay
+window works), the SSRF-safe client and the delivery log. Only EVENTS are replayed (what a hook consumes). The hook is
+never rewound: its consumer, its position and its pending count are untouched, and live deliveries continue beside
+the job.
+
+**Semantics.**
+- *Filter.* The Explorer's: subjects, type, headers, payload substring, JSON path, stream-time range, sequence
+  bounds. With no subjects the hook's own filter applies; with subjects, events outside the hook's filter are
+  skipped and counted, so a hook never receives what it could not receive live. Undecodable events and state change
+  events (`evt.pulse.state.>`) that fail signature verification are skipped and counted too.
+- *Marking.* Each request carries `Pulse-Replay: true` and `Pulse-Replay-Job: <id>` (not covered by the signature,
+  like every Pulse header but the signed body) and `Pulse-Delivery-Attempt`; each delivery-log row carries the job's
+  `replay_job` (`deliveries.replay_id`), with the normal outcomes `delivered`, `retry`, `dead`. Receivers de-duplicate on
+  `Pulse-Event-Id` as for any at-least-once delivery.
+- *Retries.* Up to 3 attempts per event, waiting the hook's first backoff delays (1 s, 2 s); after the last, the
+  event is `dead` for this job and the job goes on. 10 events in a row that no attempt delivered end the job as
+  `failed`, so a wrong URL costs ten events, not the whole cap. The 12-attempt schedule and the dead-letter alert
+  belong to live delivery.
+- *Bounds.* `max_events` (default 1,000, at most 10,000; counts events sent or failed), `rate` (default 10, at most 50
+  per second), 1,000,000 scanned messages and one hour per job; one running job per hook and two overall (409). The
+  job reads through its own query engine (two parallel reads, the Explorer's budgets per page). A job that stops at the
+  cap while more events match ends `completed` with reason `max_events`.
+- *Control.* Jobs are rows in `replay_jobs` with live counters (scanned, sent, failed, skipped) saved at least every
+  500 ms, read with `GET /hooks/replays/{job}` or `GET /hooks/outbound/{id}/replays` (`webhooks.read`).
+  `POST /hooks/replays/{job}/cancel` stops one (events sent stay sent). Pausing or deleting the hook, a restart or
+  shutdown also ends the job (a restart marks leftovers `failed`: "interrupted by a restart"). A paused hook refuses a
+  new job (409). Deleting the hook deletes its jobs and log.
+- *Access and audit.* `webhooks.replay` is held by administrators only (operators can read job progress). Not behind
+  step-up: the destination is an already configured hook. Audited: `hook_out.replay` (job, cap, rate, which
+  filters were set, never payload filter text), `hook_out.replay.cancel` and `hook_out.replay.end` (state, reason,
+  counts).
+
+Rejected: rewinding the hook's consumer (it would resend everything after the point to a hook that may be paused or
+dead, and reorder against live events); a new `replay` delivery outcome (it needs a table rebuild and hides whether the
+event arrived); an arbitrary URL for a replay (it would bypass the hook's secret and review).
+
+Threat: an administrator, or a stolen administrator session, can copy event payloads to a hook URL. Mitigated by the
+role, the per-job caps, the audit trail and the SSRF guard; the same session could already read and export them.
+
+### ADR-0054 — State actions: webhooks and alerts on state changes through a transactional outbox; state history from change events — **security-relevant change**
+
+- **Status:** accepted (operator decision, 2026-12-11: ideas 2 and 4 for v0.2.0; the design below is the recommended one).
+  Adds a new way for state values to leave pulsed: to an outbound webhook endpoint and to the alert notifiers
+  (Telegram, Discord). Nothing existing is relaxed.
+- **Context:** the operator wants "home.door.front open for more than 10 minutes" to reach a phone or another service
+  without a separate consumer that re-implements the state rules. Outbound hooks (ADR-0029) and alerts (ADR-0033)
+  already deliver with retries, HMAC signatures, an SSRF-safe client, a delivery log, notifier rate limits and an alert
+  history; the engine already commits values exactly once over crashes (ADR-0043).
+- **Decision — trigger model:**
+  - An **action** belongs to one state and is configured separately from its definition (table `state_actions`, at
+    most 16 per state), so adding or changing an action never re-derives the value, bumps the definition's version or
+    changes the Terraform resource. Deleting the state deletes its actions and their queued deliveries.
+  - Triggers: `set` (cleared → set), `clear` (set → cleared), `change` (every committed change of `active` or the value,
+    i.e. every revision) and `held` (the state has been set, with the same value, for `held_seconds`, 10 s … 7 d; it
+    fires once per revision). An optional **condition** is a sandboxed expr-lang expression (the states sandbox and
+    its limits, new kind `condition`, bool) over `state` (the new value: `active`, `value`, `since`), `prev` (the value
+    before the change), `trigger` and `cause`. It is evaluated once, when the trigger matches; an error counts against
+    the action and nothing fires.
+  - A **target** is either an existing outbound hook (`webhook`, by ID) or the alert notifiers (`alert`, with a
+    severity). A state that should do both gets two actions.
+  - Causes that fire: `event`, `tick` (window decay), `ttl` and `reset` (an operator's reset is a real change now).
+    Never `backfill`: a backfill, a catch-up hand-over or a re-derivation after a definition change never fires an
+    action, and a `held` action does not arm for a revision a backfill installed.
+  - An action fires only for changes made after it was created or last enabled (`armed_at`).
+- **Decision — crash recovery, restarts and backfill:**
+  - **Exactly-once enqueue, at-least-once delivery.** When an action fires, the engine writes a row to
+    `state_action_outbox` in the same SQLite transaction as the values and the checkpoint. A crash before the commit
+    loses the row together with the values; the engine replays the same events from the checkpoint and enqueues the
+    same firing once. A dispatcher goroutine delivers the outbox and deletes a row only after its delivery succeeded
+    or gave up, so a crash during a delivery delivers it again: receivers de-duplicate on `Pulse-Event-Id`
+    (`act-<action>-<revision>`, with `-held` or `-resolved` appended for those), which is stable across retries and
+    restarts.
+  - **Historical changes never fire.** `set`, `clear` and `change` fire only when the change's engine time is at most
+    5 minutes (`ActionMaxAge`) before the wall clock at the commit. A backlog processed after downtime (the engine
+    lagging behind `EVENTS`) therefore records those firings as **skipped** instead of sending an hour-old "door
+    opened"; a crash replay of an uncommitted window (seconds old) still fires, since nothing of it was sent.
+  - **`held` timers are derived, not stored.** The engine's TTL sweep (every second while caught up, behind the sweep
+    horizon check of §5.5) checks each `held` action against the committed value: set, `max(since, changed_at) +
+    held_seconds` passed, and a revision newer than `held_rev` (the last revision the action fired for, committed with
+    the outbox row). Nothing else is kept, so a hold survives a restart: if it is still in force at the first sweep
+    after the start, it fires once, late; if the state changed meanwhile, it does not. `held` reports a condition
+    that is true now, so it is not subject to the 5-minute age rule.
+- **Decision — rate limiting and flapping:** each action has a `cooldown_seconds` (0 … 86 400, default 0): a firing
+  within the cooldown of the previous one is recorded as **suppressed** and not sent. The outbox holds at most 10 000
+  webhook rows and, as a separate budget, 1 000 alert rows, so a paused hook that fills its own budget cannot make
+  alert actions drop; a firing that finds it full is **dropped**: it is counted in the action's `dropped` counter (shown in the
+  Actions tab) and in `pulse_state_actions_total{outcome="dropped"}`, **not** in `fired`, and it starts no cooldown and
+  marks no alert as firing. A **resolution is exempt from the cap only when its firing was queued** (now or earlier): there is at most one
+  per queued firing alert, so resolutions are bounded by the number of actions, and an alert that did fire cannot stay
+  firing forever because the queue was full. A firing dropped in a batch drops that batch's resolution of it too (no
+  orphan resolutions), and drops are undone newest first so the cooldown clock ends where it started. Alert
+  actions also pass through the notifiers' own token buckets and severity floors (ADR-0033). Counters per action (fired,
+  suppressed, skipped, dropped, errors) and `pulse_state_actions_total{outcome}` show what happened.
+- **Decision — dispatcher fairness:** a round of the dispatcher looks at the oldest rows of every (target, hook) group,
+  not the oldest rows overall, so a paused or backing-off hook, however many rows it holds, cannot starve another hook or
+  the alerts. Order is kept per group. A round that delivered nothing sleeps until the earliest `next_at` of the groups
+  it could try instead of looping. An action whose outbound hook was deleted is listed as broken (`hook_missing`, "hook
+  deleted" in the dashboard); its deliveries are dropped as `gone`, once each.
+- **Decision — delivery:**
+  - `webhook`: the outbound service delivers the action document through the hook's guarded HTTP client (the SSRF
+    guard and `PULSE_OUTBOUND_ALLOW` apply unchanged), with the hook's URL, headers and secret (`Pulse-Signature` HMAC),
+    the hook's backoff (12 attempts, 1 s … 1 h) and a dead letter after the last attempt. Every attempt goes into the
+    hook's delivery log with sequence 0 and subject `evt.pulse.state.action.<state>` (never stored in a stream; the
+    manual retry of a logged delivery refuses these). Deliveries of one hook keep their order; a paused hook holds its
+    action deliveries; an action whose hook was deleted drops its queued deliveries as dead.
+  - `alert`: the dispatcher writes an `alert_history` row (rule `state_action:<action>`, key the state's name) and
+    deletes the outbox row in one transaction, then publishes `_sys.alert.state_action:<action>` and hands the message to
+    the notifiers, as built-in alerts do: the history is exactly once, a notification is best effort (in-memory queue).
+    An alert action with trigger `set` or `held` stays **firing** until the state's next change, which records
+    `resolved` (without a cooldown or condition).
+  - Document `pulse.state.action.v1`: the action (ID, name, trigger), the state (name, `active`, value, `since`,
+    `changed_at`, revision, cause, the triggering event's sequence), the previous `active` and value, `held_seconds` and
+    the firing time. It never carries the source event's payload, subject or ID.
+- **Decision — state history:** the state detail page shows a timeline of the state's past values read from its
+  change events in `EVENTS` (`evt.pulse.state.changed.<name>`), newest first, paged, with a time range, through the
+  explorer's query engine and budgets (`GET /states/{id}/history`; needs `states.read` and `events.read`). Each entry
+  says whether its signature verifies; unverified ones are marked, not hidden. With `change_events` off the response
+  says so and the page explains that there is no history to show. Change events are coalesced (at most one per second
+  per state), so the timeline can miss intermediate values; it is not a second store.
+- **Security review:**
+  - Reading actions needs `states.read`. Creating, changing or deleting one needs `states.write` **and** the
+    target's write permission: `webhooks.write` for a webhook action, `alerts.write` for an alert action. A
+    `states.write` holder alone cannot send state values to an endpoint. Every change is audited with the full
+    condition (`state.action.create`, `.update`, `.delete`).
+  - **Protected states:** an action sends the value of a protected state to the hook's endpoint, or to the chat
+    providers behind the notifiers. Turning `include_value` off (default on) sends the document without `value` and
+    `previous.value`, and alert summaries without the value. A `webhooks.write` holder could already route
+    `evt.pulse.state.changed.<name>` (the same values) to any endpoint the SSRF guard allows, so webhook actions add no
+    new reader; alert actions add the chat providers, which the operator configured from files. Public states change
+    nothing here.
+  - The webhook payload is signed by the hook's secret like every delivery; the condition runs in the expression
+    sandbox with its cost budget and deadline; an action cannot name a URL, only an existing hook.
+- **Alternatives:** actions inside the state definition (couples deliveries to re-derivation and the definition
+  version); outbound hooks filtered on `evt.pulse.state.changed.<name>` (already possible, but coalesced, no
+  `held`, no condition, no alerts, and they replay history after a hook is created with an earlier start); publishing
+  action events into `EVENTS` for hooks to pick up (stores another copy of protected values and needs a hook per
+  action); firing in the commit's goroutine (blocks the engine on HTTP); exactly-once delivery (impossible over HTTP;
+  receivers de-duplicate on the event ID).
+- **Consequences:** a `held` firing is at most about one sweep interval (1 s) late while pulsed runs, and late by the
+  downtime after a restart. After more than 5 minutes of downtime, `set`/`clear`/`change` firings from the backlog are
+  skipped, and a hold that ended during the downtime never fires. A failing hook delays its later action deliveries as
+  it delays events (ADR-0029). Requirements PL-STATE-019..022, threat T-46, migration 0018.
+
+### ADR-0055 — MCP tool allowlists per app and token, prompts, and tombstones for a deleted app's tokens
+
+Status: accepted (operator request for v0.2.0, 2026-12-11; the follow-ups deferred by ADR-0049 and ADR-0050).
+**Security-relevant change (strengthening)**: an operator can narrow what an MCP identity may do, and a deleted app's
+tokens stop feeding the ban detector. Nothing is relaxed: no scope, grant action or credential type is added, and every
+tool still runs the HTTP API's grant checks. New requirements PL-MCP-011..013.
+
+**Tool allowlists.** Each OAuth app (`oauth_clients.tools`) and each HTTP token (`http_tokens.mcp_tools`) has an optional
+list of MCP tool names; `NULL` means every tool, so existing apps and tokens behave as before. The list only narrows:
+
+- `tools/list` hides the tools outside the list (a receiving middleware on the SDK server filters the result per identity);
+- every `tools/call` checks the list in `addTool`, after the rate limit and before the tool runs, whether or not the app saw
+  the tool listed. A refused call answers a tool error ("this connection may not use the tool …"), is audited as
+  `mcp.call` with result `denied` and counts as `denied` in `pulse_mcp_tool_calls_total`;
+- resources follow their tool (`pulse://whoami` → `whoami`, `pulse://states` → `list_states`; `pulse://guide` is static
+  text and always offered), both in `resources/list` and on `resources/read`;
+- `whoami` reports the list when there is one, so a model knows why a tool is missing.
+
+The list is read with the credential on every request (the endpoint is stateless), so a change applies from the
+identity's next call. It is per app rather than per connection: a reconnection after the 90-day connection lifetime
+keeps the operator's restriction instead of silently widening it. The consent page shows the app's current list (every
+tool for a new app) and can change it with the approval (`tools` on `/mcp/requests/approve`; absent keeps it). The MCP
+apps page edits it for apps (`PUT /mcp/apps/{id}/tools`) and for active HTTP tokens (`PUT /mcp/tokens/{id}/tools`); both
+need `clients.write`, take `{all: true}` or `{all: false, tools: [...]}` (at least one known tool name; unknown names are
+422), and are audited (`oauth.client.tools`, `token.mcp_tools`, with the previous and the new list; `oauth.approve` records
+the list in force). A token's list changes nothing on the token API. The server's tool catalog
+(`mcpToolCatalog`, kept equal to the registered tools by a test) is what the dashboard offers and what names are checked
+against.
+
+**Prompts.** Three prompt templates: `summarize_events` (subject, optional since and until; uses `search_events`),
+`state_changes_today` (state name, optional since, default midnight UTC; uses `read_state` and `search_events`) and
+`explain_alert` (optional rule; uses `list_alerts` and `alert_history`). A prompt returns text only and grants nothing:
+whatever the model does next is a tool call with its own checks. An identity sees a prompt only if its allowlist covers
+every tool the prompt uses, and `prompts/get` refuses it otherwise. A get takes the per-identity rate limit and is
+audited like a tool call (`mcp.call`, tool `prompt:<name>`, target the subject, state or rule). Arguments are plain text
+of at most 256 bytes without control characters or backticks; times are RFC 3339. The sibling projects serve no prompts
+(ADR-0050); Pulse now does, because the operator asked for them.
+
+**Tombstones for a deleted app's tokens.** Deleting an app cascades to its connections and token rows, so its tokens
+became values no row matches, and a deleted app that kept calling fed the ban detector as if it were guessing tokens
+(ADR-0050 follow-up 1 kept revoked connections' rows for this reason, but deletion removed them). `DeleteClient` now
+copies the SHA-256 of each of the app's tokens into `oauth_token_tombstones` with the token's own expiry in the same
+transaction. `Authenticate` checks the tombstones when no token row matches and answers `ErrInvalidToken` (401
+`invalid_token`, no ban feed), exactly as for a revoked connection. The hourly purge deletes a tombstone a day after its
+token would have expired, the same retention as token rows, so the table is bounded by the tokens the app held (at
+most 31 days for a refresh token). A refresh with a deleted app's refresh token is `invalid_grant` as before (the token
+endpoint never feeds the ban detector). The `oauth.client.delete` audit record counts the tombstoned tokens. Deleting an
+HTTP token is unchanged: only revoked or expired tokens can be deleted, and their later use feeds the detector as on the
+token API (ADR-0031).
 
 ## 2. Open review items
 

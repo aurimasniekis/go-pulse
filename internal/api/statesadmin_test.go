@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -428,12 +429,17 @@ func matchesBody(name string, patterns ...string) string {
 	return strings.Replace(stateBody(name, ""), "type == 'car.started'", strings.Join(parts, " || "), 1)
 }
 
-// A reset while the state's backfill runs is a 409.
+// A reset while the state's backfill runs is a 409, and works once the backfill has finished. The catch-up goroutine is held
+// after its first message until the 409 was seen, so the backfill cannot finish first on a slow machine.
 func TestStatesAdminResetWhileBackfilling(t *testing.T) {
 	h := newHarness(t)
 	var o states.EngineOptions
-	o.PaceBackfill(10 * time.Millisecond)
+	release := make(chan struct{})
+	var once sync.Once
+	unhold := func() { once.Do(func() { close(release) }) }
+	o.HoldBackfill(release)
 	base := h.stateAdminWith(t, states.Limits{MaxStates: 20, MaxWindows: 8, Public: true}, o)
+	t.Cleanup(unhold) // runs before the engine's cleanup stops it
 	h.publish(t, 100)
 	st := do2(t, "POST", base, strings.Replace(stateBody("test.thing", ""), "evt.cars.>", "evt.test.>", 1)[:len(stateBody("test.thing", ""))-1]+`,"backfill":"replay"}`)
 	var code int
@@ -446,6 +452,15 @@ func TestStatesAdminResetWhileBackfilling(t *testing.T) {
 	})
 	if !strings.Contains(body, "backfilled") {
 		t.Fatalf("409 body: %s", body)
+	}
+	unhold()
+	waitUntil(t, "the reset after the backfill", func() bool {
+		resp, b := do(t, "POST", base+"/"+st.ID+"/reset", "", nil)
+		code, body = resp.StatusCode, b
+		return code != http.StatusConflict
+	})
+	if code != http.StatusOK {
+		t.Fatalf("reset after the backfill: %d %s", code, body)
 	}
 }
 

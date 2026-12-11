@@ -35,6 +35,77 @@ async function admin<T>(request: APIRequestContext, method: string, path: string
 
 const pick = <T,>(xs: T[]): T => xs[Math.floor(Math.random() * xs.length)]
 
+// Three states, one per kind of rule, so the States page shows a value, a cleared state and a matched count.
+async function seedStates(request: APIRequestContext): Promise<void> {
+  const common = { description: '', ttl_seconds: 0, visibility: 'protected', public_times: false, change_events: true, backfill: 'last', backfill_seconds: 0, enabled: true, windows: [] }
+  const door = await admin<{ id: string }>(request, 'POST', '/states', { ...common, name: 'home.door.open', description: 'Set while a door is open', filters: ['evt.home.door.>'], set: "type == 'home.door.opened.v1'", clear: "type == 'home.door.closed.v1'", value: '{open: true}', initial: { open: false } })
+  // Its actions (the state's Actions tab): an alert when a door stays open, and the door automations webhook on every change.
+  const hooks = await admin<{ id: string; name: string }[]>(request, 'GET', '/hooks/outbound')
+  const hook = hooks.find((h) => h.name === 'door-automations')
+  await admin(request, 'POST', `/states/${door.id}/actions`, { name: 'door-open-long', trigger: 'held', held_seconds: 600, target: 'alert', severity: 'warning', cooldown_seconds: 1800 })
+  if (hook) await admin(request, 'POST', `/states/${door.id}/actions`, { name: 'notify-automations', trigger: 'change', target: 'webhook', hook_id: hook.id, include_value: true })
+  await admin(request, 'POST', '/states', { ...common, name: 'weather.station.reading', description: 'The latest balcony reading', filters: ['evt.weather.>'], set: "type == 'weather.station.observed.v1'", value: '{observed: true}', initial: { observed: false } })
+  await admin(request, 'POST', '/states', { ...common, name: 'car.driving', description: 'Set between ignition on and off', filters: ['evt.car.>'], set: "type == 'car.ignition.on.v1'", clear: "type == 'car.ignition.off.v1'", value: '{driving: true}', initial: { driving: false } })
+}
+
+/**
+ * MCP apps (ADR-0049): three invented apps register, are approved with grants and make a call, so the MCP apps page has
+ * connections with a last-used time. A fourth request is left open and returned: the consent page shows it.
+ */
+async function seedMCP(request: APIRequestContext): Promise<() => Promise<string>> {
+  const b64 = (b: Buffer) => b.toString('base64url')
+  const register = async (name: string, host: string): Promise<{ id: string; redirect: string }> => {
+    const redirect = `https://${host}/oauth/callback`
+    const res = await request.post(`${publicURL}/oauth/register`, {
+      data: { client_name: name, client_uri: `https://${host}`, redirect_uris: [redirect], grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'], token_endpoint_auth_method: 'none' },
+    })
+    expect(res.ok(), `register ${name}: ${res.status()}`).toBe(true)
+    return { id: ((await res.json()) as { client_id: string }).client_id, redirect }
+  }
+  /** Starts the code flow and returns the consent request handle plus the PKCE verifier. */
+  const authorize = async (app: { id: string; redirect: string }, scope: string) => {
+    const verifier = b64(randomBytes(32))
+    const q = new URLSearchParams({
+      response_type: 'code', client_id: app.id, redirect_uri: app.redirect, scope, state: 'docs',
+      code_challenge: b64(createHash('sha256').update(verifier).digest()), code_challenge_method: 'S256',
+    })
+    const res = await request.get(`${publicURL}/oauth/authorize?${q}`, { maxRedirects: 0 })
+    expect(res.status(), 'authorize redirects to the consent page').toBe(302)
+    const req = new URL(res.headers()['location']!).searchParams.get('req')
+    expect(req).toBeTruthy()
+    return { req: req!, verifier }
+  }
+  const connect = async (name: string, host: string, scope: string, grants: Grant[]) => {
+    const app = await register(name, host)
+    const { req, verifier } = await authorize(app, scope)
+    const done = await admin<{ redirect_to: string }>(request, 'POST', '/mcp/requests/approve', { req, grants })
+    const code = new URL(done.redirect_to).searchParams.get('code')
+    expect(code).toBeTruthy()
+    const tok = await request.post(`${publicURL}/oauth/token`, {
+      form: { grant_type: 'authorization_code', code: code!, redirect_uri: app.redirect, client_id: app.id, code_verifier: verifier },
+    })
+    expect(tok.ok(), `token ${name}: ${tok.status()}`).toBe(true)
+    const access = ((await tok.json()) as { access_token: string }).access_token
+    const call = await request.post(`${publicURL}/api/v1/mcp`, {
+      headers: { Authorization: `Bearer ${access}`, Accept: 'application/json, text/event-stream' },
+      data: { jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'whoami', arguments: {} } },
+    })
+    expect(call.ok(), `mcp call ${name}: ${call.status()}`).toBe(true)
+  }
+  await connect('Desk assistant', 'assistant.example.net', 'events:read states:read', [
+    { action: 'subscribe', subject: 'evt.home.>' },
+    { action: 'state', subject: 'home.*' },
+  ])
+  await connect('Notes agent', 'notes.example.org', 'states:read', [{ action: 'state', subject: 'weather.*' }])
+  await connect('Budget helper', 'budget.example.com', 'events:read', [{ action: 'subscribe', subject: 'evt.finance.>' }])
+  // Left open for the consent page (a request lives ten minutes, so it is made just before it is shot): the app asks to
+  // read and to publish.
+  return async () => {
+    const trip = await register('Trip planner', 'trips.example.net')
+    return (await authorize(trip, 'events:read states:read events:publish')).req
+  }
+}
+
 /**
  * Dashboard users (ADR-0038): a few people with different roles, a pending invitation and an SSO provider. Mira
  * gets a password through a single-use link, so her first sign-in can show TOTP enrollment. Returns that password.
@@ -376,6 +447,7 @@ test('documentation screenshots', async ({ browser, request }) => {
   await new Promise<void>((r) => receiver.listen(receiverPort, '0.0.0.0', r))
 
   const seeded = await seedConfig(request)
+  await seedStates(request)
   const miraPassword = await seedUsers(request)
   await admin(request, 'POST', '/alerts/notifiers/telegram/test')
   await admin(request, 'POST', '/alerts/notifiers/discord/test')
@@ -411,6 +483,8 @@ test('documentation screenshots', async ({ browser, request }) => {
     .poll(async () => (await admin<{ records: { status: string; verified: boolean }[] | null }>(request, 'GET', '/backups')).records?.[0], { timeout: 120_000, intervals: [2000] })
     .toMatchObject({ status: 'ok', verified: true })
   await admin(request, 'POST', '/alerts/evaluate')
+  // After the long seeding, so that "last used" is recent and the consent request below is still open.
+  const openConsent = await seedMCP(request)
 
   const overview = async (p: Page) => {
     await p.getByTestId('range-select').getByText('1h', { exact: true }).click()
@@ -422,14 +496,53 @@ test('documentation screenshots', async ({ browser, request }) => {
     await shoot(browser, scheme, '/', `overview-${scheme}.png`, overview)
     await shoot(browser, scheme, '/explorer', `explorer-${scheme}.png`, (p) => rows(p, 'events-table'))
     await shoot(browser, scheme, '/clients', `clients-${scheme}.png`, (p) => rows(p, 'clients-table'))
+    await shoot(browser, scheme, '/mcp', `mcp-apps-${scheme}.png`, async (p) => {
+      await expect(p.getByTestId('mcp-apps').getByRole('row').nth(3)).toBeVisible()
+    })
+    // The same page scrolled to the connected apps.
+    await shoot(browser, scheme, '/mcp', `mcp-connected-${scheme}.png`, async (p) => {
+      await expect(p.getByTestId('mcp-apps').getByRole('row').nth(3)).toBeVisible()
+      await p.getByTestId('mcp-apps').scrollIntoViewIfNeeded()
+    })
+    await shoot(browser, scheme, '/states', `states-${scheme}.png`, (p) => expect(p.getByTestId('states-table').getByRole('row').nth(1)).toBeVisible())
+    const stateTab = (tab: string, ready: string) => async (p: Page) => {
+      await p.getByRole('button', { name: 'Open home.door.open', exact: true }).click()
+      await p.getByRole('tab', { name: tab }).click()
+      await expect(p.getByTestId(ready).first()).toBeVisible()
+    }
+    await shoot(browser, scheme, '/states', `state-history-${scheme}.png`, stateTab('History', 'history-entry'))
+    await shoot(browser, scheme, '/states', `state-actions-${scheme}.png`, stateTab('Actions', 'state-actions-table'))
     await shoot(browser, scheme, '/security', `security-${scheme}.png`)
     await shoot(browser, scheme, '/system', `system-${scheme}.png`)
   }
 
   await shoot(browser, 'light', '/explorer?type=home.thermostat.reading.v1', 'event-detail.png', async (p) => {
-    await p.getByTestId('events-table').getByRole('row').nth(2).click()
-    await expect(p.getByRole('dialog')).toBeVisible()
+    await p.getByTestId('events-table').getByRole('row').nth(3).click()
+    await expect(p.getByTestId('event-pane')).toBeVisible()
   })
+  // v0.2.0 Explorer: saved views (kept in pulsed), the export menu and the replay-to-webhook dialog.
+  for (const v of [
+    { name: 'Front door, last day', query: { subject: ['evt.home.door.>'] }, preset: '24h' },
+    { name: 'Thermostat readings', query: { type: 'home.thermostat.reading.v1' } },
+    { name: 'Paid invoices', query: { subject: ['evt.hook.stripe.>'], type: 'invoice.paid' } },
+  ]) await admin(request, 'POST', '/explorer/views', v)
+  for (const scheme of ['light', 'dark'] as const) {
+    await shoot(browser, scheme, '/explorer', `explorer-views-${scheme}.png`, async (p) => {
+      await rows(p, 'events-table')
+      await p.getByRole('button', { name: 'Saved views' }).click()
+      await expect(p.getByRole('menuitem', { name: /Paid invoices/ })).toBeVisible()
+    })
+    await shoot(browser, scheme, '/explorer?subject=evt.home.door.>', `explorer-export-${scheme}.png`, async (p) => {
+      await rows(p, 'events-table')
+      await p.getByRole('button', { name: 'Export' }).click()
+      await expect(p.getByRole('menuitem', { name: 'CSV' })).toBeVisible()
+    })
+    await shoot(browser, scheme, '/explorer?subject=evt.home.door.>', `explorer-replay-${scheme}.png`, async (p) => {
+      await rows(p, 'events-table')
+      await p.getByRole('button', { name: 'Replay to webhook' }).click()
+      await expect(p.getByRole('dialog', { name: 'Replay events to a webhook' })).toBeVisible()
+    })
+  }
   await shoot(browser, 'light', '/tail', 'tail.png', async (p) => {
     await p.getByRole('button', { name: 'Start', exact: true }).click()
     await expect(p.getByTestId('tail-table').getByRole('row').nth(12)).toBeVisible({ timeout: 30_000 })
@@ -463,6 +576,16 @@ test('documentation screenshots', async ({ browser, request }) => {
     await dialog.getByRole('button', { name: 'Create and issue credentials' }).click()
     await expect(p.getByRole('dialog', { name: 'Credentials for garage-sensor' }).getByTestId('snippets')).toBeVisible()
   })
+  const consentReq = await openConsent()
+  for (const scheme of ['light', 'dark'] as const) {
+    await shoot(browser, scheme, `/connect?req=${encodeURIComponent(consentReq)}`, `connect-${scheme}.png`, async (p) => {
+      await expect(p.getByTestId('consent')).toBeVisible()
+      // The operator types what the app may read; show a filled-in form without approving it.
+      await p.getByLabel('Grant 1 subject').fill('evt.home.>')
+      await p.getByLabel('Grant 2 subject').fill('home.*')
+      await p.getByLabel('Grant 3 subject').fill('evt.agents.>')
+    })
+  }
   await shoot(browser, 'light', '/tokens', 'tokens.png')
   await shoot(browser, 'light', '/webhooks', 'webhooks.png')
   const outbound = async (p: Page) => {
@@ -496,6 +619,7 @@ test('documentation screenshots', async ({ browser, request }) => {
   await shoot(browser, 'light', '/kv?tab=objects&bucket=floor-plans', 'objects.png', (p) => expect(p.getByText('garden.png', { exact: true })).toBeVisible())
   await shoot(browser, 'light', '/audit', 'audit.png', (p) => rows(p, 'audit-table'))
   await shoot(browser, 'light', '/settings', 'settings.png')
+  await shoot(browser, 'light', '/settings?tab=server', 'settings-server.png')
   await shoot(browser, 'light', '/settings?tab=sso', 'sso.png')
   await shoot(browser, 'light', '/users', 'users.png')
   await shoot(browser, 'light', '/users?tab=invitations', 'invitations.png')

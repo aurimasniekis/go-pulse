@@ -1,6 +1,6 @@
 // Pulse client on @nats-io v3 (PL-SDK-003), for node (tls:// or nats://) and browsers (ws:// or wss:// through /ws). Same
 // surface as the Go SDK, within a scoped client's grants: consumers are created by name with a single filter subject.
-import { credsAuthenticator, headers as natsHeaders, wsconnect, type ConnectionOptions, type MsgHdrs, type NatsConnection } from '@nats-io/nats-core'
+import { credsAuthenticator, headers as natsHeaders, wsconnect, type ConnectionOptions, type MsgHdrs, type NatsConnection, type Subscription } from '@nats-io/nats-core'
 import {
   AckPolicy,
   DeliverPolicy,
@@ -11,6 +11,7 @@ import {
   type JsMsg,
 } from '@nats-io/jetstream'
 import { withRoots } from './tls.js'
+import { StateDroppedError, StateVerifier, type StateKey } from './statesig.js'
 import { ContentBinary, ContentJSON, ContentText, decode, encode, Event, newId, nowNs, toNs, validateFilter, type BlobRef, type TimeInput } from './envelope.js'
 
 export const DefaultStream = 'EVENTS'
@@ -80,6 +81,17 @@ export interface SubscribeOptions {
   durable?: string
   stream?: string
   ackWaitMs?: number
+  /** Public keys that verify state change events (evt.pulse.state.>); see fetchStateKeys. */
+  stateKeys?: readonly StateKey[]
+  /** Keys from a function (for example () => fetchStateKeys(baseUrl)): called when the subscription starts and again, at most
+   * once a minute, for an unknown key. */
+  stateKeysFunc?: () => Promise<readonly StateKey[]>
+  /** Opt out of state change verification, for tools that only inspect state change events. */
+  unverifiedStateChanges?: boolean
+  /** Durable: deliveries of a state change event whose keys cannot be obtained before it is termed (default 10). */
+  stateMaxDeliveries?: number
+  /** Receives the state change events that were not delivered (StateUnverifiedError; StateKeysMissingError once; StateDroppedError). */
+  onError?: (err: Error) => void
 }
 
 /** An event from a durable subscription. Unsettled deliveries are acked when the loop moves on. */
@@ -185,6 +197,24 @@ export class Client {
     return m.data
   }
 
+  /** Serves requests on subject (needs a reply grant): handler(payload) returns the reply, as bytes or a string, or a promise of
+   * one. A handler that throws sends no reply, and the requester times out. Resolves once the server knows the subscription;
+   * unsubscribe() on the result stops serving. */
+  async respond(subject: string, handler: (data: Uint8Array) => Uint8Array | string | Promise<Uint8Array | string>, queue?: string): Promise<Subscription> {
+    const sub = this.nc.subscribe(subject, {
+      ...(queue ? { queue } : {}),
+      callback: (err, m) => {
+        if (err || !m.reply) return
+        Promise.resolve()
+          .then(() => handler(m.data))
+          .then((out) => m.respond(out))
+          .catch(() => undefined)
+      },
+    })
+    await this.nc.flush()
+    return sub
+  }
+
   /** Events matching filter, in order: an ordered consumer (resumes after reconnects), or a durable one. */
   async *subscribe(filter: string, o: SubscribeOptions = {}): AsyncGenerator<Event | Delivery> {
     const stream = o.stream ?? this.stream
@@ -197,12 +227,19 @@ export class Client {
     else if (o.seq !== undefined) [deliver_policy, opt_start_seq] = [DeliverPolicy.StartSequence, o.seq]
     else if (o.new) deliver_policy = DeliverPolicy.New
 
+    // Events under evt.pulse.state.> are signed by pulsed: verify them before yielding (see statesig.ts).
+    const sv = new StateVerifier({ keys: o.stateKeys, keysFunc: o.stateKeysFunc, off: o.unverifiedStateChanges, maxDeliveries: o.stateMaxDeliveries })
+    await sv.prefetch()
+    const report = (e: Error | undefined) => {
+      if (e) o.onError?.(e)
+    }
     let msgs: ConsumerMessages
     if (o.durable) {
       const name = `${this.clientId}_${o.durable}`
       const jsm = await jetstreamManager(this.nc)
+      let info: { config: { max_deliver?: number } } | undefined
       try {
-        await jsm.consumers.add(stream, {
+        info = await jsm.consumers.add(stream, {
           name,
           durable_name: name,
           filter_subject: filter,
@@ -215,9 +252,28 @@ export class Client {
       } catch (err) {
         if (!/already (exists|in use)/i.test(String(err))) throw err // keep the server's position
       }
-      msgs = await (await this.js.consumers.get(stream, name)).consume()
+      const cons = await this.js.consumers.get(stream, name)
+      // The give-up bound uses the durable's real MaxDeliver (an existing one keeps its own), as the Go SDK does.
+      const serverMaxDeliver = (info ?? (await cons.info())).config.max_deliver ?? 0
+      msgs = await cons.consume()
       try {
         for await (const m of msgs) {
+          const { action, err } = await sv.check(m.subject, m.headers, m.data)
+          if (action === 'retry') {
+            if (sv.giveUp(m.info.deliveryCount, serverMaxDeliver)) {
+              report(new StateDroppedError(`pulse: state change event dropped, keys unavailable: ${err?.message ?? ''}`, { cause: err }))
+              m.term()
+            } else {
+              report(err)
+              m.nak(Math.min(2 ** (m.info.deliveryCount - 1) * 1000, 60_000))
+            }
+            continue
+          }
+          report(err)
+          if (action === 'drop') {
+            m.term()
+            continue
+          }
           const d = Delivery.from(toEvent(m), m)
           yield d
           if (!d.settled) d.ack()
@@ -235,7 +291,11 @@ export class Client {
     })
     msgs = await c.consume()
     try {
-      for await (const m of msgs) yield toEvent(m)
+      for await (const m of msgs) {
+        const { action, err } = await sv.check(m.subject, m.headers, m.data) // an ack-less consumer has no retry: retry is a drop here
+        report(err)
+        if (action === 'deliver') yield toEvent(m)
+      }
     } finally {
       msgs.stop()
     }

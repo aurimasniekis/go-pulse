@@ -34,6 +34,14 @@ features:
     details: >-
       Go, Python and TypeScript SDKs and a CLI over NATS TLS. HTTP tokens for publish, replay and an SSE tail. Signed
       inbound webhooks from GitHub, Stripe or any HMAC sender, and ordered, retried outbound webhooks.
+  - title: States, not just events
+    details: >-
+      A state is a current value Pulse keeps from matching events, such as "is the car moving?", with sliding-window
+      aggregates and backfill. Read it over HTTP or MCP, or follow its signed change events.
+  - title: AI apps over MCP
+    details: >-
+      Claude, ChatGPT and other apps search events and read states through the Model Context Protocol. They connect with a
+      scoped token or with OAuth after you approve them, see only what their grants allow, and every call is audited.
   - title: Secure at the edge
     details: >-
       pulsed terminates TLS behind Cloudflare with Authenticated Origin Pulls, gets Let's Encrypt for raw NATS, and
@@ -72,6 +80,8 @@ Pulse is small on purpose: one VPS with 2 GB of RAM, one distroless image plus t
 
 <div class="pl-gallery">
 <Shot name="explorer" themed alt="Event explorer with filters and a list of events" caption="Event explorer" />
+<Shot name="states" themed alt="States page with its engine strip and a table of states" caption="States: current values from events" />
+<Shot name="mcp-apps" themed alt="MCP apps page with connection snippets, the server settings and the tools" caption="MCP apps" />
 <Shot name="clients" themed alt="Clients with their grants and live connections" caption="Clients and their grants" />
 <Shot name="security" themed alt="Security page with automatic and manual bans and authentication failures" caption="Automatic bans and authentication failures" />
 <Shot name="webhook-deliveries" alt="An outbound webhook's delivery log with delivered and retried attempts" caption="Outbound webhooks with a delivery log" />
@@ -83,6 +93,7 @@ Pulse is small on purpose: one VPS with 2 GB of RAM, one distroless image plus t
 
 ## Where to go next
 
+- Already running Pulse? See [What's new in 0.2.0](/releases/v0.2.0), with before and after screenshots.
 - New here? Read [What is Pulse?](/guide/what-is-pulse) and the [concepts](/guide/concepts).
 - Want to see it run? [Try it locally](/guide/try-locally) with Docker in a few minutes.
 - Connecting a tool? [Clients & SDKs](/clients/) for Go, Python, TypeScript, the CLI, HTTP and webhooks.

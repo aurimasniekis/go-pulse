@@ -59,7 +59,7 @@ export function UserMenu() {
                 </Badge>
               ))
             )}
-            {me.auth_method === 'oidc' && <Badge size="xs" color="teal" variant="light">SSO</Badge>}
+            {me.auth_method === 'oidc' && <Badge size="xs" color="ok" variant="light">SSO</Badge>}
           </Group>
         </Menu.Label>
         <Menu.Divider />

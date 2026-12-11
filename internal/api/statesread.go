@@ -15,7 +15,6 @@ import (
 	"github.com/aurimasniekis/go-pulse/internal/metrics"
 	"github.com/aurimasniekis/go-pulse/internal/natsauth"
 	"github.com/aurimasniekis/go-pulse/internal/states"
-	"github.com/aurimasniekis/go-pulse/internal/tokens"
 )
 
 // StateReader answers state reads from the States engine's committed in-memory snapshot (states.Engine): a read never
@@ -92,7 +91,7 @@ type stateReads struct {
 // Authorization header only a served public state is readable; any header is validated (401 and a ban feed when it is
 // not a valid token); a valid token reads states its state grants match (with times) and served public states.
 func (s *stateReads) read(ctx context.Context, authz, name string) (StateDoc, string, error) {
-	var tok *tokens.Token
+	var grants []natsauth.Grant
 	if authz != "" {
 		ip, _ := ctx.Value(clientIPKey{}).(string)
 		t, err := s.d.Tokens.Authenticate(ctx, bearerOf(authz), ip)
@@ -103,27 +102,41 @@ func (s *stateReads) read(ctx context.Context, authz, name string) (StateDoc, st
 			metrics.StateReads.WithLabelValues("unauthorized").Inc()
 			return StateDoc{}, "", unauthorized()
 		}
-		tok = t
+		grants = t.Grants
 	}
-	var en states.Entry
-	ok := false
-	if s.reader != nil {
-		en, ok = s.reader.Lookup(name)
-	}
-	granted := ok && tok != nil && natsauth.Allows(tok.Grants, natsauth.ActState, name)
-	served := ok && s.public && en.Visibility == states.Public
-	if !granted && !served {
+	doc, public, ok := s.resolve(grants, name)
+	if !ok {
 		metrics.StateReads.WithLabelValues("not_found").Inc()
 		return StateDoc{}, "", errStateNotFound()
 	}
-	doc := StateDoc{Name: en.Name, Active: en.Active, Value: en.Value, Enabled: en.Enabled}
+	return doc, stateETag(doc, public), nil
+}
+
+// resolve is the read decision for a caller holding grants (none without a credential), shared by the HTTP reads and
+// the MCP tools (ADR-0049): a state is readable when one of the grants' state patterns matches its name (with times),
+// or when it is a public state the server serves (times only with public_times). public reports that the document was
+// served as a public state. ok is false for a missing state and for one the caller may not read alike.
+func (s *stateReads) resolve(grants []natsauth.Grant, name string) (doc StateDoc, public, ok bool) {
+	var en states.Entry
+	found := false
+	if s.reader != nil {
+		en, found = s.reader.Lookup(name)
+	}
+	// The grant match runs whether or not the state exists, so a read does the same work either way.
+	allowed := natsauth.Allows(grants, natsauth.ActState, name)
+	granted := found && allowed
+	served := found && s.public && en.Visibility == states.Public
+	if !granted && !served {
+		return StateDoc{}, false, false
+	}
+	doc = StateDoc{Name: en.Name, Active: en.Active, Value: en.Value, Enabled: en.Enabled}
 	if len(doc.Value) == 0 {
 		doc.Value = json.RawMessage("null")
 	}
 	if granted || en.PublicTimes {
 		doc.Since, doc.ChangedAt, doc.ExpiresAt = en.Since, en.ChangedAt, en.ExpiresAt
 	}
-	return doc, stateETag(doc, served && !granted), nil
+	return doc, served && !granted, true
 }
 
 // stateETag hashes what the response exposes: the name, how it was served (public or protected), active, the value,
@@ -175,7 +188,8 @@ const stateReadDescription = "Without a token, only a public state is readable, 
 	"A missing state, a protected state without a matching grant and a public state on a server that does not serve public " +
 	"states all return the same 404. An invalid token gets 401. Requests without a token are rate limited per address " +
 	"(2 per second, burst 10). Responses are never cached (no-store) and carry an ETag; send If-None-Match to get 304 " +
-	"while the state is unchanged."
+	"while the state is unchanged. The 200 document carries a `$schema` link like every other JSON response; it names the " +
+	"request's host and is not a resource Pulse serves, so ignore it (the ETag does not depend on it)."
 
 func registerStateReads(api huma.API, d *Deps) {
 	s := &stateReads{d: d, reader: d.States, public: d.StatesPublic, limit: newIPLimiter(stateReadRate, stateReadBurst)}

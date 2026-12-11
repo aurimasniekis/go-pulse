@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -128,6 +129,12 @@ func (e *Engine) compileCtx(ctx context.Context, st *State) *stateDef {
 	return d
 }
 
+// isCtxErr reports whether err is a context's cancellation or deadline. compileCtx stops with it when the engine stops;
+// it says nothing about the definition, so it is never kept as a compileErr.
+func isCtxErr(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
 func scanVal(st *State) *val {
 	c := st.Current
 	return &val{active: c.Active, value: []byte(c.Value), since: store.Ms(c.Since), changedAt: store.Ms(c.ChangedAt),
@@ -149,7 +156,11 @@ func (e *Engine) loadDefinitions(ctx context.Context) error {
 		if old := e.defs[st.ID]; old != nil && old.st.Version == st.Version {
 			defs[st.ID] = old
 		} else {
-			defs[st.ID] = e.compileCtx(ctx, st)
+			d := e.compileCtx(ctx, st)
+			if isCtxErr(d.compileErr) {
+				return d.compileErr // stopping: a property of the context, not of the definition, so never cached
+			}
+			defs[st.ID] = d
 		}
 		if e.vals[st.ID] == nil {
 			e.vals[st.ID] = scanVal(st)
@@ -280,6 +291,7 @@ func (e *Engine) transition(id string, active bool, value []byte, at int64, caus
 	if !activeChanged && !valueChanged {
 		return false
 	}
+	prev := prevValue{active: v.active, value: v.value, since: v.since}
 	if activeChanged {
 		v.since = at
 	}
@@ -293,6 +305,7 @@ func (e *Engine) transition(id string, active bool, value []byte, at int64, caus
 		v.sourceSeq, v.sourceSubject, v.sourceEventID = src.seq, src.subject, src.id
 	}
 	e.changed[id] = true
+	e.onTransition(id, v, prev, cause, at)
 	return true
 }
 
@@ -556,7 +569,7 @@ func nullStr(s string) any {
 // consuming and retries.
 func (e *Engine) commit(ctx context.Context, point string, also func(tx *sql.Tx) error) error {
 	acks := e.pub.takeAcks()
-	if len(e.dirty) == 0 && e.pendingN == 0 && len(acks) == 0 && also == nil && e.lastSeq == e.committed {
+	if len(e.dirty) == 0 && e.pendingN == 0 && len(acks) == 0 && also == nil && e.lastSeq == e.committed && len(e.actQ) == 0 && len(e.actDirty) == 0 {
 		e.blocked = false // nothing is left to write (a failed reset was rolled back)
 		return nil
 	}
@@ -571,6 +584,7 @@ func (e *Engine) commit(ctx context.Context, point string, also func(tx *sql.Tx)
 	slices.Sort(ids)
 	cp := e.lastSeq
 	now := store.Ms(e.o.Now())
+	dropped := 0
 	err := e.db.Write(ctx, func(tx *sql.Tx) error {
 		if len(ids) > 0 {
 			stmt, err := tx.PrepareContext(ctx, `UPDATE state_values SET active = ?, value = ?, since = ?, changed_at = ?, expires_at = ?,
@@ -608,6 +622,10 @@ func (e *Engine) commit(ctx context.Context, point string, also func(tx *sql.Tx)
 		if err := e.writeWindows(ctx, tx, ids); err != nil {
 			return err
 		}
+		var err error
+		if dropped, err = e.writeActions(ctx, tx); err != nil {
+			return err
+		}
 		if also != nil {
 			return also(tx)
 		}
@@ -630,6 +648,7 @@ func (e *Engine) commit(ctx context.Context, point string, also func(tx *sql.Tx)
 		}
 	}
 	e.committed = cp
+	e.actionsCommitted(dropped)
 	for _, id := range ids {
 		for _, w := range e.wins[id] {
 			w.clean()

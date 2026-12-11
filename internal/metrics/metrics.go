@@ -10,6 +10,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	dto "github.com/prometheus/client_model/go"
 )
 
 // Registry is pulsed's registry (not the global default, so tests and libraries cannot leak metrics into it).
@@ -28,13 +29,15 @@ var (
 		Help: "HTTP request duration (SSE streams count until they end).", Buckets: []float64{.005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10}},
 		[]string{"listener", "route"})
 	IngestEvents = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_ingest_events_total",
-		Help: "Events published by pulsed on behalf of a caller, by path (http, hook, admin)."}, []string{"via"})
+		Help: "Events published by pulsed on behalf of a caller, by path (http, hook, admin, mcp)."}, []string{"via"})
 	RollupEvents = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_rollup_events_total",
 		Help: "Events counted by the rollup engine, by stream (all publishers, including raw NATS)."}, []string{"stream"})
 	RollupBytes = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_rollup_bytes_total",
 		Help: "Payload bytes counted by the rollup engine, by stream."}, []string{"stream"})
 	Logins = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_dashboard_logins_total",
 		Help: "Dashboard sign-in attempts by method (password, oidc, breakglass, token) and result (ok, failed, throttled, error)."}, []string{"method", "result"})
+	MCPCalls = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_mcp_tool_calls_total",
+		Help: "MCP tool calls, by tool and outcome (ok, denied, error, rate_limited)."}, []string{"tool", "outcome"})
 	AuthFailures = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_auth_failures_total",
 		Help: "Authentication failures seen by the ban detector, by source."}, []string{"source"})
 	Bans = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_bans_total",
@@ -61,6 +64,8 @@ var (
 		Help: "Committed state changes (active or value), by cause (event, tick, ttl, reset, backfill)."}, []string{"cause"})
 	StateEvalErrors = f.NewCounter(prometheus.CounterOpts{Name: "pulse_state_eval_errors_total",
 		Help: "State evaluations that failed (expression errors, limits, values that are not valid); the state is left unchanged."})
+	StateActions = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_state_actions_total",
+		Help: "State action firings and deliveries, by outcome (queued, suppressed, skipped, error, dropped, delivered, retry, dead)."}, []string{"outcome"})
 	StateChangeEvents = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_state_change_events_total",
 		Help: "State change events published into EVENTS, by result (published, duplicate, error)."}, []string{"result"})
 	StateChangeEventsCoalesced = f.NewCounter(prometheus.CounterOpts{Name: "pulse_state_change_events_coalesced_total",
@@ -84,6 +89,16 @@ var (
 	StateBackfillFailures = f.NewCounter(prometheus.CounterOpts{Name: "pulse_state_backfill_failures_total",
 		Help: "State catch-ups that did not reach the live engine within 60 s after three restarts with a halved span."})
 )
+
+// Value reads a counter's current value (the total since pulsed started), for status pages that report what the
+// Prometheus counters already measure.
+func Value(c prometheus.Metric) float64 {
+	var m dto.Metric
+	if c.Write(&m) != nil {
+		return 0
+	}
+	return m.GetCounter().GetValue()
+}
 
 // Handler serves the registry.
 func Handler() http.Handler {

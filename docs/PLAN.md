@@ -21,7 +21,7 @@ live in JetStream. pulsed's own state lives in SQLite (ADR-0024).
 | A-1 | One VPS: 2 vCPU, 2 GB RAM, 50–100 GB disk, Debian 13. | Re-measure sizing (SIZING.md). |
 | A-2 | Event volume ≤ ~1M events/day, ≤ 50k distinct subjects. | Rollup dimensions and subject index caps need revisiting. |
 | A-3 | Cloudflare free plan in front of `events.example.com`. | More WAF and rate-limit rules become possible (R-03). |
-| A-4 | Go 1.27.4 (ADR-0019), Node 24.22, pnpm 10. | Pin bumps go through CI. |
+| A-4 | Go 1.27.5 (ADR-0019), Node 24.22, pnpm 10. | Pin bumps go through CI. |
 | A-5 | Operators reach the dashboard through `ssh -L 8080:127.0.0.1:8080` or, when enabled, behind Cloudflare with sign-in (ADR-0038). | n/a |
 
 ## 2. Architecture
@@ -156,6 +156,8 @@ Status values: `planned`, `in-progress`, `implemented`, `tested`, `externally-ve
 | M15 | Terraform + deploy (events-wan-lt) | module tested with mocks; deploy prepared, waits for a release and the VPS | n/a |
 | M16 | Dashboard users and SSO | tested (live IdP and Cloudflare-fronted dashboard pending) | see git log |
 | M17 | States (v0.1.9; `docs/design/states.md`, ADR-0043, tasks S1–S12) | shipped in v0.1.9: design, ADR and contract (S1); expression sandbox (S2), store (S3), engine with windows and decay ticks (S4, S4W), backfill (S5), read API with `state` grants (S6), admin API and dashboard; tested in CI, not yet verified on a live deployment | — |
+| M18 | MCP server 1/2 (v0.2.0; ADR-0049): transport, bearer and OAuth auth, consent, apps page, four read tools | implemented and tested (internal/oauth, internal/api TestMCP*, web vitest); live ChatGPT/Claude connection pending | see git log |
+| M19 | MCP server 2/2 (v0.2.0; ADR-0050): twelve tools, three resources, `events:publish`, review follow-ups for the OAuth server | implemented and tested (internal/api TestMCP*, internal/oauth, web vitest); live ChatGPT/Claude connection pending | see git log |
 
 ## 6. Acceptance checklist (mapped to requirement IDs)
 
@@ -341,6 +343,26 @@ E browser E2E · C CI/static check · S spike/perf · R restore drill · X exter
 - [ ] `PL-STATE-016` Window rebuild — M17 — ◐ implemented and tested (S5): internal/states TestBackfillWindowChangeRebuildsOnlyThatWindow, TestBackfillWindowOnlyChangeExactlyOnce (incl. a crash mid-catch-up), TestBackfillDiscardedHistory, TestBackfillMessageCap, TestBackfillTimeCapFallback, TestBackfillResaveCancels, TestBackfillOneCatchUpAtATime
 - [ ] `PL-STATE-017` Change events in EVENTS — M17 — ◐ implemented and tested (S4): internal/states TestEngineNotificationsAfterCommit, TestEngineChangeEventsCoalesced, TestEngineSkipsOwnChangeEvents, TestEngineChangeEventsAfterCrash ; signatures (ADR-0043 amendment): pkg/pulse/statesig TestChangeEventSignature/TestChangeEventSignatureRotation, internal/states TestEngineChangeEventsSignedAcrossKeyRotation, internal/api TestUnverifiedChangeEventsIgnored, internal/bootstrap TestStateSigningKeyUpgrade, internal/app TestStartAddsStateSigningKey, internal/alerts TestStateUnverifiedRule ; reserved subject: internal/natsauth TestReservedStateEvents, internal/clients TestReservedStateEventsDenied/TestReservedStateGrantsRefused/TestReservedLegacyGrantStillPushes, internal/api TestReservedStateSubjects, state filters internal/states TestValidation
 - [ ] `PL-STATE-018` Limits — M17 — ◐ window memory at the default limit measured (S4W): internal/states TestWindowMemoryAtDefaultLimits (26.7 MiB at 1 024 windows), estimates in `pulse_state_memory_bytes` and `pulse_state_window_memory_bytes` ; the per-state worst case with expressions at the node cap is open (DECISIONS R-07)
+- [ ] `PL-STATE-019` Actions — v0.2.0 — ◐ implemented and tested (ADR-0054): internal/states TestActionValidation, internal/api TestStateActionsAPI, TestStateActionsRoles, TestEveryOperation ; dashboard Actions tab (web/src/lib/stateActions.test.ts, e2e state-actions.spec.ts) ; not yet verified on a live deployment
+- [ ] `PL-STATE-020` Action semantics — v0.2.0 — ◐ implemented and tested: internal/states TestActionTriggers, TestActionCooldown, TestActionHeld, TestActionRestart, TestActionCrashExactlyOnce, TestActionBackfillDoesNotFire, TestActionBacklogSkipped
+- [ ] `PL-STATE-021` Action delivery — v0.2.0 — ◐ implemented and tested: internal/states TestActionDispatch, TestActionDispatchPausedAndGone, internal/outbound TestDeliverActionSignedAndLogged, TestDeliverActionDeadLetter, TestDeliverActionSSRFGuard, internal/alerts TestRecordStateAlert, internal/api TestStateActionsAPI (end to end with HMAC) ; live notifier delivery not verified (X)
+- [ ] `PL-STATE-022` History — v0.2.0 — ◐ implemented and tested: internal/api TestStateHistoryAPI (paging, range, verification, change events off, re-created name) ; dashboard History tab (e2e state-actions.spec.ts)
+
+#### PL-MCP — MCP server (ADR-0049)
+
+- [ ] `PL-MCP-001` Transport — M18 — ◐ implemented and tested: internal/api TestMCPOffByDefault, TestMCPWithHTTPToken (U/I); live apps pending (X)
+- [ ] `PL-MCP-002` Bearer identities — M18 — ◐ tested: TestMCPWithHTTPToken (no token, invalid, PAT, revoked; ban feed)
+- [ ] `PL-MCP-003` Same grant checks — M18 — ◐ tested: TestMCPWithHTTPToken, TestMCPOAuthFlow (events and states beyond grants, token API agrees)
+- [ ] `PL-MCP-004` OAuth for remote apps — M18 — ◐ tested: internal/oauth TestMetadata, TestRegisterValidation, TestAuthorizeValidation, TestPKCEAndCodeChecks, TestWrongAudience; internal/api TestMCPOAuthFlow; live ChatGPT/Claude pending (X)
+- [ ] `PL-MCP-005` Consent and grants per app — M18 — ◐ tested: internal/oauth TestConsentRequest, TestDeny; internal/api TestMCPOAuthFlow (CSRF, viewer, scope), TestMCPDeny; web ConsentView.test.tsx, mcp.test.ts
+- [ ] `PL-MCP-006` Tokens and revocation — M18 — ◐ tested: internal/oauth TestFlowAndRefreshRotation, TestCodeSingleUseAndReplay, TestExpiry, TestRevocation, TestOperatorLosesPermission, TestPurge
+- [ ] `PL-MCP-007` Audit — M18 — ◐ tested: TestMCPWithHTTPToken, TestMCPOAuthFlow, TestMCPRateLimit (mcp.call and oauth.* rows)
+- [ ] `PL-MCP-008` Limits and metrics — M18, M19 — ◐ tested: internal/oauth TestRegisterLimits, TestLimiterKeysIPv6ByPrefix, TestOnePrefixCannotExhaustTheCeiling, TestPendingRequestsAreCappedAndPurged, internal/api TestMCPRateLimit
+- [ ] `PL-MCP-009` Tool set — M19 — ◐ tested: internal/api TestMCPToolSet, TestMCPSearchEvents, TestMCPGetEvent, TestMCPStateVerify, TestMCPStreamsAndSystem, TestMCPAlerts, TestMCPEndToEnd (official client library); live apps pending (X)
+- [ ] `PL-MCP-010` Publishing and scopes — M19 — ◐ tested: internal/api TestMCPPublish, TestMCPToolsOAuthGrants; internal/oauth TestConsentRequest
+- [ ] `PL-MCP-011` Tool allowlists — v0.2.0 — ◐ tested: internal/api TestMCPToolAllowlistToken, TestMCPToolAllowlistOAuth, TestMCPToolCatalog; internal/oauth TestToolAllowlist; internal/tokens TestMCPTools; web ConsentView.test.tsx, mcp.test.ts, e2e/mcp.spec.ts
+- [ ] `PL-MCP-012` Prompts — v0.2.0 — ◐ tested: internal/api TestMCPPrompts, TestMCPToolAllowlistToken, TestMCPToolAllowlistOAuth; live apps pending (X)
+- [ ] `PL-MCP-013` Deleted apps' tokens — v0.2.0 — ◐ tested: internal/oauth TestDeletedAppTokensStayKnown; internal/api TestMCPDeletedAppTokenDoesNotFeedBans
 
 #### PL-BAK — Backups
 
@@ -367,7 +389,7 @@ E browser E2E · C CI/static check · S spike/perf · R restore drill · X exter
 #### PL-UI — Dashboard
 
 - [x] `PL-UI-001` Stack — M0 — ✅ implemented: Vite 8 + Mantine 8 + TanStack Router/Query/Virtual + ECharts, embedded with go:embed; typecheck, vitest and Playwright in CI
-- [ ] `PL-UI-002` Look — M0 — ◐ implemented: theme (4px radius, compact inputs, Inter/JetBrains Mono, indigo, light/dark), checked by screenshots; no visual regression test
+- [ ] `PL-UI-002` Look — M0 — ◐ implemented: theme (radius scale 4–12 px, 6 px default per ADR-0047; compact inputs, Inter/JetBrains Mono, indigo, light/dark), checked by screenshots; no visual regression test
 - [x] `PL-UI-003` Shell — M4 — ✅ tested: e2e shell (status indicator, theme toggle, Cmd-K navigation); collapsible sidebar
 - [x] `PL-UI-004` Pages — M12 — ✅ tested: all 15 pages exist and render without errors (e2e pages.spec); functional e2e for every page with actions (smoke, data, access, webhooks, security, alerts, backups, kv)
 - [x] `PL-UI-005` Typed API — M4 — ✅ tested: web/src/api/client.ts (openapi-fetch + generated types), typecheck in CI

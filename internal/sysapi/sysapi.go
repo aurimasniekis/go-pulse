@@ -134,6 +134,26 @@ type Varz struct {
 	MaxPayload     int       `json:"max_payload"`
 	ConfigLoadTime time.Time `json:"config_load_time"`
 	TLSRequired    bool      `json:"tls_required"`
+	TLSVerify      bool      `json:"tls_verify"`
+	MaxConn        int       `json:"max_connections"`
+	Routes         int       `json:"routes"`
+	Leafs          int       `json:"leafnodes"`
+	Cluster        struct {
+		Name        string `json:"name"`
+		Port        int    `json:"cluster_port"`
+		TLSRequired bool   `json:"tls_required"`
+		TLSVerify   bool   `json:"tls_verify"`
+	} `json:"cluster"`
+	LeafNode struct {
+		Port        int  `json:"port"`
+		TLSRequired bool `json:"tls_required"`
+		TLSVerify   bool `json:"tls_verify"`
+	} `json:"leaf"`
+	JetStream struct {
+		Config *struct {
+			Domain string `json:"domain"`
+		} `json:"config"`
+	} `json:"jetstream"`
 }
 
 // Varz returns server variables.

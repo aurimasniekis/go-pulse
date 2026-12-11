@@ -14,9 +14,11 @@ import { Route as AccountRouteImport } from './routes/account'
 import { Route as AlertsRouteImport } from './routes/alerts'
 import { Route as AuditRouteImport } from './routes/audit'
 import { Route as BackupsRouteImport } from './routes/backups'
+import { Route as ConnectRouteImport } from './routes/connect'
 import { Route as ExplorerRouteImport } from './routes/explorer'
 import { Route as KvRouteImport } from './routes/kv'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as McpRouteImport } from './routes/mcp'
 import { Route as RecoverRouteImport } from './routes/recover'
 import { Route as SecurityRouteImport } from './routes/security'
 import { Route as SettingsRouteImport } from './routes/settings'
@@ -61,6 +63,11 @@ const BackupsRoute = BackupsRouteImport.update({
   path: '/backups',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ConnectRoute = ConnectRouteImport.update({
+  id: '/connect',
+  path: '/connect',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ExplorerRoute = ExplorerRouteImport.update({
   id: '/explorer',
   path: '/explorer',
@@ -74,6 +81,11 @@ const KvRoute = KvRouteImport.update({
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
   path: '/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const McpRoute = McpRouteImport.update({
+  id: '/mcp',
+  path: '/mcp',
   getParentRoute: () => rootRouteImport,
 } as any)
 const RecoverRoute = RecoverRouteImport.update({
@@ -173,9 +185,11 @@ export interface FileRoutesByFullPath {
   '/alerts': typeof AlertsRoute
   '/audit': typeof AuditRoute
   '/backups': typeof BackupsRoute
+  '/connect': typeof ConnectRoute
   '/explorer': typeof ExplorerRoute
   '/kv': typeof KvRoute
   '/login': typeof LoginRoute
+  '/mcp': typeof McpRoute
   '/recover': typeof RecoverRoute
   '/security': typeof SecurityRoute
   '/settings': typeof SettingsRoute
@@ -201,9 +215,11 @@ export interface FileRoutesByTo {
   '/alerts': typeof AlertsRoute
   '/audit': typeof AuditRoute
   '/backups': typeof BackupsRoute
+  '/connect': typeof ConnectRoute
   '/explorer': typeof ExplorerRoute
   '/kv': typeof KvRoute
   '/login': typeof LoginRoute
+  '/mcp': typeof McpRoute
   '/recover': typeof RecoverRoute
   '/security': typeof SecurityRoute
   '/settings': typeof SettingsRoute
@@ -230,9 +246,11 @@ export interface FileRoutesById {
   '/alerts': typeof AlertsRoute
   '/audit': typeof AuditRoute
   '/backups': typeof BackupsRoute
+  '/connect': typeof ConnectRoute
   '/explorer': typeof ExplorerRoute
   '/kv': typeof KvRoute
   '/login': typeof LoginRoute
+  '/mcp': typeof McpRoute
   '/recover': typeof RecoverRoute
   '/security': typeof SecurityRoute
   '/settings': typeof SettingsRoute
@@ -260,9 +278,11 @@ export interface FileRouteTypes {
     | '/alerts'
     | '/audit'
     | '/backups'
+    | '/connect'
     | '/explorer'
     | '/kv'
     | '/login'
+    | '/mcp'
     | '/recover'
     | '/security'
     | '/settings'
@@ -288,9 +308,11 @@ export interface FileRouteTypes {
     | '/alerts'
     | '/audit'
     | '/backups'
+    | '/connect'
     | '/explorer'
     | '/kv'
     | '/login'
+    | '/mcp'
     | '/recover'
     | '/security'
     | '/settings'
@@ -316,9 +338,11 @@ export interface FileRouteTypes {
     | '/alerts'
     | '/audit'
     | '/backups'
+    | '/connect'
     | '/explorer'
     | '/kv'
     | '/login'
+    | '/mcp'
     | '/recover'
     | '/security'
     | '/settings'
@@ -345,9 +369,11 @@ export interface RootRouteChildren {
   AlertsRoute: typeof AlertsRoute
   AuditRoute: typeof AuditRoute
   BackupsRoute: typeof BackupsRoute
+  ConnectRoute: typeof ConnectRoute
   ExplorerRoute: typeof ExplorerRoute
   KvRoute: typeof KvRoute
   LoginRoute: typeof LoginRoute
+  McpRoute: typeof McpRoute
   RecoverRoute: typeof RecoverRoute
   SecurityRoute: typeof SecurityRoute
   SettingsRoute: typeof SettingsRoute
@@ -405,6 +431,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof BackupsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/connect': {
+      id: '/connect'
+      path: '/connect'
+      fullPath: '/connect'
+      preLoaderRoute: typeof ConnectRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/explorer': {
       id: '/explorer'
       path: '/explorer'
@@ -424,6 +457,13 @@ declare module '@tanstack/react-router' {
       path: '/login'
       fullPath: '/login'
       preLoaderRoute: typeof LoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/mcp': {
+      id: '/mcp'
+      path: '/mcp'
+      fullPath: '/mcp'
+      preLoaderRoute: typeof McpRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/recover': {
@@ -561,9 +601,11 @@ const rootRouteChildren: RootRouteChildren = {
   AlertsRoute: AlertsRoute,
   AuditRoute: AuditRoute,
   BackupsRoute: BackupsRoute,
+  ConnectRoute: ConnectRoute,
   ExplorerRoute: ExplorerRoute,
   KvRoute: KvRoute,
   LoginRoute: LoginRoute,
+  McpRoute: McpRoute,
   RecoverRoute: RecoverRoute,
   SecurityRoute: SecurityRoute,
   SettingsRoute: SettingsRoute,

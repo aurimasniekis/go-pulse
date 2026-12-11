@@ -285,6 +285,15 @@ func maxTime(a, b time.Time) time.Time {
 	return b
 }
 
+// verifyStored reports whether a stored change event carries a valid signature for the subject it is stored under.
+// The subject is the one the server recorded, not a publisher-supplied header, and the read headers are dropped
+// before the check.
+func verifyStored(m *jetstream.RawStreamMsg, keys []statesig.Key) bool {
+	subject := query.StoredSubject(m.Subject, m.Header)
+	query.StripReadHeaders(m.Header)
+	return statesig.Verify(subject, m.Header, m.Data, keys) == nil
+}
+
 func (p *publisher) publish(ctx context.Context, id string, it *pubItem) error {
 	ctx, cancel := context.WithTimeout(ctx, publishTimeout)
 	defer cancel()
@@ -299,7 +308,7 @@ func (p *publisher) publish(ctx context.Context, id string, it *pubItem) error {
 		}
 		m, err := s.GetLastMsgForSubject(ctx, subject)
 		switch {
-		case err == nil && m.Header.Get(envelope.HeaderID) == msgID && statesig.Verify(query.StoredSubject(m.Subject, m.Header), m.Header, m.Data, p.e.o.Keys) == nil:
+		case err == nil && m.Header.Get(envelope.HeaderID) == msgID && verifyStored(m, p.e.o.Keys):
 			metrics.StateChangeEvents.WithLabelValues("duplicate").Inc()
 			return nil
 		case err != nil && !errors.Is(err, jetstream.ErrMsgNotFound):

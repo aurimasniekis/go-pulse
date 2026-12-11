@@ -491,6 +491,21 @@ func TestBackfillWindowOnlyChangeExactlyOnce(t *testing.T) {
 			events := func(kind, id string) { rec.add(kind, id); p.event(kind) }
 			o := EngineOptions{backfillMsg: func() { p.applied(); time.Sleep(time.Millisecond) }, backfillEvent: events,
 				crash: crashAt("commit:events", &armed)}
+			// The crash must hit while the catch-up runs: it may not hand over (and delete the request) before the crash
+			// is armed, however fast the runner reads the range.
+			release := make(chan struct{})
+			var hold atomic.Bool // set for the update's catch-up only
+			if crash {
+				o.beforeHandOver = func() {
+					if !hold.Load() {
+						return
+					}
+					select {
+					case <-release:
+					case <-time.After(30 * time.Second):
+					}
+				}
+			}
 			r := f.run(t, f.svc, o)
 			st := f.create(t, f.svc, Input{Name: "seq.count", Filters: []string{"evt.seq.*"},
 				Windows: []Window{{Name: "w", DurationSeconds: 600}},
@@ -506,11 +521,13 @@ func TestBackfillWindowOnlyChangeExactlyOnce(t *testing.T) {
 			}
 			stop := f.background(t, "evt.seq.a", 5*time.Millisecond, &p)
 			n0 := len(rec.list())
+			hold.Store(true)
 			updateState(t, f.svc, st.ID, func(in *Input) { in.Windows[0].Where = "true" })
 			if crash {
 				f.waitFor(t, "catch-up started", func() bool { return len(rec.list()) > n0 })
 				time.Sleep(100 * time.Millisecond) // the live engine commits past the skip point meanwhile
 				armed.Store(true)
+				close(release)
 				if err := r.wait(t); !errors.Is(err, errCrashed) {
 					t.Fatalf("run: %v", err)
 				}
@@ -610,6 +627,45 @@ func TestBackfillMessageCap(t *testing.T) {
 	f.caughtUp(t, r, s)
 	if v := string(get(t, f.svc, st.ID).Value); v != "[31,true]" {
 		t.Fatalf("after one more event: %s", v)
+	}
+}
+
+// A value re-derived by a catch-up is committed as it reads the rebuilt windows at engine time (ADR-0051). Engine time
+// is 25 s after the events: the 600 s window (10 s buckets) at the newest replayed event's stream time reaches back
+// before complete_from (engine time − 600 s when the catch-up started), so evaluated there partial would be true; at
+// engine time every bucket of the window starts at or after complete_from. The hand-over runs the decay tick that is
+// already due, so neither the stored value nor any change event says partial, and complete_from stays where the read
+// started (nothing before it is claimed complete).
+func TestBackfillHandOverRederivedValueAtEngineTime(t *testing.T) {
+	f := setupEngine(t)
+	for range 10 {
+		f.pub(t, "evt.door.x", "")
+	}
+	f.clock.Add(25 * time.Second)
+	r := f.run(t, f.svc, EngineOptions{})
+	before := f.clock.Now().UnixMilli()
+	st := f.create(t, f.svc, Input{Name: "door.rate", Filters: []string{"evt.door.*"}, Windows: []Window{{Name: "w", DurationSeconds: 600}},
+		Value: "[window.w.count, window.w.partial]", Backfill: BackfillReplay, ChangeEvents: true})
+	st = f.backfilled(t, r, f.svc, st.ID)
+	after := f.clock.Now().UnixMilli()
+	if v := string(st.Current.Value); v != "[10,false]" {
+		t.Fatalf("after the hand-over: %s, want [10,false]", v)
+	}
+	if st.Current.Revision != 1 {
+		t.Fatalf("revision %d, want 1 (one change: the hand-over)", st.Current.Revision)
+	}
+	if w := windowStatus(t, f.svc, st.ID, "w"); w.CompleteFrom < before-600_000 || w.CompleteFrom > after-600_000 {
+		t.Fatalf("complete_from %d, want the start of the read (between %d and %d)", w.CompleteFrom, before-600_000, after-600_000)
+	}
+	f.waitFor(t, "change event", func() bool { return get(t, f.svc, st.ID).PublishedRev == 1 })
+	for _, m := range publishedChanges(t, f, "evt.pulse.state.changed.door.rate") {
+		var d ChangeDoc
+		if err := json.Unmarshal(m.Data, &d); err != nil {
+			t.Fatal(err)
+		}
+		if string(d.Value) != "[10,false]" {
+			t.Fatalf("change event revision %d: %s", d.Revision, d.Value)
+		}
 	}
 }
 
@@ -988,32 +1044,6 @@ func TestBackfillHandOverReadsToH(t *testing.T) {
 	}
 }
 
-// partialClears checks a backfilled "[count, partial]" state: the count is deterministic and must be right at once;
-// partial may still be true for up to one bucket width (10s for a 600s window). The window's complete_from is
-// anchored to the catch-up's engine time (backfill.go:593) while the committed value is evaluated at the last
-// event's stream time, so when a bucket boundary falls between the two, partialAt (windows.go:123) reads true until
-// the partial-ends timer re-evaluates it. It must clear within a bucket plus margin.
-func (f *efx) partialClears(t *testing.T, svc *Service, st *State, count int, what string) *State {
-	t.Helper()
-	pre := fmt.Sprintf("[%d,", count)
-	if v := string(st.Current.Value); !strings.HasPrefix(v, pre) {
-		t.Fatalf("%s: %s, want %s...] (every event of the range)", what, v, pre)
-	}
-	want := fmt.Sprintf("[%d,false]", count)
-	deadline := time.Now().Add(12 * time.Second)
-	for string(st.Current.Value) != want {
-		if time.Now().After(deadline) {
-			t.Fatalf("%s: %s, want %s within one bucket", what, st.Current.Value, want)
-		}
-		time.Sleep(50 * time.Millisecond)
-		var err error
-		if st, err = svc.Get(context.Background(), st.ID); err != nil {
-			t.Fatal(err)
-		}
-	}
-	return st
-}
-
 // Enabling a state rebuilds its windows from the range (§5.7.4), even unchanged ones: the events published while it
 // was disabled must be in the window, and it is complete only from the rebuild.
 func TestBackfillEnableRebuildsWindows(t *testing.T) {
@@ -1025,7 +1055,9 @@ func TestBackfillEnableRebuildsWindows(t *testing.T) {
 	st := f.create(t, f.svc, Input{Name: "door.off", Filters: []string{"evt.door.*"}, Windows: []Window{{Name: "w", DurationSeconds: 600}},
 		Value: "[window.w.count, window.w.partial]", Backfill: BackfillReplay})
 	st = f.backfilled(t, r, f.svc, st.ID)
-	st = f.partialClears(t, f.svc, st, 10, "after create")
+	if v := string(st.Current.Value); v != "[10,false]" {
+		t.Fatalf("after create: %s", v)
+	}
 	updateState(t, f.svc, st.ID, func(in *Input) { in.Enabled = false })
 	var s uint64
 	for range 4 {
@@ -1036,7 +1068,9 @@ func TestBackfillEnableRebuildsWindows(t *testing.T) {
 	w0 := windowStatus(t, f.svc, st.ID, "w")
 	updateState(t, f.svc, st.ID, func(in *Input) { in.Enabled = true })
 	st = f.backfilled(t, r, f.svc, st.ID)
-	st = f.partialClears(t, f.svc, st, 14, "after enabling")
+	if v := string(st.Current.Value); v != "[14,false]" {
+		t.Fatalf("after enabling: %s, want every event of the range", v)
+	}
 	if w := windowStatus(t, f.svc, st.ID, "w"); w.CompleteFrom == w0.CompleteFrom {
 		t.Fatalf("the window was kept: complete_from %d", w.CompleteFrom)
 	}
@@ -1345,6 +1379,46 @@ func TestCatchupDrainedAfterConsumerRecreate(t *testing.T) {
 		return err == nil && i.Name != old
 	})
 	mustDrained(t, c2, true, "recreated consumer delivered nothing")
+}
+
+// A recreated ordered consumer that has delivered messages the catch-up has not taken from its buffer yet is not
+// drained: its own count says deliveries are in flight, and the old consumer's count says nothing about them.
+func TestCatchupNotDrainedWithUnseenDeliveriesAfterRecreate(t *testing.T) {
+	f := setupEngine(t)
+	c, it := drainedFixture(t, f, 3)
+	for range 3 {
+		msg, err := it.Next()
+		if err != nil {
+			t.Fatal(err)
+		}
+		md, _ := msg.Metadata()
+		c.received(md)
+	}
+	old := c.lastConsName
+	// Two more messages; the new consumer (another name) starts at the first of them, as a recreated one resumes.
+	first := f.pub(t, "evt.d.a", "")
+	f.pub(t, "evt.d.a", "")
+	c2, it2 := drainedConsumer(t, f, first)
+	c2.lastCons, c2.lastConsName = c.lastCons, old
+	// Take one without recording it: the iterator pulls, the other is delivered into its buffer, nothing is seen.
+	msg, err := it2.Next()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	f.waitFor(t, "both delivered by the new consumer", func() bool {
+		i, err := c2.cons.Info(ctx)
+		return err == nil && i.Name != old && i.NumPending == 0 && i.Delivered.Consumer == 2
+	})
+	mustDrained(t, c2, false, "the recreated consumer delivered messages not seen yet")
+	md, _ := msg.Metadata()
+	c2.received(md)
+	if msg, err = it2.Next(); err != nil {
+		t.Fatal(err)
+	}
+	md, _ = msg.Metadata()
+	c2.received(md)
+	mustDrained(t, c2, true, "everything the new consumer delivered was received")
 }
 
 // While a backfill re-derives a state, reads (the read API answers from Lookup) return the committed old value: never

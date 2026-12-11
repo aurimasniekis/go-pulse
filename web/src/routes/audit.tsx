@@ -1,13 +1,17 @@
-import { Badge, Button, Code, Group, Paper, Select, Text, TextInput, Tooltip } from '@mantine/core'
-import { IconFilter } from '@tabler/icons-react'
+import { Badge, Button, Code, Group, Select, Text, TextInput, Tooltip } from '@mantine/core'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useMemo, useState } from 'react'
 import type { AuditEntry } from '@/api/client'
 import { useAudit, type AuditQuery } from '@/api/queries'
+import { EmptyState } from '@/components/EmptyState'
 import { ErrorAlert } from '@/components/ErrorAlert'
+import { FilterBar } from '@/components/FilterBar'
+import { RangePicker } from '@/components/RangePicker'
 import { PageHeader } from '@/components/PageHeader'
 import { VirtualTable, type Column } from '@/components/VirtualTable'
+import { statusColor } from '@/lib/status'
 import { formatTime } from '@/lib/format'
+import { rangeError } from '@/lib/range'
 
 export const Route = createFileRoute('/audit')({
   validateSearch: (s: Record<string, unknown>): AuditQuery => {
@@ -37,7 +41,7 @@ const columns: Column<AuditEntry>[] = [
     header: 'Result',
     width: '80px',
     render: (e) => (
-      <Badge size="sm" color={e.result === 'ok' ? 'teal' : e.result === 'denied' ? 'orange' : 'red'} variant="light">
+      <Badge size="sm" color={e.result === 'ok' || e.result === 'denied' ? statusColor(e.result) : 'danger'} variant="light">
         {e.result}
       </Badge>
     ),
@@ -71,82 +75,35 @@ const columns: Column<AuditEntry>[] = [
   },
 ]
 
-const presets: { value: string; label: string; ms?: number }[] = [
-  { value: 'any', label: 'Any time' },
-  { value: '1h', label: 'Last hour', ms: 3_600_000 },
-  { value: '24h', label: 'Last 24 hours', ms: 86_400_000 },
-  { value: '7d', label: 'Last 7 days', ms: 7 * 86_400_000 },
-  { value: '30d', label: 'Last 30 days', ms: 30 * 86_400_000 },
-  { value: 'custom', label: 'Custom range' },
-]
-
-/** ISO → datetime-local value (local time). */
-function toLocal(iso?: string): string {
-  if (!iso) return ''
-  const d = new Date(iso)
-  const p = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`
-}
-
 function Audit() {
   const search = Route.useSearch()
   const navigate = useNavigate({ from: Route.fullPath })
   const [draft, setDraft] = useState<AuditQuery>(search)
-  const [range, setRange] = useState(search.since || search.until ? 'custom' : 'any')
   const audit = useAudit(search)
   const rows = useMemo(() => audit.data?.pages.flatMap((p) => p.entries) ?? [], [audit.data])
   return (
     <>
       <PageHeader title="Audit" description="Every admin change and security-relevant action, newest first." />
-      <Paper withBorder p="sm" mb="sm">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault()
-            const p = presets.find((x) => x.value === range)
-            const next = { ...draft }
-            if (range === 'any') next.since = next.until = undefined
-            else if (p?.ms) {
-              next.since = new Date(Date.now() - p.ms).toISOString()
-              next.until = undefined
-            }
-            void navigate({ search: next })
-          }}
-        >
-          <Group align="flex-end" gap="xs">
-            <TextInput label="Action" placeholder="client. (prefix) or client.revoke" value={draft.action ?? ''} onChange={(e) => setDraft({ ...draft, action: e.currentTarget.value || undefined })} />
-            <TextInput label="Actor" value={draft.actor ?? ''} onChange={(e) => setDraft({ ...draft, actor: e.currentTarget.value || undefined })} />
-            <TextInput label="Target" value={draft.target ?? ''} onChange={(e) => setDraft({ ...draft, target: e.currentTarget.value || undefined })} />
-            <Select
-              label="Result"
-              w={110}
-              clearable
-              data={['ok', 'denied', 'error']}
-              value={draft.result ?? null}
-              onChange={(v) => setDraft({ ...draft, result: (v as AuditQuery['result']) ?? undefined })}
-            />
-            <Select label="Time" w={160} data={presets} value={range} onChange={(v) => setRange(v ?? 'any')} allowDeselect={false} />
-            {range === 'custom' && (
-              <>
-                <TextInput
-                  label="From"
-                  type="datetime-local"
-                  value={toLocal(draft.since)}
-                  onChange={(e) => setDraft({ ...draft, since: e.currentTarget.value ? new Date(e.currentTarget.value).toISOString() : undefined })}
-                />
-                <TextInput
-                  label="To"
-                  type="datetime-local"
-                  value={toLocal(draft.until)}
-                  onChange={(e) => setDraft({ ...draft, until: e.currentTarget.value ? new Date(e.currentTarget.value).toISOString() : undefined })}
-                />
-              </>
-            )}
-            <Button type="submit" leftSection={<IconFilter size={14} />}>
-              Apply
-            </Button>
-          </Group>
-        </form>
-      </Paper>
+      <FilterBar
+        onApply={() => void navigate({ search: draft })}
+        onReset={() => {
+          setDraft({})
+          void navigate({ search: {} })
+        }}
+        applyDisabled={!!rangeError({ start: draft.since, end: draft.until })}
+      >
+        <TextInput label="Action" placeholder="client. (prefix) or client.revoke" value={draft.action ?? ''} onChange={(e) => setDraft({ ...draft, action: e.currentTarget.value || undefined })} className="mono" />
+        <TextInput label="Actor" value={draft.actor ?? ''} onChange={(e) => setDraft({ ...draft, actor: e.currentTarget.value || undefined })} />
+        <TextInput label="Target" value={draft.target ?? ''} onChange={(e) => setDraft({ ...draft, target: e.currentTarget.value || undefined })} className="mono" />
+        <Select
+          label="Result"
+          clearable
+          data={['ok', 'denied', 'error']}
+          value={draft.result ?? null}
+          onChange={(v) => setDraft({ ...draft, result: (v as AuditQuery['result']) ?? undefined })}
+        />
+        <RangePicker label="Time" value={{ start: draft.since, end: draft.until }} onChange={(r) => setDraft({ ...draft, since: r.start, until: r.end })} />
+      </FilterBar>
       <ErrorAlert error={audit.error} />
       <VirtualTable
         testId="audit-table"
@@ -154,7 +111,7 @@ function Audit() {
         columns={columns}
         rowKey={(e) => e.id}
         height="calc(100vh - 300px)"
-        empty={<Text size="sm" c="dimmed">{audit.isLoading ? 'Loading…' : 'No audit entries match'}</Text>}
+        empty={<EmptyState title={audit.isLoading ? 'Loading…' : 'No audit entries match'} py="md" />}
         footer={
           <Group justify="space-between">
             <Text size="xs" c="dimmed">

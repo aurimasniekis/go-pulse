@@ -66,6 +66,34 @@ run (with a 40 ms backstop), a value of at most 4 KiB as JSON, only literal regu
 allowlist of builtins. Runs that hit a limit count in `pulse_state_eval_aborted_total` and `pulse_state_eval_slow_total`
 counts those over 25 ms.
 
+#### Builtins
+
+Only the builtins below can be called. Most behave as in [expr-lang](https://expr-lang.org/docs/language-definition);
+the ones marked *changed* are bounded or deterministic replacements, *Pulse* ones exist only here, and *disabled* ones
+are refused when the definition is saved (`unknown name`). Every call is charged against the cost budget by the size
+of its input. Operators such as `matches`, `contains`, `in` and `..` are not builtins; `matches` takes only a
+literal pattern.
+
+<!-- builtins:start (checked against internal/states/expr by TestSiteBuiltinsTable) -->
+| Builtins | Status | Notes |
+|---|---|---|
+| `all` `any` `none` `one` `filter` `map` `find` `findIndex` `findLast` `findLastIndex` `count` `sum` `groupBy` `sortBy` `reduce` | allowed | Iteration over arrays. |
+| `len` `abs` `log2` `ceil` `floor` `round` `int` `float` `string` `max` `min` `mean` `median` | allowed | Size, conversion and numbers. |
+| `trimPrefix` `trimSuffix` `upper` `lower` `split` `splitAfter` `join` `indexOf` `lastIndexOf` `hasPrefix` `hasSuffix` `toBase64` `fromBase64` | allowed | Strings. |
+| `first` `last` `get` `take` `reverse` `concat` `flatten` `sort` `fromPairs` | allowed | Arrays and maps. |
+| `duration` | allowed | Parses a Go duration string (`duration("5m")`). |
+| `bitand` `bitor` `bitxor` `bitnand` `bitshl` `bitshr` `bitushr` `bitnot` | allowed | Bit operations on integers. |
+| `trim` | changed | The cutset (second argument) must be a string literal. |
+| `replace` | changed | The result is at most 256 KiB, else an evaluation error. |
+| `toJSON` | changed | Compact JSON (expr-lang indents it), map keys sorted, at most 64 KiB. |
+| `fromJSON` | changed | At most 64 KiB and depth 32, like payloads; larger or deeper input is an evaluation error. |
+| `keys` `values` `toPairs` | changed | Ordered by sorted key, so the result is the same on every run. |
+| `uniq` | changed | Linear time; scalar elements only (arrays and maps are refused); numbers compare by value. |
+| `merge` | Pulse | `merge(map, map)`: a copy of the first map with the second's entries added (the second wins); at most 1 024 keys. Replaces expr-lang's `merge`. |
+| `omit` | Pulse | `omit(map, key)`: a copy of the map without `key`. |
+| `now` `date` `timezone` `repeat` `type` | disabled | `now` would break replays (use `time`, the event's stream time); `date` and `timezone` depend on the host's time zone database; `repeat` amplifies input; `type` is the event's `type` field, not a function. |
+<!-- builtins:end -->
+
 ### Windows
 
 A window is a sliding aggregate over the matching events of the last 1 minute to 7 days (a multiple of 60 s), kept as 60
@@ -113,7 +141,8 @@ hold any pattern.
 
 ## Change events
 
-Every committed change of a state's `active` or `value` is announced twice.
+Each commit that changes a state's `active` or `value` announces it twice, once per commit batch with the state's
+latest value: several changes committed together give one announcement, not one each.
 
 **A stored event in `EVENTS`** (for states with `change_events` on, the default): an ordinary event that normal
 `subscribe` grants, outbound webhooks, the explorer, HTTP replay and backups see.
@@ -162,16 +191,105 @@ payload. A `subscribe` grant on `_sys.state.>` (or one name) reads it; `_sys.sta
 
 Both are signed so a reader can tell they came from pulsed. The signature covers the subject, the `Nats-Msg-Id` and
 the body. The public keys are at `GET /api/v1/state-keys` (no token) and `GET /api/admin/v1/states/keys`; earlier keys
-stay listed after a rotation. The Go SDK verifies by default (`pulse.StateKeys`, `pulse.StateKeysFunc`,
-`pulse.FetchStateKeys`, `pulse.VerifyStateChange`); the [Go SDK page](/clients/go) has the details. pulsed's outbound
+stay listed after a rotation. The Go, Python and TypeScript SDKs verify by default (Go: `pulse.StateKeys`, `pulse.StateKeysFunc`,
+`pulse.FetchStateKeys`, `pulse.VerifyStateChange`); the [Go](/clients/go), [Python](/clients/python#state-change-events) and
+[TypeScript](/clients/typescript#state-change-events) SDK pages have the details. A plain NATS client can verify with the
+conformance vectors in [`sdk/conformance/statesig.json`](https://github.com/aurimasniekis/go-pulse/blob/main/sdk/conformance/statesig.json):
+fixed test keys, signed messages that must verify, and tampered, forged, unsigned and malformed ones that must not (with the
+error each gives). pulsed's outbound
 webhooks skip state change messages that fail verification, the explorer and the live tail show `verified`, and
 `pulse_state_events_unverified_total` with the `state_unverified` [alert](/operators/monitoring) report failures.
 
 ### Upgrading
 
 Every existing subscriber, durable consumer or outbound webhook whose filter covers `evt.pulse.state.changed.*`
-(for example `evt.>`) starts receiving these events once a state publishes them. A Go SDK subscriber receives them only
+(for example `evt.>`) starts receiving these events once a state publishes them. A Go, Python or TypeScript SDK subscriber receives them only
 once it is given the signing keys. To exclude them use a narrower filter, or set `change_events` to `false`.
+
+## Actions
+
+An action calls an [outbound webhook](/clients/webhooks#outbound) or sends an [alert](/operators/monitoring) when a
+state changes. Add them on the state's **Actions** tab or with `/states/{id}/actions` in the admin API; a state has at
+most 16. Actions are separate from the definition: adding or editing one never re-derives the value.
+
+| Trigger | Fires when |
+|---|---|
+| `set` | the state goes from cleared to set |
+| `clear` | the state goes from set to cleared (by an event, its TTL or a reset) |
+| `change` | anything about it changes: set, cleared or a new value |
+| `held` | it has been set, with the same value, for `held_seconds` (10 s to 7 days); once per value |
+
+For example, "the front door has been open for 10 minutes":
+
+```json
+{"name": "door-open-long", "trigger": "held", "held_seconds": 600, "condition": "state.value == 'open'",
+ "target": "alert", "severity": "warning"}
+```
+
+- **Condition** (optional): an expression in the same sandbox as the state's rules, over `state` (after the change:
+  `active`, `value`, `since`), `prev` (before it), `trigger` and `cause` (`event`, `tick`, `ttl`, `reset`). It must
+  return a bool. An error counts against the action (`errors`, `last_error`) and nothing fires.
+- **Target**: `webhook` with the `hook_id` of an outbound webhook, or `alert` with a `severity`. For both, add two actions.
+- **Cooldown** (`cooldown_seconds`, default 0): a firing within this long after the previous one is counted as
+  `suppressed` and not sent. Use it for states that flap.
+- **Include the value** (`include_value`, default on): off, deliveries and alert texts leave the value out.
+
+### When actions do not fire
+
+- **Backfills never fire actions**: not on create, not when you click **Backfill**, not when a definition change
+  re-derives the value. A `held` action does not count a hold that a backfill installed.
+- An action fires only for changes after it was created or last enabled.
+- **History is not news.** A `set`, `clear` or `change` that is more than 5 minutes old when the engine processes it is
+  counted as `skipped`: after downtime, `pulsed` works through the backlog without sending an hour-old "door opened".
+  A `held` action is about the present, so a hold that passed while `pulsed` was down fires once at start, if the state
+  still holds it.
+
+### Delivery
+
+Firings are written to a queue in `pulse.db` in the same transaction as the state's value, so a crash or restart
+neither loses nor repeats one; a background sender delivers the queue. A delivery can still arrive **more than once**
+(a crash between sending and recording it), so receivers should drop duplicates by the event ID.
+
+- **Webhook:** a `POST` to the hook's URL with its headers and `Pulse-Signature`, through the same destination checks,
+  retries (12 attempts over about 2.3 hours) and delivery log as events. Headers: `Pulse-Event-Id`
+  (`act-<action>-<revision>`, with `-held` or `-resolved` appended for those), `Pulse-Event-Type: pulse.state.action.v1`,
+  `Pulse-Subject: evt.pulse.state.action.<state>` (nothing is stored on that subject). A paused hook holds its action
+  deliveries; deleting the hook drops them (and the action is shown as broken). Body:
+
+  ```json
+  {"action": {"id": "01j…", "name": "door-open-long", "trigger": "held"},
+   "state": {"name": "home.door.front", "active": true, "value": "open", "since": "2026-12-11T08:00:00Z",
+             "changed_at": "2026-12-11T08:00:00Z", "revision": 42, "cause": "event", "seq": 1234},
+   "held_seconds": 600, "fired_at": "2026-12-11T08:10:00Z"}
+  ```
+
+  `set`, `clear` and `change` also carry `previous` (`active`, `value`). The source event's payload is never included.
+- **Alert:** an entry in the alert history (rule `state_action:<action>`, key the state's name), an `_sys.alert.*` event and
+  a message to the notifiers, under their severity floors and rate limits. A `set` or `held` alert stays **firing**
+  until the state next changes, which records **resolved**.
+
+A hook that is paused or backing off holds back only its own deliveries; other hooks and the alerts keep going. The queue
+holds at most 10 000 deliveries: a firing that finds it full is counted as `dropped` (not as `fired`, no cooldown starts,
+an alert is not marked firing) and a resolution is always queued. An action whose hook was deleted is shown as "hook
+deleted" and its deliveries are dropped.
+
+Each action shows `fired`, `suppressed`, `skipped`, `dropped`, `errors` and the deliveries still queued;
+`pulse_state_actions_total{outcome}` counts them across all actions.
+
+### Who can configure actions
+
+Reading needs `states.read`. Adding, changing or deleting an action needs `states.write` **and** `webhooks.write` for a
+webhook action or `alerts.write` for an alert action. Every change is audited with its condition. An action sends a
+protected state's value to the hook's endpoint or to your chat provider: turn **Include the value** off where that
+matters.
+
+## History
+
+The **History** tab of a state shows its past values, newest first, for a time range, read from its change events
+(`evt.pulse.state.changed.<name>`) in `EVENTS`; `GET /states/{id}/history` returns the same (`start_time`, `end_time`,
+`limit`, `cursor`; needs `events.read` as well). Entries whose signature does not verify are marked **unverified**.
+Changes are combined to at most one event per second, so a value that lasted less can be missing. Only events from after the state was created are shown, so a new state never shows the history of a deleted one with the same name. A state with
+`change_events` off stores no history; the tab says so. Events that `EVENTS` has discarded (its size limit) are gone.
 
 ## Limits and sizing
 
@@ -195,4 +313,4 @@ gets 429 with `Retry-After`.
 
 Bounded labels only, never a state name. See the [metrics reference](/reference/metrics) for the list; the useful
 ones are `pulse_states`, `pulse_state_lag_messages` (how far the engine is behind), `pulse_state_eval_errors_total`,
-`pulse_state_change_events_total` and `pulse_state_memory_bytes`.
+`pulse_state_change_events_total`, `pulse_state_actions_total` and `pulse_state_memory_bytes`.

@@ -38,6 +38,8 @@ func configSummary(c *config.Config) []api.ConfigSection {
 		{Title: "Dashboard sign-in", Items: []api.ConfigItem{b("PULSE_ADMIN_PUBLIC", c.AdminPublic), v("PULSE_ADMIN_PUBLIC_HOST", c.AdminPublicHost),
 			b("PULSE_ADMIN_PUBLIC_TOKENS", c.AdminPublicPATs), v("PULSE_ADMIN_URL", c.AdminURL), v("PULSE_SESSION_IDLE", c.SessionIdle.String()), v("PULSE_SESSION_MAX", c.SessionMax.String()),
 			v("PULSE_REAUTH_WINDOW", c.ReauthWindow.String()), list("PULSE_MFA_REQUIRED_ROLES", c.MFARequiredRoles)}},
+		{Title: "MCP", Items: []api.ConfigItem{b("PULSE_MCP", c.MCP), b("PULSE_MCP_OAUTH", c.MCPOAuth),
+			b("PULSE_MCP_OAUTH_REGISTRATION", c.MCPOAuthRegistration)}},
 		{Title: "Bans", Items: []api.ConfigItem{v("PULSE_BAN_THRESHOLD", strconv.Itoa(c.BanThreshold)), v("PULSE_BAN_WINDOW", c.BanWindow.String()),
 			v("PULSE_BAN_DURATION", c.BanDuration.String()), v("PULSE_BAN_MAX", c.BanMax.String()), list("PULSE_BAN_ALLOW", c.BanAllow),
 			list("PULSE_HOST_IPS", c.HostIPs), b("PULSE_CF_RANGES_REFRESH", c.CFRefresh), v("PULSE_CF_BANLIST_ID", c.CFBanListID),

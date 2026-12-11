@@ -1,5 +1,6 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { admin, unwrap, type EventsPage, type Schemas } from './client'
+import { admin, check, unwrap, type EventsPage, type Schemas } from './client'
+import { statesRefetchInterval } from '@/lib/states'
 
 /** Query parameters of GET /events, as kept in the explorer URL. */
 export interface EventsQuery {
@@ -8,12 +9,18 @@ export interface EventsQuery {
   dir?: 'forward' | 'backward'
   start_seq?: number
   start_time?: string
+  /** Stream time, inclusive: nothing newer is read, in either direction. */
+  end_time?: string
+  /** Last sequence to read, inclusive, in either direction. */
+  to_seq?: number
   limit?: number
   type?: string
   header?: string[]
   contains?: string
   json_path?: string
   json_value?: string
+  /** UI only, never sent: the sequence of the event shown in the detail pane. */
+  focus?: number
 }
 
 export const qk = {
@@ -58,7 +65,8 @@ export function useConsumers(name: string) {
   })
 }
 
-export function useEvents(q: EventsQuery) {
+export function useEvents(query: EventsQuery) {
+  const { focus: _focus, ...q } = query // the focused event is not part of the search: moving it must not rescan
   return useInfiniteQuery({
     queryKey: qk.events(q),
     initialPageParam: undefined as string | undefined,
@@ -67,6 +75,16 @@ export function useEvents(q: EventsQuery) {
     getNextPageParam: (last) => last.next || undefined,
     placeholderData: keepPreviousData,
     staleTime: 0,
+  })
+}
+
+/** One stored event by sequence (the Explorer's focus link when the row is not in the loaded pages). */
+export function useEvent(stream: string, seq: number | undefined, enabled: boolean) {
+  return useQuery({
+    queryKey: ['event', stream, seq] as const,
+    enabled: enabled && seq !== undefined,
+    retry: false,
+    queryFn: async () => unwrap(await admin.GET('/events/{stream}/{seq}', { params: { path: { stream, seq: seq! } } })),
   })
 }
 
@@ -106,14 +124,16 @@ export function useStreamMutations() {
 export function useOverview(stream = 'EVENTS') {
   return useQuery({
     queryKey: qk.overview(stream),
+    placeholderData: keepPreviousData,
     queryFn: async () => unwrap(await admin.GET('/overview', { params: { query: { stream } } })),
     refetchInterval: 15_000,
   })
 }
 
-export function useThroughput(stream: string, range: '1h' | '24h' | '7d' | '30d' | '1y', dim: 'total' | 'type' | 'p1' | 'p2' | 'p3' | 'p4') {
+export function useThroughput(stream: string, range: '1h' | '24h' | '7d' | '30d' | '1y', dim: 'total' | 'type' | 'p1' | 'p2' | 'p3' | 'p4', enabled = true) {
   return useQuery({
     queryKey: qk.throughput(stream, range, dim),
+    enabled,
     queryFn: async () => unwrap(await admin.GET('/throughput', { params: { query: { stream, range, dim, top: 6 } } })),
     refetchInterval: range === '1h' ? 15_000 : 60_000,
     placeholderData: keepPreviousData,
@@ -185,8 +205,8 @@ export function useInboundHooks() {
   return useQuery({ queryKey: ['hooks', 'in'], queryFn: async () => unwrap(await admin.GET('/hooks/inbound')), refetchInterval: 15_000 })
 }
 
-export function useOutboundHooks() {
-  return useQuery({ queryKey: ['hooks', 'out'], queryFn: async () => unwrap(await admin.GET('/hooks/outbound')), refetchInterval: 10_000 })
+export function useOutboundHooks(enabled = true) {
+  return useQuery({ queryKey: ['hooks', 'out'], enabled, queryFn: async () => unwrap(await admin.GET('/hooks/outbound')), refetchInterval: 10_000 })
 }
 
 export function useDeliveries(id: string | null) {
@@ -198,16 +218,22 @@ export function useDeliveries(id: string | null) {
   })
 }
 
-export function useSecurity() {
-  return useQuery({ queryKey: ['security'], queryFn: async () => unwrap(await admin.GET('/security')), refetchInterval: 5_000 })
+export function useSecurity(enabled = true) {
+  return useQuery({ queryKey: ['security'], enabled, queryFn: async () => unwrap(await admin.GET('/security')), refetchInterval: 5_000 })
 }
 
-export function useCertificates() {
-  return useQuery({ queryKey: ['certificates'], queryFn: async () => unwrap(await admin.GET('/system/certificates')), refetchInterval: 30_000 })
+export function useCertificates(enabled = true) {
+  return useQuery({ queryKey: ['certificates'], enabled, queryFn: async () => unwrap(await admin.GET('/system/certificates')), refetchInterval: 30_000 })
 }
 
-export function useAlerts() {
-  return useQuery({ queryKey: ['alerts'], queryFn: async () => unwrap(await admin.GET('/alerts')), refetchInterval: 10_000 })
+export function useAlerts(enabled = true) {
+  return useQuery({ queryKey: ['alerts'], enabled, queryFn: async () => unwrap(await admin.GET('/alerts')), refetchInterval: 10_000 })
+}
+
+/** Firing alert instances, for the sidebar count; 0 until loaded or when the user cannot read alerts. */
+export function useFiringAlerts(enabled = true): number {
+  const { data } = useQuery({ queryKey: ['alerts'], queryFn: async () => unwrap(await admin.GET('/alerts')), refetchInterval: 10_000, enabled })
+  return data?.firing ?? 0
 }
 
 export function useAlertHistory(rule?: string) {
@@ -229,9 +255,10 @@ export function useConnections() {
   })
 }
 
-export function useBackups() {
+export function useBackups(enabled = true) {
   return useQuery({
     queryKey: ['backups'],
+    enabled,
     queryFn: async () => unwrap(await admin.GET('/backups')),
     // Poll faster while a backup or restore runs.
     refetchInterval: (q) => (q.state.data?.settings?.running || q.state.data?.last_restore?.status === 'running' ? 2_000 : 15_000),
@@ -278,7 +305,18 @@ export function useStates(enabled = true) {
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam }) => unwrap(await admin.GET('/states', { params: { query: { cursor: pageParam, limit: 100 } } })),
     getNextPageParam: (last) => last.next || undefined,
+    refetchInterval: (q) => statesRefetchInterval(q.state.data?.pages.length ?? 0),
+  })
+}
+
+/** Health of the States engine: lag, progress and counters since pulsed started. */
+export function useStatesEngine(enabled = true) {
+  return useQuery({
+    queryKey: ['states', 'engine'] as const,
+    enabled,
+    queryFn: async () => unwrap(await admin.GET('/states/engine')),
     refetchInterval: 10_000,
+    retry: false,
   })
 }
 
@@ -289,4 +327,95 @@ export function useStateDetail(id: string | null) {
     queryFn: async () => unwrap(await admin.GET('/states/{id}', { params: { path: { id: id ?? '' } } })),
     refetchInterval: 5_000,
   })
+}
+
+/** A state's past values from its change events, newest first, within a range; pages go back in time. */
+export function useStateHistory(id: string | null, range: { start?: string; end?: string }, enabled = true) {
+  return useInfiniteQuery({
+    queryKey: ['states', 'history', id, range.start ?? '', range.end ?? ''] as const,
+    enabled: enabled && id !== null,
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam }) =>
+      unwrap(
+        await admin.GET('/states/{id}/history', {
+          params: { path: { id: id ?? '' }, query: { cursor: pageParam, limit: 50, start_time: range.start, end_time: range.end } },
+        }),
+      ),
+    getNextPageParam: (last) => last.next || undefined,
+    retry: false,
+  })
+}
+
+/** A state's actions with their counters. */
+export function useStateActions(id: string | null) {
+  return useQuery({
+    queryKey: ['states', 'actions', id] as const,
+    enabled: id !== null,
+    queryFn: async () => unwrap(await admin.GET('/states/{id}/actions', { params: { path: { id: id ?? '' } } })),
+    refetchInterval: 5_000,
+  })
+}
+
+export function useMCPApps() {
+  return useQuery({
+    queryKey: ['mcp-apps'],
+    refetchInterval: 30_000,
+    queryFn: async () => unwrap(await admin.GET('/mcp/apps')),
+  })
+}
+
+export type ExplorerView = Schemas['ExplorerView']
+export type ReplayJob = Schemas['ReplayJob']
+export type ReplayInput = Schemas['ReplayInput']
+
+const viewsKey = ['explorer', 'views'] as const
+
+/** The signed-in user's saved Explorer views, stored in pulsed. */
+export function useExplorerViews() {
+  return useQuery({ queryKey: viewsKey, queryFn: async () => unwrap(await admin.GET('/explorer/views')), staleTime: 30_000 })
+}
+
+export function useExplorerViewMutations() {
+  const qc = useQueryClient()
+  const done = () => qc.invalidateQueries({ queryKey: viewsKey })
+  return {
+    create: useMutation({
+      mutationFn: async (body: { name: string; query: ExplorerView['query']; preset?: string }) => unwrap(await admin.POST('/explorer/views', { body })),
+      onSuccess: done,
+    }),
+    update: useMutation({
+      mutationFn: async ({ id, ...body }: { id: string; name?: string; query?: ExplorerView['query']; preset?: string }) =>
+        unwrap(await admin.PUT('/explorer/views/{id}', { params: { path: { id } }, body })),
+      onSuccess: done,
+    }),
+    remove: useMutation({
+      mutationFn: async (id: string) => check(await admin.DELETE('/explorer/views/{id}', { params: { path: { id } } })),
+      onSuccess: done,
+    }),
+  }
+}
+
+/** The replay jobs of an outbound hook, newest first; polled quickly while one runs. */
+export function useReplays(hookId: string | null) {
+  return useQuery({
+    queryKey: ['hooks', 'out', hookId, 'replays'],
+    enabled: !!hookId,
+    queryFn: async () => unwrap(await admin.GET('/hooks/outbound/{id}/replays', { params: { path: { id: hookId! } } })),
+    refetchInterval: (q) => (q.state.data?.some((j) => j.state === 'running') ? 1_000 : 5_000),
+  })
+}
+
+export function useReplayMutations(hookId: string | null) {
+  const qc = useQueryClient()
+  const done = () => qc.invalidateQueries({ queryKey: ['hooks', 'out', hookId, 'replays'] })
+  return {
+    start: useMutation({
+      mutationFn: async (body: ReplayInput) => unwrap(await admin.POST('/hooks/outbound/{id}/replays', { params: { path: { id: hookId! } }, body })),
+      onSuccess: done,
+    }),
+    cancel: useMutation({
+      mutationFn: async (job: string) => unwrap(await admin.POST('/hooks/replays/{job}/cancel', { params: { path: { job } } })),
+      onSuccess: done,
+    }),
+  }
 }

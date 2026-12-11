@@ -51,7 +51,7 @@ function Streams() {
                       {s.name}
                     </Anchor>
                     {s.kind !== 'stream' && (
-                      <Badge size="xs" color="grape">
+                      <Badge size="xs" color="info">
                         {s.kind}
                       </Badge>
                     )}

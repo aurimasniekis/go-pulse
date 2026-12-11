@@ -2,6 +2,11 @@
   --pulse-mono: var(--mantine-font-family-monospace);
 }
 
+/* The page canvas; cards, modals and menus use --mantine-color-body (the surface). */
+html body {
+  background-color: var(--pulse-bg-canvas);
+}
+
 body {
   font-feature-settings: 'cv11', 'ss01', 'tnum';
 }
@@ -11,12 +16,216 @@ body {
   font-size: var(--mantine-font-size-sm);
 }
 
+/* An input wrapper marked .mono (className="mono" on a TextInput, Textarea, ...) makes the field mono, not its
+   label, description or error. Never put ff="monospace" on an input: it would reach the label too. */
+.mantine-InputWrapper-root.mono {
+  font-family: inherit;
+  font-size: inherit;
+}
+.mantine-InputWrapper-root.mono :is(.mantine-Input-input, .mantine-PillsInput-input, .mantine-TagsInput-inputField, .mantine-MultiSelect-inputField) {
+  font-family: var(--pulse-mono);
+  font-size: var(--mantine-font-size-sm);
+}
+
 /* Code must read exactly as typed: no programming ligatures (e.g. != rendered as ≠). */
 code,
 pre,
 kbd,
 .mono,
+.mantine-InputWrapper-root.mono :is(.mantine-Input-input, .mantine-PillsInput-input, .mantine-TagsInput-inputField),
 [style*='font-family-monospace'] {
   font-variant-ligatures: none;
   font-feature-settings: 'liga' 0, 'calt' 0;
+}
+
+/* Keyboard focus ring for everything Mantine does not style itself (links, raw buttons, tabbable containers). */
+:where(a, button, summary, [role='button'], [role='tab'], [tabindex]):focus-visible {
+  outline: 2px solid var(--pulse-focus);
+  outline-offset: 2px;
+}
+
+/* Page header icon tile and sidebar group labels. */
+.pulse-page-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: var(--mantine-radius-md);
+  color: var(--pulse-accent-fg);
+  background: var(--pulse-accent-soft);
+}
+
+/* Health strip: one card per subsystem; the dot, the words and a tinted border carry the tone. */
+.pulse-health {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(176px, 1fr));
+  gap: var(--mantine-spacing-sm);
+  margin-bottom: var(--mantine-spacing-md);
+}
+.pulse-hc {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 10px 12px;
+  color: inherit;
+  text-decoration: none;
+  background: var(--mantine-color-body);
+  border: 1px solid var(--pulse-border);
+  border-radius: var(--mantine-radius-sm);
+}
+.pulse-hc:hover {
+  background: var(--pulse-bg-hover);
+}
+.pulse-hc[data-tone='warn'] {
+  border-color: var(--mantine-color-warn-text);
+  background: var(--mantine-color-warn-light);
+}
+.pulse-hc[data-tone='danger'] {
+  border-color: var(--mantine-color-danger-text);
+  background: var(--mantine-color-danger-light);
+}
+.pulse-hc-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--mantine-font-size-xs);
+  font-weight: 600;
+  color: var(--pulse-text-secondary);
+}
+.pulse-hc-value {
+  font-size: var(--mantine-font-size-md);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.pulse-hc-meta {
+  font-size: var(--mantine-font-size-xs);
+  color: var(--pulse-text-muted);
+}
+.pulse-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--pulse-text-muted);
+}
+.pulse-dot[data-tone='ok'] { background: var(--mantine-color-ok-text); }
+.pulse-dot[data-tone='warn'] { background: var(--mantine-color-warn-text); }
+.pulse-dot[data-tone='danger'] { background: var(--mantine-color-danger-text); }
+.pulse-dot[data-tone='info'] { background: var(--mantine-color-info-text); }
+
+/* Label and value rows of a card. */
+.pulse-kv > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--mantine-spacing-md);
+  padding: 5px 0;
+  border-bottom: 1px solid var(--pulse-border-subtle);
+}
+.pulse-kv > div:last-child {
+  border-bottom: 0;
+}
+.pulse-kv dd {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+/* Needs-attention rows. */
+.pulse-attn {
+  display: flex;
+  align-items: center;
+  gap: var(--mantine-spacing-xs);
+  padding: 6px 0;
+  border-bottom: 1px solid var(--pulse-border-subtle);
+  color: inherit;
+  text-decoration: none;
+}
+.pulse-attn:last-child {
+  border-bottom: 0;
+}
+
+/* Overview: the streams table gets the wider column next to the NATS card. */
+.pulse-row2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--mantine-spacing-md);
+}
+@media (min-width: 75em) {
+  .pulse-row2 {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
+}
+.pulse-nowrap {
+  white-space: nowrap;
+}
+.pulse-link {
+  color: var(--mantine-color-anchor);
+  text-decoration: none;
+}
+.pulse-link:hover {
+  text-decoration: underline;
+}
+
+/* Filter bar: a responsive grid of fields; every field has its label above and its hint under the control. */
+.pulse-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: var(--mantine-spacing-xs) var(--mantine-spacing-sm);
+  align-items: start;
+}
+.pulse-field > .mantine-InputWrapper-label {
+  margin-bottom: 4px;
+}
+
+/* Explorer: the table with the docked detail pane beside it (below it on narrow screens). */
+.pulse-explorer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--mantine-spacing-sm);
+  align-items: start;
+}
+@media (min-width: 62em) {
+  .pulse-explorer[data-docked] {
+    grid-template-columns: minmax(0, 1fr) minmax(380px, 440px);
+  }
+}
+.pulse-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+@media (max-width: 61.99em) {
+  .pulse-pane {
+    height: auto !important;
+    max-height: 70vh;
+  }
+}
+.pulse-pane-head {
+  padding: 6px 8px 6px 12px;
+  border-bottom: 1px solid var(--pulse-border);
+  background: var(--pulse-bg-hover);
+}
+.pulse-pane-body {
+  flex: 1;
+  min-height: 0;
+  padding: var(--mantine-spacing-sm);
+}
+.pulse-pane-body > div > div {
+  padding: var(--mantine-spacing-sm);
+}
+.pulse-scan[data-state='partial'] {
+  border-color: var(--mantine-color-warn-text);
+}
+
+/* Visible to assistive technology only. */
+.pulse-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }

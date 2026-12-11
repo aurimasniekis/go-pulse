@@ -9,7 +9,7 @@ import { newPasswordError } from './password'
 function Done({ title, text, onSignIn }: { title: string; text: string; onSignIn: () => void }) {
   return (
     <Stack gap="sm">
-      <Alert color="teal" title={title}>
+      <Alert color="ok" title={title}>
         {text}
       </Alert>
       <Button onClick={onSignIn}>Sign in</Button>
@@ -44,7 +44,7 @@ export function AcceptInvitationPage({ token, onSignIn }: { token: string; onSig
   return (
     <AuthLayout title="Join Pulse" subtitle="Finish setting up your account.">
       {token === '' ? (
-        <Alert color="red">This invitation link is incomplete.</Alert>
+        <Alert color="danger">This invitation link is incomplete.</Alert>
       ) : done ? (
         <Done title="Account created" text="Sign in with your email and new password. You may be asked to set up an authenticator."
           onSignIn={onSignIn} />
@@ -53,7 +53,7 @@ export function AcceptInvitationPage({ token, onSignIn }: { token: string; onSig
           <Stack gap="sm">
             <TextInput label="Display name" autoComplete="name" value={name} onChange={(e) => setName(e.currentTarget.value)} />
             <NewPasswordFields password={pw.password} confirm={pw.confirm} onChange={(password, confirm) => setPw({ password, confirm })} />
-            {error !== null && <Alert color="red">{errorMessage(error)}</Alert>}
+            {error !== null && <Alert color="danger">{errorMessage(error)}</Alert>}
             <Button type="submit" loading={pending} fullWidth>
               Create account
             </Button>
@@ -87,7 +87,7 @@ export function ResetPasswordPage({ token, onSignIn }: { token: string; onSignIn
   return (
     <AuthLayout title="Set password">
       {token === '' ? (
-        <Alert color="red">This link is incomplete.</Alert>
+        <Alert color="danger">This link is incomplete.</Alert>
       ) : done ? (
         <Done title="Password set" text="Every session of this account was signed out. Sign in with the new password." onSignIn={onSignIn} />
       ) : (
@@ -98,7 +98,7 @@ export function ResetPasswordPage({ token, onSignIn }: { token: string; onSignIn
             </Text>
             <NewPasswordFields label="New password" password={pw.password} confirm={pw.confirm}
               onChange={(password, confirm) => setPw({ password, confirm })} />
-            {error !== null && <Alert color="red">{errorMessage(error)}</Alert>}
+            {error !== null && <Alert color="danger">{errorMessage(error)}</Alert>}
             <Button type="submit" loading={pending} fullWidth>
               Set password
             </Button>

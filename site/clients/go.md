@@ -133,7 +133,7 @@ Serving requests needs a `reply` grant on the subject. The responder answers onl
 _, err := c.Conn().Subscribe("svc.weather.now", func(m *nats.Msg) { _ = m.Respond([]byte(`{"temp":7}`)) })
 ```
 
-The HTTP request bridge (`POST /api/v1/request/{subject}`) reaches the same services.
+The HTTP request bridge (`POST /api/v1/request/{subject}`) reaches the same services. The Python and TypeScript SDKs have `respond` for the same job.
 
 ## Blobs
 

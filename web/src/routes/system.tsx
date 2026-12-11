@@ -3,6 +3,7 @@ import { IconAlertTriangle, IconCertificate, IconCheck, IconCopy } from '@tabler
 import { createFileRoute } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import { useCertificates, useConnections, useSystemInfo } from '@/api/queries'
+import { CardHeader } from '@/components/CardHeader'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { PageHeader } from '@/components/PageHeader'
 import { expiryBadge } from '@/lib/certs'
@@ -40,16 +41,14 @@ function System() {
       <ErrorAlert error={info.error ?? certs.error} />
       <SimpleGrid cols={{ base: 1, md: 3 }} mb="sm">
         <Card>
-          <Title order={5} mb="xs">
-            pulsed
-          </Title>
+          <CardHeader title="pulsed" />
           <Stack gap={6}>
             <Row label="Version">
               <Code>{s?.version ?? '…'}</Code>
             </Row>
             <Row label="Profile">{s?.profile}</Row>
             <Row label="Ready">
-              <Badge variant="dot" color={s?.ready ? 'teal' : 'red'}>
+              <Badge variant="dot" color={s?.ready ? 'ok' : 'danger'}>
                 {s?.ready ? 'ready' : 'not ready'}
               </Badge>
             </Row>
@@ -61,12 +60,10 @@ function System() {
           </Stack>
         </Card>
         <Card>
-          <Title order={5} mb="xs">
-            NATS
-          </Title>
+          <CardHeader title="NATS" />
           <Stack gap={6}>
             <Row label="Connection">
-              <Badge variant="dot" color={s?.nats.connected ? 'teal' : 'red'}>
+              <Badge variant="dot" color={s?.nats.connected ? 'ok' : 'danger'}>
                 {s?.nats.connected ? 'connected' : 'disconnected'}
               </Badge>
             </Row>
@@ -79,7 +76,7 @@ function System() {
             <Row label="Messages in / out">{srv ? `${formatCompact(srv.in_msgs)} / ${formatCompact(srv.out_msgs)}` : ''}</Row>
             <Row label="Slow consumers">
               {srv && (
-                <Badge variant="light" color={srv.slow_consumers > 0 ? 'orange' : 'gray'}>
+                <Badge variant="light" color={srv.slow_consumers > 0 ? 'warn' : 'gray'}>
                   {formatNumber(srv.slow_consumers)}
                 </Badge>
               )}
@@ -87,9 +84,7 @@ function System() {
           </Stack>
         </Card>
         <Card>
-          <Title order={5} mb="xs">
-            JetStream
-          </Title>
+          <CardHeader title="JetStream" />
           <Stack gap={6}>
             <Row label="Storage">
               {formatBytes(s?.jetstream?.storage)}
@@ -106,9 +101,7 @@ function System() {
       </SimpleGrid>
 
       <Card mb="sm">
-        <Title order={5} mb="xs">
-          Connect
-        </Title>
+        <CardHeader title="Connect" />
         <Stack gap={6}>
           <Row label="NATS (tools)">
             <Code>{s?.connect.nats_url}</Code>
@@ -132,12 +125,12 @@ function System() {
         <Card mb="sm" data-testid="acme-status">
           <Group justify="space-between" mb="xs">
             <Title order={5}>Let's Encrypt for {acme.domain}</Title>
-            <Badge variant="dot" color={acme.last_error ? 'red' : acme.verified ? 'teal' : 'yellow'}>
+            <Badge variant="dot" color={acme.last_error ? 'danger' : acme.verified ? 'ok' : 'warn'}>
               {acme.last_error ? 'renewal failing' : acme.verified ? 'served by NATS' : 'not verified yet'}
             </Badge>
           </Group>
           {acme.last_error && (
-            <Alert color="red" icon={<IconAlertTriangle size={16} />} mb="xs" title="Last attempt failed">
+            <Alert color="danger" icon={<IconAlertTriangle size={16} />} mb="xs" title="Last attempt failed">
               <Text size="sm" ff="monospace">
                 {acme.last_error}
               </Text>
@@ -205,7 +198,7 @@ function System() {
                     </Text>
                   </Table.Td>
                   <Table.Td ta="right">
-                    <Text size="sm" ff="monospace" c={c.pending_bytes > 0 ? 'orange' : undefined}>
+                    <Text size="sm" ff="monospace" c={c.pending_bytes > 0 ? 'warn' : undefined}>
                       {formatBytes(c.pending_bytes)}
                     </Text>
                   </Table.Td>
@@ -271,7 +264,7 @@ function System() {
                         )}
                       </Group>
                       {c.error && (
-                        <Text size="xs" c="red">
+                        <Text size="xs" c="danger">
                           {c.error}
                         </Text>
                       )}

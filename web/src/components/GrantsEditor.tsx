@@ -1,6 +1,7 @@
 import { ActionIcon, Button, Group, Select, Stack, Text, TextInput, Tooltip } from '@mantine/core'
 import { IconPlus, IconTrash } from '@tabler/icons-react'
 import type { Grant } from '@/api/client'
+import { statePatternError } from '@/lib/states'
 
 type Action = Grant['action']
 
@@ -44,14 +45,14 @@ export function GrantsEditor({ value, onChange, actions = allActions }: { value:
               disabled={g.action === 'blobs'}
               value={g.subject ?? ''}
               onChange={(e) => set(i, { subject: e.currentTarget.value })}
-              error={g.action !== 'blobs' && g.subject && (g.action === 'state' ? /^[$]/.test(g.subject) : /^[$>*]|^_INBOX/.test(g.subject)) ? 'Not grantable' : undefined}
-              ff="monospace"
+              error={grantSubjectError(g)}
+              className="mono"
             />
           </Tooltip>
           {g.action === 'durable' && (
             <TextInput w={140} aria-label={`Grant ${i + 1} durable name`} placeholder="name" value={g.name ?? ''} onChange={(e) => set(i, { name: e.currentTarget.value })} />
           )}
-          <ActionIcon mt={4} color="red" aria-label={`Remove grant ${i + 1}`} onClick={() => onChange(value.filter((_, j) => j !== i))}>
+          <ActionIcon mt={4} color="danger" aria-label={`Remove grant ${i + 1}`} onClick={() => onChange(value.filter((_, j) => j !== i))}>
             <IconTrash size={14} />
           </ActionIcon>
         </Group>
@@ -63,6 +64,14 @@ export function GrantsEditor({ value, onChange, actions = allActions }: { value:
       </Group>
     </Stack>
   )
+}
+
+/** The inline error of a grant's subject: a state grant is checked against the state name grammar, other subjects
+ * only for obvious mistakes (the server stays the authority). */
+export function grantSubjectError(g: Grant): string | undefined {
+  if (g.action === 'blobs' || !g.subject) return undefined
+  if (g.action === 'state') return statePatternError(g.subject) ?? undefined
+  return /^[$>*]|^_INBOX/.test(g.subject) ? 'Not grantable' : undefined
 }
 
 /** Drops empty optional fields before sending grants to the API. */

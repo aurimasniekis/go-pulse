@@ -61,6 +61,9 @@ Administration: `/users`, `/users/{id}` (+ `/reset-link`, `/sessions`, `/identit
 | DELETE | `/streams/{name}/consumers/{consumer}` | Delete a consumer (`?confirm=`) |
 | GET | `/events` | Explorer page (see below) |
 | GET | `/events/{stream}/{seq}` | One event |
+| GET | `/events/export` | Export the Explorer's filtered events as NDJSON or CSV, capped and audited (ADR-0052) |
+| GET, POST | `/explorer/views` | Saved Explorer views of the signed-in user (ADR-0052) |
+| PUT, DELETE | `/explorer/views/{id}` | Rename or replace a view; delete it |
 | GET | `/tail` | Live tail (SSE) |
 | POST | `/events` | Publish one event as the operator (subject grammar enforced, audited) |
 | GET | `/overview` | KPIs, top domains/types/subjects, disk forecast, subject index stats |
@@ -75,6 +78,7 @@ Administration: `/users`, `/users/{id}` (+ `/reset-link`, `/sessions`, `/identit
 | GET/POST | `/tokens` | List / create an HTTP token (secret returned once). `expires_in_days` (default 365, max 3650) or `never_expires: true` (exclusive; ADR-0042): only narrow grants qualify, else 422 naming the grant: publish grants whose subjects start with literal `evt.<domain>.<entity>`, have at least 4 tokens and no `>` (`*` only from the 4th token on), and `state` grants that are one state name or a pattern without `>` whose first token is literal and not `pulse` (`car.driving`, `car.*`, `home.*.open`; ADR-0043). A never-expiring token returns `never_expires: true` and no `expires_at` |
 | POST | `/tokens/{id}/revoke` | Revoke a token |
 | DELETE | `/tokens/{id}` | Delete a revoked or expired token so the name can be reused (412 while active) |
+| GET | `/states/engine` | States engine health (`states.read`): running, caught up, lag and checkpoint, evaluated, error, slow and aborted counters since pulsed started, and memory estimates. These are the values the `pulse_state_*` metrics report. 503 when the engine is not running |
 | GET | `/states/keys` | Public keys that verify state change events and notifications (`states.read`; the same list is public at `/api/v1/state-keys`): `header`, `keys[]` (`id`, `algorithm` Ed25519, `public_key` base64url, `current`) |
 | GET/POST | `/states` | List states (`states.read`; `limit` default 100, at most 500, `cursor` from the previous page's `next`; the page carries the configured `limits` and what is in use) / create a state (`states.write`; creating or editing a public state, or changing its visibility, needs recent authentication; `PUT` on `/states/{id}` replaces the whole definition, so a body that omits `change_events` or `enabled` sets them back to their default, true, which for a protected state publishes its value into EVENTS again). Errors: 422 for an invalid definition (with the compiler's message, or a limit: `PULSE_STATES_MAX`, `PULSE_STATES_MAX_WINDOWS`, the expression budget, public while `PULSE_STATES_PUBLIC` is off), 409 when the name is taken |
 | GET/PUT/DELETE | `/states/{id}` | Read a state: definition, committed value with its source event and error counters, `backfilling` and `current.backfill_note`, and `window_status[]` (aggregates per window with `partial`, `complete_from`, `overflow`) / replace the definition with the `version` you read (412 when it changed; creating or editing a public state, or changing its visibility, needs recent authentication) / delete (`?confirm=<name>`) |
@@ -83,25 +87,67 @@ Administration: `/users`, `/users/{id}` (+ `/reset-link`, `/sessions`, `/identit
 | POST | `/states/test` | Dry-run an unsaved definition (`states.read`): against a sample `event`, or the newest events matching its filters (at most 20, read under the explorer's budgets, needs `events.read`). Returns per event the `clear`/`set` results, the outcome, the value and the windows after it, and a simulated tick when the newest event leaves each window. Nothing is stored, published or audited, and no metric counts it. Its compile is bounded: the regular expressions of a definition share one budget (also enforced on create and update), at most two dry runs run at once (429 with `Retry-After` otherwise) and the 3 s deadline covers the compile |
 | GET | `/audit` | Audit log, newest first; filters `action` (exact or `prefix.`), `actor`, `target`, `result`, `since`, `until`, `before_id` |
 
+### MCP apps (ADR-0049)
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/mcp/apps` | Whether MCP and OAuth are on, the MCP URL, the scopes apps can ask for, and the registered apps with their active connections (`clients.read`) |
+| GET | `/mcp/requests?req=` | An app's pending authorization request for the consent page: app name and URI (self-asserted), redirect host, requested scopes, expiry, `can_approve` (any signed-in user; 404 when unknown or expired) |
+| POST | `/mcp/requests/approve` | `{req, grants, tools?}`: approve with grants within the requested scopes, and optionally set the app's tool allowlist (`{all: true}` or `{all: false, tools: [...]}`; absent keeps it); returns `redirect_to` with the code (`clients.write` and recent authentication; 422 for grants beyond the scopes or unknown tools) |
+| POST | `/mcp/requests/deny` | `{req}`: deny; returns `redirect_to` with `error=access_denied` |
+| POST | `/mcp/connections/{id}/revoke` | Disconnect one connection; its tokens stop at once (`clients.write`) |
+| DELETE | `/mcp/apps/{id}` | Delete an app and end all its connections; its tokens are kept as tombstones, refused without feeding the ban detector, until they would have expired (`clients.write`) |
+| PUT | `/mcp/apps/{id}/tools` | `{all}` or `{all: false, tools}`: the MCP tools the app may list and call, from its next call (`clients.write`; ADR-0055) |
+| PUT | `/mcp/tokens/{id}/tools` | The same for an HTTP token used as an MCP bearer token; the token API is unaffected (`clients.write`) |
+
 ### Explorer (`GET /events`)
 
 Query: `stream` (default EVENTS), `subject` (repeatable, wildcards), `dir` (`backward` = newest first, default;
-`forward`), `start_seq`, `start_time` (forward only), `limit` (1–500), `type` (exact, or `(untyped)`), `header`
+`forward`), `start_seq`, `start_time`, `end_time`, `to_seq`, `limit` (1–500), `type` (exact, or `(untyped)`), `header`
 (`key=value`, repeatable), `contains` (payload substring), `json_path` + `json_value`, `cursor`.
 
-Response: `events[]`, `next` (opaque cursor bound to the filters; reusing it with other filters is a 400), `scanned`,
-`scanned_bytes`, `partial` + `reason` (`msgs`, `bytes`, `time`) when the scan budget (50k messages, 64 MiB, 3 s) ran out
-before the page filled — continue with `next`. At most 4 queries run at once (429 otherwise).
+The bounds work in both directions. Times are stream time (when NATS stored the event), inclusive, not the `ce-time`
+header; sequences are stream sequences, inclusive.
+
+- `start_time`: forward, the first event to read (not together with `start_seq`, which gives 400); newest first, the
+  oldest event wanted.
+- `start_seq`: forward, the first sequence to read; newest first, the newest sequence to read (the scan goes down from it).
+- `end_time` and `to_seq`: nothing newer than them is read.
+- `start_time` after `end_time`, or a forward `start_seq` after `to_seq`: 422.
+
+Response: `events[]`, `next` (opaque cursor bound to the filters and bounds; reusing it with other filters is a 400), `scanned`,
+`scanned_bytes`, `scanned_seq` (the last sequence the scan covered, in scan direction: the highest going forward, the
+lowest newest first; 0 when nothing was scanned), `partial` + `reason` (`msgs`, `bytes`, `time`) when the scan budget
+(50k messages, 64 MiB, 3 s) ran out before the page filled — continue with `next`. At most 4 queries run at once (429 otherwise).
 
 Each event: `stream`, `seq`, `subject`, `stream_time`, `size` (bytes of subject, headers and payload), `headers`, `data` +
 `encoding` (`utf8` or `base64`), envelope fields (`id`, `type`, `source`, `content_type`, `event_time`), `untyped`,
 `subject_valid`, `blob`, and for subjects under `evt.pulse.state.>` `verified` (whether pulsed's state change
 signature verifies; the live tail returns the same).
 
+An event whose stored header block is malformed cannot be read through the server's direct get (a publisher with a raw
+connection can store one). It does not fail the page: it is listed in place as a placeholder with `undecodable: true`,
+a `reason`, and only `seq`, `subject`, `stream_time` and `size` (the subject length) set; `headers` and `data` are
+empty. A placeholder is only listed when no content filter (`type`, `header`, `contains`, `json_path`) is set, since there
+is nothing to test it against, and it counts toward `limit` and the scan. The client replay (`/api/v1/events`) lists
+it the same way. `GET /events/{stream}/{seq}` for that one event answers 422 (the MCP `get_event` answers "event
+not found"); the neighbouring events are unaffected. Placeholders are skipped by the state dry run. A start or end time
+that falls on such an event is resolved from its stored time, so it does not fail the page either. Known gap: a query
+with two or more subject filters going forward is read through a consumer, which hands over an event with a malformed
+header block without its headers and does not mark it; use one subject filter, or read newest first, to get the
+placeholder.
+
 ### Live tail (`GET /tail`)
 
-Query: `stream`, `subject` (repeatable), `since`. Header: `Last-Event-ID`. At most 10 sessions; 200 events/s per
-session — excess events are dropped and reported in a `notice` (`dropped`, `reason`: `rate` or `slow_client`).
+Query: `stream`, `subject` (repeatable), `since` (stream time: replay from there before going live), `from_seq`
+(stream sequence: replay from there before going live; not together with `since`), and the Explorer's content filters:
+`type`, `header` (`key=value`, repeatable), `contains`, `json_path` + `json_value`. Header: `Last-Event-ID` (resume
+after that sequence; it wins over `from_seq` and `since`).
+
+The filters use the Explorer's matching and run before the rate limit, so events that do not match are skipped and never
+counted as dropped. A bad filter, `since` with `from_seq`, or `json_path` without `json_value` (or the reverse) answers
+422 before the stream opens. At most 10 sessions; 200 events/s per session — excess events are dropped and reported in a
+`notice` (`dropped`, `reason`: `rate` or `slow_client`).
 
 ### Rollups
 
@@ -120,7 +166,7 @@ source networks. State reads differ (see below): no token and a token without a 
 | POST | `/api/v1/publish/{subject}` | publish | Body = payload. Headers: `Ce-Type`, `Ce-Source` (default `token:<name>`), `Idempotency-Key` (→ `Nats-Msg-Id`), `Content-Type`. 201 with `{stream, seq, id, duplicate}`. |
 | POST | `/api/v1/publish` | publish (each) | `{events: [...]}`, up to 100; all are authorized before any is published. `data` (JSON value; a JSON string is stored as text) or `data_base64`. |
 | POST | `/api/v1/request/{subject}?timeout_ms=` | request | NATS request/reply; returns the reply body and content type. 503 no responders, 504 timeout (max 30 s). |
-| GET | `/api/v1/events?subject=&since=&seq=&limit=&cursor=` | subscribe | Replay oldest first, paged. `subject` must be within a grant. |
+| GET | `/api/v1/events?subject=&since=&until=&seq=&limit=&cursor=` | subscribe | Replay oldest first, paged. `since` and `until` are stream time, inclusive (422 when `since` is after `until`). `subject` must be within a grant. |
 | GET | `/api/v1/tail?subject=&since=` | subscribe | SSE live events; resume with `Last-Event-ID`. |
 | GET | `/api/v1/health` | none | Liveness. |
 | GET | `/api/v1/state-keys` | none | Public keys that verify state change events and notifications (ADR-0045): `header`, `keys[]` (`id`, `algorithm` Ed25519, `public_key` base64url, `current`; current key first, retired keys after it). Public key material only. |
@@ -174,6 +220,35 @@ switch off it is served as protected.
 - Reads come from the engine's committed in-memory values; a state being backfilled reads its previous value until the
   backfill hands over.
 
+### MCP (ADR-0049)
+
+With `PULSE_MCP=true`, `POST /api/v1/mcp` serves the Model Context Protocol (stateless streamable HTTP, JSON responses;
+clients send `Accept: application/json, text/event-stream`). Credentials: an HTTP token (its grants apply; personal
+access tokens are refused) or, with `PULSE_MCP_OAUTH=true`, an OAuth access token issued to an approved app. No token:
+401 with `WWW-Authenticate: Bearer realm="pulse"` (plus `resource_metadata` when OAuth is on), not a ban offence. An
+invalid or revoked HTTP token, or an OAuth access token no row matches: 401 `error="invalid_token"`, a ban offence; a known OAuth token
+that has expired or been replaced by a refresh gets the same 401 without the ban feed (the previous access token lives 60 s
+after a refresh). Tools (ADR-0050), all run through the token API's checks: `whoami`, `system_info`; `search_events`
+(time range, filters, 1–50 events a page, payloads cut at 1 KiB), `get_event` (by sequence, up to 64 KiB), `read_events`
+(`subscribe` grant on the subject); `publish_event` (`publish` grant, reserved subjects refused, 64 KiB); `list_states` and
+`read_state` (`state` grants, ungranted states read as not found; `verify` adds the signed latest change event);
+`list_streams` and `stream_stats` (`subscribe` grant on the stream); `list_alerts` and `alert_history` (`subscribe` grant on
+`_sys.alert.>`). Resources: `pulse://whoami`, `pulse://states`, `pulse://guide`. Prompts (ADR-0055): `summarize_events`, `state_changes_today`,
+`explain_alert`. Each call, resource read and prompt get is audited as `mcp.call` and limited to 2/s (burst 60) per identity. An app or
+token limited to some tools (ADR-0055) sees only those in `tools/list` (and only the prompts and resources whose tools it may use) and
+gets a tool error, audited as denied, for any other. A deleted app's OAuth token gets 401 `invalid_token` without the ban feed.
+
+OAuth endpoints (only with `PULSE_MCP_OAUTH=true`):
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/.well-known/oauth-protected-resource/api/v1/mcp` (and without the path) | RFC 9728 resource metadata |
+| GET | `/.well-known/oauth-authorization-server` | RFC 8414 server metadata |
+| POST | `/oauth/register` | RFC 7591 registration of a public client (`redirect_uris`: https, or http on loopback; at most 5). 10/h per address, 100/h overall |
+| GET | `/oauth/authorize` | Code flow: `response_type=code`, `client_id`, exact `redirect_uri`, `code_challenge` with `S256`, optional `scope` (`events:read`, `states:read`, `events:publish`; none named offers the two read scopes), `state`, `resource`. Redirects to the dashboard's consent page |
+| POST | `/oauth/token` | `authorization_code` (with `code_verifier`) or `refresh_token`; form-encoded; no client secrets. A refresh needs `client_id`, and its `scope`, if sent, must be the connection's own. Access 1 h, refresh 30 d rotating |
+| POST | `/oauth/revoke` | RFC 7009; ends the connection |
+
 ## Webhooks
 
 ### Inbound: `POST /hooks/{name}` (public listener)
@@ -201,7 +276,9 @@ on `Pulse-Event-Id`. Destinations that resolve to loopback, private, link-local,
 are refused unless allowlisted with `PULSE_OUTBOUND_ALLOW`.
 
 Admin endpoints: `/hooks/inbound` (CRUD, `rotate_secret`), `/hooks/outbound` (CRUD, `/pause`, `/resume`, `/test`,
-`/deliveries`), `/hooks/deliveries/{id}/retry`. Secrets are returned only when created or rotated.
+`/deliveries`), `/hooks/deliveries/{id}/retry`. Secrets are returned only when created or rotated. Replay jobs (ADR-0053, `webhooks.replay`,
+administrators only): `POST /hooks/outbound/{id}/replays` (202), `GET /hooks/outbound/{id}/replays`, `GET /hooks/replays/{job}`,
+`POST /hooks/replays/{job}/cancel`; replayed deliveries carry `Pulse-Replay: true` and `Pulse-Replay-Job`, and `replay_job` in the log.
 
 ## Edge
 
@@ -247,7 +324,7 @@ Tools subscribe with a `subscribe` grant on `_sys.alert.>` (one of two grantable
 | `pulse_build_info` | gauge | `version` |
 | `pulse_http_requests_total` | counter | `listener`, `route` (first path segment only), `method`, `code` |
 | `pulse_http_request_duration_seconds` | histogram | `listener`, `route` |
-| `pulse_ingest_events_total` | counter | `via` = http, hook, admin |
+| `pulse_ingest_events_total` | counter | `via` = http, hook, admin, mcp |
 | `pulse_rollup_events_total`, `pulse_rollup_bytes_total` | counter | `stream` (all publishers, incl. raw NATS) |
 | `pulse_auth_failures_total`, `pulse_bans_total` | counter | `source` |
 | `pulse_bans_active` | gauge | — |
@@ -256,6 +333,7 @@ Tools subscribe with a `subscribe` grant on `_sys.alert.>` (one of two grantable
 | `pulse_certificate_not_after_timestamp_seconds` | gauge | `certificate` |
 | `pulse_state_eval_slow_total`, `pulse_state_eval_aborted_total` | counter, counter | — / `reason` (`cost`, `deadline`) |
 | `pulse_state_events_unverified_total` | counter | `via` = monitor, hook (state change messages whose signature did not verify) |
+| `pulse_mcp_tool_calls_total` | counter | `tool`, `outcome` = ok, denied, error |
 | `pulse_state_reads_total` | counter | `result` = ok, not_modified, not_found, unauthorized, rate_limited (public state reads; no state names) |
 | `pulse_acme_attempts_total`, `pulse_tail_sessions`, `pulse_nats_connected` | counter, gauge, gauge | `result` |
 | `pulse_stream_{bytes,max_bytes,messages,consumers,first_timestamp_seconds}` | gauge | `stream` |

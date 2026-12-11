@@ -10,6 +10,7 @@ import {
   IconPlayerPlay,
   IconPlus,
   IconRefresh,
+  IconRepeat,
   IconSend,
   IconTrash,
 } from '@tabler/icons-react'
@@ -18,10 +19,12 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { admin, unwrap, type Delivery, type InboundHook, type OutboundHook } from '@/api/client'
 import { useDeliveries, useInboundHooks, useOutboundHooks } from '@/api/queries'
+import { EmptyState } from '@/components/EmptyState'
 import { ConfirmModal } from '@/components/ConfirmModal'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { PageHeader } from '@/components/PageHeader'
 import { Can } from '@/components/Can'
+import { ReplayModal } from '@/components/ReplayModal'
 import { SecretModal } from '@/components/SecretModal'
 import { formatNumber, formatTime, timeAgo } from '@/lib/format'
 import { notifyErr, notifyOk } from '@/lib/notify'
@@ -45,7 +48,7 @@ function Copyable({ value }: { value: string }) {
       </Text>
       <CopyButton value={value}>
         {({ copied, copy }) => (
-          <ActionIcon onClick={copy} aria-label="Copy URL" color={copied ? 'teal' : 'gray'}>
+          <ActionIcon onClick={copy} aria-label="Copy URL" color={copied ? 'ok' : 'gray'}>
             {copied ? <IconCheck size={14} /> : <IconCopy size={14} />}
           </ActionIcon>
         )}
@@ -235,9 +238,7 @@ function Inbound() {
             {hooks.data?.length === 0 && (
               <Table.Tr>
                 <Table.Td colSpan={8}>
-                  <Text size="sm" c="dimmed">
-                    No inbound hooks yet.
-                  </Text>
+                  <EmptyState title="No inbound hooks yet." py="md" />
                 </Table.Td>
               </Table.Tr>
             )}
@@ -259,7 +260,7 @@ function Inbound() {
                 </Table.Td>
                 <Table.Td ff="monospace">{h.subject}</Table.Td>
                 <Table.Td ta="right">{formatNumber(h.received)}</Table.Td>
-                <Table.Td ta="right">{h.rejected ? <Text c="orange" size="sm" span>{formatNumber(h.rejected)}</Text> : 0}</Table.Td>
+                <Table.Td ta="right">{h.rejected ? <Text c="warn" size="sm" span>{formatNumber(h.rejected)}</Text> : 0}</Table.Td>
                 <Table.Td>{h.last_received_at ? timeAgo(h.last_received_at) : 'never'}</Table.Td>
                 <Table.Td>
                   <Group gap={2} wrap="nowrap">
@@ -275,7 +276,7 @@ function Inbound() {
                       </ActionIcon>
                     </Tooltip>
                     <Tooltip label="Delete">
-                      <ActionIcon color="red" aria-label={`Delete ${h.name}`} onClick={() => setDeleting(h)}>
+                      <ActionIcon color="danger" aria-label={`Delete ${h.name}`} onClick={() => setDeleting(h)}>
                         <IconTrash size={14} />
                       </ActionIcon>
                     </Tooltip>
@@ -364,7 +365,7 @@ function OutboundForm({ hook, opened, onClose, onSecret }: { hook: OutboundHook 
         <Stack gap="sm">
           <Group grow>
             <TextInput label="Name" required {...form.getInputProps('name')} />
-            <TextInput label="Subject filter" required ff="monospace" {...form.getInputProps('filter')} />
+            <TextInput label="Subject filter" required className="mono" {...form.getInputProps('filter')} />
           </Group>
           <TextInput label="URL" required description="Internal addresses are refused unless allowlisted with PULSE_OUTBOUND_ALLOW" {...form.getInputProps('url')} />
           <TagsInput label="Extra headers" placeholder="Authorization=Bearer …" {...form.getInputProps('headers')} />
@@ -393,7 +394,7 @@ function OutboundForm({ hook, opened, onClose, onSecret }: { hook: OutboundHook 
   )
 }
 
-const outcomeColor: Record<Delivery['outcome'], string> = { delivered: 'teal', retry: 'yellow', dead: 'red', manual: 'indigo', test: 'gray' }
+const outcomeColor: Record<Delivery['outcome'], string> = { delivered: 'ok', retry: 'warn', dead: 'danger', manual: 'indigo', test: 'gray' }
 
 function DeliveryLog({ hook, onClose }: { hook: OutboundHook | null; onClose: () => void }) {
   const log = useDeliveries(hook?.id ?? null)
@@ -424,9 +425,7 @@ function DeliveryLog({ hook, onClose }: { hook: OutboundHook | null; onClose: ()
           {(log.data ?? []).length === 0 && (
             <Table.Tr>
               <Table.Td colSpan={7}>
-                <Text size="sm" c="dimmed">
-                  No deliveries yet.
-                </Text>
+                <EmptyState title="No deliveries yet." py="md" />
               </Table.Td>
             </Table.Tr>
           )}
@@ -436,9 +435,18 @@ function DeliveryLog({ hook, onClose }: { hook: OutboundHook | null; onClose: ()
               <Table.Td>{d.seq || '—'}</Table.Td>
               <Table.Td>{d.attempt}</Table.Td>
               <Table.Td>
-                <Badge size="sm" variant="light" color={outcomeColor[d.outcome]}>
-                  {d.outcome}
-                </Badge>
+                <Group gap={4} wrap="nowrap">
+                  <Badge size="sm" variant="light" color={outcomeColor[d.outcome]}>
+                    {d.outcome}
+                  </Badge>
+                  {d.replay_job && (
+                    <Tooltip label={`Sent by replay job ${d.replay_job}`}>
+                      <Badge size="sm" variant="outline" color="grape" data-testid="replay-badge">
+                        replay
+                      </Badge>
+                    </Tooltip>
+                  )}
+                </Group>
               </Table.Td>
               <Table.Td>
                 <Tooltip label={d.error || d.response_excerpt || '—'} multiline maw={420}>
@@ -474,6 +482,7 @@ function Outbound() {
   const [secret, setSecret] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<OutboundHook | null>(null)
   const [log, setLog] = useState<OutboundHook | null>(null)
+  const [replay, setReplay] = useState<OutboundHook | null>(null)
   const refresh = () => qc.invalidateQueries({ queryKey: ['hooks', 'out'] })
   const action = useMutation({
     mutationFn: async ({ h, op }: { h: OutboundHook; op: 'pause' | 'resume' | 'test' }) => {
@@ -531,9 +540,7 @@ function Outbound() {
             {hooks.data?.length === 0 && (
               <Table.Tr>
                 <Table.Td colSpan={7}>
-                  <Text size="sm" c="dimmed">
-                    No outbound hooks yet.
-                  </Text>
+                  <EmptyState title="No outbound hooks yet." py="md" />
                 </Table.Td>
               </Table.Tr>
             )}
@@ -547,7 +554,7 @@ function Outbound() {
                   </Text>
                 </Table.Td>
                 <Table.Td>
-                  <Badge variant="light" color={h.paused ? 'yellow' : 'teal'}>
+                  <Badge variant="light" color={h.paused ? 'warn' : 'ok'}>
                     {h.paused ? 'paused' : 'active'}
                   </Badge>
                 </Table.Td>
@@ -571,6 +578,13 @@ function Outbound() {
                         <IconHistory size={14} />
                       </ActionIcon>
                     </Tooltip>
+                    <Can perm="webhooks.replay">
+                      <Tooltip label="Replay stored events to this hook">
+                        <ActionIcon aria-label={`Replay to ${h.name}`} onClick={() => setReplay(h)}>
+                          <IconRepeat size={14} />
+                        </ActionIcon>
+                      </Tooltip>
+                    </Can>
                     <Can perm="webhooks.write">
                     <Tooltip label="Send a test event">
                       <ActionIcon aria-label={`Test ${h.name}`} onClick={() => action.mutate({ h, op: 'test' })}>
@@ -588,7 +602,7 @@ function Outbound() {
                       </ActionIcon>
                     </Tooltip>
                     <Tooltip label="Delete">
-                      <ActionIcon color="red" aria-label={`Delete ${h.name}`} onClick={() => setDeleting(h)}>
+                      <ActionIcon color="danger" aria-label={`Delete ${h.name}`} onClick={() => setDeleting(h)}>
                         <IconTrash size={14} />
                       </ActionIcon>
                     </Tooltip>
@@ -607,6 +621,9 @@ function Outbound() {
         </Text>
       </SecretModal>
       <DeliveryLog hook={log} onClose={() => setLog(null)} />
+      <Can perm="webhooks.replay">
+        <ReplayModal opened={replay !== null} onClose={() => setReplay(null)} hookId={replay?.id} />
+      </Can>
       <ConfirmModal
         opened={deleting !== null}
         onClose={() => setDeleting(null)}
