@@ -403,6 +403,11 @@ func streamTail(ctx context.Context, d *Deps, r tail.Request, send sse.Sender) {
 }
 
 func (d *Deps) publishOne(ctx context.Context, tok *tokens.Token, e BatchEvent, data []byte) (*PublishOutput, error) {
+	return d.publishVia(ctx, "http", tok, e, data)
+}
+
+// publishVia is publishOne counted under the pulse_ingest_events_total label via ("http", or "mcp" for the MCP tool).
+func (d *Deps) publishVia(ctx context.Context, via string, tok *tokens.Token, e BatchEvent, data []byte) (*PublishOutput, error) {
 	if len(data) > streams.MaxMsgSize-8192 {
 		return nil, huma.Error413RequestEntityTooLarge("payload above ~1 MiB; store it as a blob and publish a reference")
 	}
@@ -424,6 +429,6 @@ func (d *Deps) publishOne(ctx context.Context, tok *tokens.Token, e BatchEvent, 
 	if err != nil {
 		return nil, d.internalErr("publish", err)
 	}
-	metrics.IngestEvents.WithLabelValues("http").Inc()
+	metrics.IngestEvents.WithLabelValues(via).Inc()
 	return &PublishOutput{Stream: ack.Stream, Seq: ack.Sequence, ID: msg.Header.Get(envelope.HeaderID), Duplicate: ack.Duplicate}, nil
 }

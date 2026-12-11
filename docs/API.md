@@ -303,7 +303,7 @@ Tools subscribe with a `subscribe` grant on `_sys.alert.>` (one of two grantable
 | `pulse_build_info` | gauge | `version` |
 | `pulse_http_requests_total` | counter | `listener`, `route` (first path segment only), `method`, `code` |
 | `pulse_http_request_duration_seconds` | histogram | `listener`, `route` |
-| `pulse_ingest_events_total` | counter | `via` = http, hook, admin |
+| `pulse_ingest_events_total` | counter | `via` = http, hook, admin, mcp |
 | `pulse_rollup_events_total`, `pulse_rollup_bytes_total` | counter | `stream` (all publishers, incl. raw NATS) |
 | `pulse_auth_failures_total`, `pulse_bans_total` | counter | `source` |
 | `pulse_bans_active` | gauge | — |

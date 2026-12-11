@@ -431,6 +431,17 @@ func TestMCPOAuthFlow(t *testing.T) {
 	if r := mcpRPC(t, pub.URL, tok2.AccessToken, "tools/list", nil); r.status != http.StatusUnauthorized {
 		t.Fatalf("access token after revoke: %d", r.status)
 	}
+	// A revoked token is known: it is refused and never feeds the ban detector (the purge is covered in the oauth package,
+	// on a clock; the expiry forced above is far in the past and is purged at once).
+	failsBefore = authFailures.Load()
+	for _, a := range []string{tok.AccessToken, tok2.AccessToken} {
+		if r := mcpRPC(t, pub.URL, a, "tools/list", nil); r.status != http.StatusUnauthorized {
+			t.Fatalf("revoked access token: %d", r.status)
+		}
+	}
+	if authFailures.Load() != failsBefore {
+		t.Fatal("revoked OAuth tokens fed the ban detector")
+	}
 
 	// 9. Dashboard revocation of a second connection, and deleting the app.
 	tok3 := h.oauthConnect(t, pub.URL, base, reg.ClientID, redirect)
@@ -441,6 +452,13 @@ func TestMCPOAuthFlow(t *testing.T) {
 	}
 	if r := mcpRPC(t, pub.URL, tok3, "tools/list", nil); r.status != http.StatusUnauthorized {
 		t.Fatalf("after dashboard revoke: %d", r.status)
+	}
+	if err := h.deps.OAuth.Purge(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	failsBefore = authFailures.Load()
+	if r := mcpRPC(t, pub.URL, tok3, "tools/list", nil); r.status != http.StatusUnauthorized || authFailures.Load() != failsBefore {
+		t.Fatalf("disconnected token after purge: %d, ban feed %d", r.status, authFailures.Load()-failsBefore)
 	}
 	tok4 := h.oauthConnect(t, pub.URL, base, reg.ClientID, redirect)
 	resp, _ = do(t, http.MethodDelete, base+"/mcp/apps/"+reg.ClientID, "", nil)

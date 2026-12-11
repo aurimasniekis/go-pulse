@@ -22,7 +22,7 @@ The public listener has its own liveness routes, `GET /healthz` and `GET /api/v1
 | `pulse_nats_connected` | gauge | — (1 while pulsed's NATS connection is up) |
 | `pulse_http_requests_total` | counter | `listener`, `route`, `method`, `code` |
 | `pulse_http_request_duration_seconds` | histogram | `listener`, `route` (SSE streams count until they end) |
-| `pulse_ingest_events_total` | counter | `via`: `http`, `hook`, `admin` |
+| `pulse_ingest_events_total` | counter | `via`: `http`, `hook`, `admin`, `mcp` |
 | `pulse_rollup_events_total`, `pulse_rollup_bytes_total` | counter | `stream` (every publisher, including raw NATS) |
 | `pulse_auth_failures_total` | counter | `source` |
 | `pulse_bans_total` | counter | `source`: `nats`, `http_token`, `webhook`, `dashboard`, `manual` |

@@ -259,13 +259,11 @@ func (s *Server) userCanConnect(ctx context.Context, q interface {
 	return rbac.Has(roles, rbac.ClientsWrite), rows.Err()
 }
 
-// revokeGrant ends a connection and its tokens and audits it.
+// revokeGrant ends a connection and audits it. The token rows stay (Purge removes them with the connection): the revoked grant
+// refuses every one of them, and a known token that is refused is not a guess, so it must not feed the ban detector.
 func (s *Server) revokeGrant(ctx context.Context, tx *sql.Tx, now time.Time, grantID, reason string, actor audit.Actor) error {
 	res, err := tx.ExecContext(ctx, `UPDATE oauth_grants SET revoked_at = ?, revoked_reason = ? WHERE id = ? AND revoked_at IS NULL`, store.Ms(now), reason, grantID)
 	if err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM oauth_tokens WHERE grant_id = ?`, grantID); err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
@@ -518,7 +516,8 @@ func (s *Server) Purge(ctx context.Context) error {
 		}{
 			{`DELETE FROM oauth_requests WHERE expires_at < ? AND status IN ('pending', 'denied')`, store.Ms(now)},
 			{`DELETE FROM oauth_requests WHERE created_at < ?`, store.Ms(now.Add(-24 * time.Hour))},
-			{`DELETE FROM oauth_tokens WHERE expires_at < ?`, store.Ms(now)},
+			// An expired token stays a day: a client that presents it still gets ErrInvalidToken, not the guessing signal.
+			{`DELETE FROM oauth_tokens WHERE expires_at < ?`, store.Ms(now.Add(-24 * time.Hour))},
 			{`DELETE FROM oauth_grants WHERE COALESCE(revoked_at, expires_at) < ?`, store.Ms(now.Add(-30 * 24 * time.Hour))},
 			{`DELETE FROM oauth_clients WHERE created_at < ? AND id NOT IN (SELECT client_id FROM oauth_grants)
 				AND id NOT IN (SELECT client_id FROM oauth_requests WHERE status IN ('pending', 'approved'))`, store.Ms(now.Add(-24 * time.Hour))},

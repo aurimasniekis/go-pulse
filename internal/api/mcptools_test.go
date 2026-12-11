@@ -331,6 +331,9 @@ func TestMCPStreamsAndSystem(t *testing.T) {
 	if b, _ := json.Marshal(info); strings.Contains(string(b), "nats://") || strings.Contains(string(b), "BEGIN") || strings.Contains(string(b), h.deps.PublicURL) {
 		t.Fatalf("system_info leaks connection details: %s", b)
 	}
+	if b, _ := json.Marshal(info); strings.Contains(string(b), "profile") || strings.Contains(string(b), "go_version") {
+		t.Fatalf("system_info returns settings: %s", b)
+	}
 	// system_info needs only an identity (a token without any grant).
 	if _, msg = callTool(t, pub.URL, h.mcpToken(t, "bare"), "system_info", nil); msg != "" {
 		t.Fatalf("system_info for a bare token: %s", msg)
@@ -343,6 +346,9 @@ func TestMCPStreamsAndSystem(t *testing.T) {
 	st, msg := callTool(t, pub.URL, secret, "stream_stats", nil)
 	if msg != "" || st["stream"] != "EVENTS" || st["msgs"].(float64) != 4 || st["forecast"] == nil || st["last_24h"] == nil {
 		t.Fatalf("stream_stats: %v %s", st, msg)
+	}
+	if idx, _ := st["index"].(map[string]any); idx == nil || idx["cap"] != nil || idx["indexed"] == nil {
+		t.Fatalf("stream_stats index: %v", st["index"])
 	}
 	// The subject rankings could name subjects outside the grants: they are not returned.
 	if b, _ := json.Marshal(st); strings.Contains(string(b), "evt.test.thing") && (st["top_subjects_7d"] != nil && len(st["top_subjects_7d"].([]any)) > 0) {
@@ -393,6 +399,9 @@ func TestMCPAlerts(t *testing.T) {
 	}
 	if b, _ := json.Marshal(out); strings.Contains(string(b), "discord") || strings.Contains(string(b), "notifiers") {
 		t.Fatalf("list_alerts shows notifier settings: %s", b)
+	}
+	if b, _ := json.Marshal(out); strings.Contains(string(b), "last_error") {
+		t.Fatalf("list_alerts returns last_error: %s", b)
 	}
 	hist, msg := callTool(t, pub.URL, granted, "alert_history", map[string]any{"limit": 1})
 	if h1, _ := hist["history"].([]any); msg != "" || len(h1) != 1 || hist["next_before_id"].(float64) == 0 {

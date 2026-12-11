@@ -342,7 +342,11 @@ func (m *mcpServer) withLastChange(ctx context.Context, id *mcpIdentity, doc Sta
 		return nil, mapQueryErr(m.d, "mcp read_state", err)
 	}
 	if len(res.Messages) == 0 {
-		out["last_change_note"] = "no change event is stored for this state"
+		if res.Partial {
+			out["last_change_note"] = "the search budget ran out before a change event was found (partial scan): one may still exist, so this is not proof the state has no signed change; search_events on " + subject + " can look further"
+		} else {
+			out["last_change_note"] = "no change event is stored for this state"
+		}
 		return out, nil
 	}
 	out["last_change"] = m.d.mcpEvent(res.Messages[0], mcpEventDataBytes)

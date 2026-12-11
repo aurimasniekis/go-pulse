@@ -29,7 +29,7 @@ var (
 		Help: "HTTP request duration (SSE streams count until they end).", Buckets: []float64{.005, .01, .025, .05, .1, .25, .5, 1, 2.5, 5, 10}},
 		[]string{"listener", "route"})
 	IngestEvents = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_ingest_events_total",
-		Help: "Events published by pulsed on behalf of a caller, by path (http, hook, admin)."}, []string{"via"})
+		Help: "Events published by pulsed on behalf of a caller, by path (http, hook, admin, mcp)."}, []string{"via"})
 	RollupEvents = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_rollup_events_total",
 		Help: "Events counted by the rollup engine, by stream (all publishers, including raw NATS)."}, []string{"stream"})
 	RollupBytes = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_rollup_bytes_total",

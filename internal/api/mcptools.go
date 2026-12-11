@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -282,7 +281,7 @@ func (m *mcpServer) addEventTools() {
 			if src == "" {
 				src = "mcp:" + id.name
 			}
-			out, err := m.d.publishOne(ctx, &tokens.Token{Name: id.name}, BatchEvent{Subject: in.Subject, Type: in.Type, Source: src, ID: in.ID, ContentType: ct}, []byte(in.Data))
+			out, err := m.d.publishVia(ctx, "mcp", &tokens.Token{Name: id.name}, BatchEvent{Subject: in.Subject, Type: in.Type, Source: src, ID: in.ID, ContentType: ct}, []byte(in.Data))
 			if err != nil {
 				return nil, err
 			}
@@ -316,15 +315,25 @@ func (m *mcpServer) streamSummary(ctx context.Context, name string) (StreamSumma
 		FirstTime: i.State.FirstTime, LastTime: i.State.LastTime}, nil
 }
 
+// mcpIndexStats is IndexStats without the cap, which is a setting.
+type mcpIndexStats struct {
+	Indexed int   `json:"indexed"`
+	Dropped int64 `json:"dropped"`
+}
+
+// mcpStreamStats is the stream_stats result: the Overview with the index's cap left out.
+type mcpStreamStats struct {
+	Overview
+	Index mcpIndexStats `json:"index"`
+}
+
 // MCPSystemInfo is the small, non-sensitive status system_info returns (no addresses, certificates or configuration).
 type MCPSystemInfo struct {
 	Version       string    `json:"version"`
-	Profile       string    `json:"profile"`
 	Ready         bool      `json:"ready"`
 	Started       time.Time `json:"started,omitzero"`
 	UptimeSeconds int64     `json:"uptime_seconds,omitempty"`
 	NATSConnected bool      `json:"nats_connected"`
-	GoVersion     string    `json:"go_version"`
 	Time          time.Time `json:"time" jsonschema:"The server's clock"`
 }
 
@@ -334,7 +343,7 @@ func (m *mcpServer) addSystemTools() {
 		func(struct{}) string { return "" },
 		func(_ context.Context, _ *mcpIdentity, _ struct{}) (any, error) {
 			d := m.d
-			out := MCPSystemInfo{Version: d.Version, Profile: d.Profile, GoVersion: runtime.Version(), Time: time.Now().UTC(), Started: d.Started}
+			out := MCPSystemInfo{Version: d.Version, Time: time.Now().UTC(), Started: d.Started}
 			if d.Ready != nil {
 				out.Ready = d.Ready()
 			}
@@ -377,9 +386,10 @@ func (m *mcpServer) addSystemTools() {
 			if err != nil {
 				return nil, err
 			}
-			// The subject and type rankings name subjects the grants may not cover: not returned.
+			// The subject and type rankings name subjects the grants may not cover: not returned. Neither is the subject
+			// index's cap, a setting (PL-MCP-010); the outer Index field hides the embedded one.
 			o.TopTypes24h, o.TopPrefixes24h, o.TopSubjects7d = nil, nil, nil
-			return o, nil
+			return mcpStreamStats{Overview: o, Index: mcpIndexStats{Indexed: o.Index.Indexed, Dropped: o.Index.Dropped}}, nil
 		})
 	addTool(m, &sdk.Tool{Name: "list_alerts", Description: "Alert rules with the instances that are pending or firing now. Needs a subscribe grant on " +
 		alertsSubject + " (the subject alert notifications use).", Annotations: readOnly("List alerts")},
@@ -392,7 +402,13 @@ func (m *mcpServer) addSystemTools() {
 			if err != nil {
 				return nil, alertErr(m.d, "mcp list_alerts", err)
 			}
-			rules := o.Rules
+			// Copies without last_error: an evaluation error can quote operator configuration (PL-MCP-010).
+			rules := make([]*alerts.AlertRule, len(o.Rules))
+			for i, r := range o.Rules {
+				c := *r
+				c.LastError = ""
+				rules[i] = &c
+			}
 			truncated := len(rules) > mcpMaxAlertRules
 			if truncated {
 				rules = rules[:mcpMaxAlertRules]

@@ -900,9 +900,9 @@ the query engine, `publishOne`, the overview and alert services) and has no gran
 | `publish_event` | `publish` grant covering the subject | The token API's checks: reserved subjects (state changes, alerts, state notifications) are refused whatever the grants. Payload at most 64 KiB, `id` is the idempotency key (`Nats-Msg-Id`), source defaults to `mcp:<name>`. Not read-only, not destructive. `events:publish` is the scope; no connection holds it unless the app asked for it by name **and** the operator typed publish grants. |
 | `read_state` `verify` | `state` grant; also a `subscribe` grant on `evt.pulse.state.changed.<name>` for the change | Returns the latest change event with `verified`; without the second grant only the state, with the reason. |
 | `list_streams` | any `subscribe` grant | Only streams the grants name (`EVENTS` for apps), with totals. |
-| `stream_stats` | `subscribe` grant on the stream | The Overview's KPIs: totals, events in the last hour and day, disk forecast. The subject, prefix and type rankings are left out: they would name subjects the grants do not cover. Totals are for the whole stream; a grant on part of it already shows that much through `list_streams`. |
-| `system_info` | any identity | Version, profile, readiness, uptime. No addresses, certificates, CA or settings. |
-| `list_alerts`, `alert_history` | `subscribe` grant covering `_sys.alert.>` | The subject pulsed publishes alert notifications on, which operators can already grant. Rules, what fires, history (1–50 a page, `before_id` paging). Notifier settings are not returned. 503 "alert engine is not running" when it is off. |
+| `stream_stats` | `subscribe` grant on the stream | The Overview's KPIs: totals, events in the last hour and day, disk forecast. The subject, prefix and type rankings are left out: they would name subjects the grants do not cover. Totals are for the whole stream: a subscribe grant on a stream already lets the holder read its info with NATS `$JS.API.STREAM.INFO` (the same totals), so the tool shows nothing the grant does not. The subject index's cap is not returned (a setting, PL-MCP-010). |
+| `system_info` | any identity | Version, readiness, uptime. No profile, Go version, addresses, certificates, CA or settings. |
+| `list_alerts`, `alert_history` | `subscribe` grant covering `_sys.alert.>` | The subject pulsed publishes alert notifications on, which operators can already grant. Rules (without `last_error`, which can quote configuration), what fires, history (1–50 a page, `before_id` paging). Notifier settings are not returned. 503 "alert engine is not running" when it is off. |
 
 The grant model is unchanged on purpose: dashboard permissions (`dashboard.read`, `system.read`) belong to operators, and an MCP
 identity has none. Where the HTTP API has no grant-based equivalent (streams, alerts) a `subscribe` grant on the data the tool
@@ -921,7 +921,7 @@ list_alerts 100 rules; alert_history 50. Cursors and `next` values are opaque; a
 **Follow-ups to ADR-0049 (security review of PR 50).**
 
 1. *Ban feed.* An OAuth access token that no row matches (malformed, never issued, purged) still feeds the ban detector like
-   any bad bearer token. A token that is known but expired, replaced by a refresh or revoked answers 401 `invalid_token`
+   any bad bearer token. Revoking a connection keeps its token rows, and expired ones are purged a day after they expire, so a known token is never mistaken for a guess. A token that is known but expired, replaced by a refresh or revoked answers 401 `invalid_token`
    without a feed: a well-behaved app meets that every hour. (`oauth.ErrUnknownToken` vs `ErrInvalidToken`.) A refresh keeps the
    previous access token valid for 60 seconds (`oauth.RefreshGrace`) or until its own expiry, so calls in flight do not fail. Reuse
    of a spent refresh token still ends the connection and every token at once.

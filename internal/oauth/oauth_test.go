@@ -530,6 +530,83 @@ func TestRevocation(t *testing.T) {
 	}
 }
 
+// unknownTo reports whether Authenticate calls a token a guess (what feeds the ban detector).
+func (f *fx) known(access string) (valid, guess bool) {
+	_, err := f.s.Authenticate(context.Background(), access, "192.0.2.200")
+	return err == nil, errors.Is(err, ErrUnknownToken)
+}
+
+// A token of a connection that ended is refused but never taken for a guess, whatever ended it and however long after.
+func TestEndedConnectionsStayKnown(t *testing.T) {
+	ctx := context.Background()
+	check := func(f *fx, what, access string) {
+		t.Helper()
+		if ok, guess := f.known(access); ok || guess {
+			t.Fatalf("%s: accepted=%v unknown=%v, want refused and known", what, ok, guess)
+		}
+	}
+	f := newFx(t)
+
+	// RFC 7009 revoke by the app, also of the previous round's access token that a refresh left a 60 s grace.
+	c, tok := f.connect()
+	tok2, e := f.refresh(c, tok.RefreshToken, "")
+	if e != nil || !f.valid(tok.AccessToken) {
+		t.Fatalf("refresh and grace: %v", e)
+	}
+	f.s.Revoke(ctx, f.addr(), tok2.AccessToken)
+	check(f, "revoked, access token", tok2.AccessToken)
+	check(f, "revoked, access token in its grace", tok.AccessToken)
+	if _, e := f.refresh(c, tok2.RefreshToken, ""); e == nil {
+		t.Fatal("refresh token of a revoked connection accepted")
+	}
+	if err := f.s.Purge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check(f, "revoked, after purge", tok2.AccessToken)
+
+	// The dashboard's disconnect.
+	c, tok = f.connect()
+	var grantID string
+	_ = f.db.R().QueryRow(`SELECT id FROM oauth_grants WHERE client_id = ? AND revoked_at IS NULL`, c).Scan(&grantID)
+	if err := f.s.RevokeGrant(ctx, grantID, audit.System); err != nil {
+		t.Fatal(err)
+	}
+	check(f, "disconnected", tok.AccessToken)
+	if err := f.s.Purge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check(f, "disconnected, after purge", tok.AccessToken)
+
+	// A reused refresh token ends the connection the same way.
+	c, tok = f.connect()
+	tok2, _ = f.refresh(c, tok.RefreshToken, "")
+	if _, e := f.refresh(c, tok.RefreshToken, ""); e == nil {
+		t.Fatal("reused refresh token accepted")
+	}
+	check(f, "refresh reuse", tok2.AccessToken)
+
+	// Expiry on the clock and the hourly purge: kept for a day, then it is no token anyone issued any more.
+	f = newFx(t)
+	_, tok = f.connect()
+	f.clk.add(AccessTTL + time.Minute)
+	if err := f.s.Purge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check(f, "expired, purged", tok.AccessToken)
+	f.clk.add(23 * time.Hour)
+	if err := f.s.Purge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check(f, "expired a day ago", tok.AccessToken)
+	f.clk.add(2 * time.Hour)
+	if err := f.s.Purge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if ok, guess := f.known(tok.AccessToken); ok || !guess {
+		t.Fatalf("a token purged a day after it expired: accepted=%v unknown=%v", ok, guess)
+	}
+}
+
 func TestWrongAudience(t *testing.T) {
 	f := newFx(t)
 	_, tok := f.connect()
