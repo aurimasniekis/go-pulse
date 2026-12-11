@@ -206,12 +206,13 @@ func oneLine(e pulse.Event) string {
 // With --until the subscription ends on a server signal, never on a quiet period: once the local clock is past the
 // bound, it stops when an event received after the bound had nothing pending or, otherwise, when the subscription
 // reports that every matching event the server has is delivered and handled (or dropped by verification). untilPoll is
-// how often that is checked; untilBackstop is how long past the bound (or the last event) the run may make no progress
+// how often that is checked (untilNow is the clock it compares against the bound, a variable only for tests); untilBackstop is how long past the bound (or the last event) the run may make no progress
 // before it fails, so a wedged connection cannot hang it forever. The backstop is far above the 10 s state-key fetch
 // and reconnects. untilPending is the check itself, a variable only so tests can make it never succeed.
 var (
 	untilPoll     = 500 * time.Millisecond
 	untilBackstop = 2 * time.Minute
+	untilNow      = time.Now
 	untilPending  = func(ctx context.Context, s *pulse.Subscription) (uint64, error) { return s.Pending(ctx) }
 )
 
@@ -317,13 +318,14 @@ func newSubCmd() *cobra.Command {
 					case <-ctx.Done():
 						return
 					case <-tick:
-						if time.Now().Before(untilT) || len(events) > 0 {
+						if untilNow().Before(untilT) || len(events) > 0 {
 							continue
 						}
 						ictx, icancel := context.WithTimeout(ctx, 5*time.Second)
 						pending, err := untilPending(ictx, s)
 						icancel()
-						if err == nil && pending == 0 {
+						// Events the handler queued while the check ran are already finished, so the queue is read again.
+						if err == nil && pending == 0 && len(events) == 0 {
 							cancel()
 							return
 						}

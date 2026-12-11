@@ -262,10 +262,39 @@ func TestCLISubUntilDrain(t *testing.T) {
 		t.Errorf("dropped state events: err %v after %s, output %q", err, took, out)
 	}
 
+	// Events the handler queues while the drain check runs must still be printed. The bound is an hour ahead and the
+	// clock is moved past it, so events published by the check are stored in the window: the check publishes five,
+	// waits until the subscription has finished them all (queued in the loop), then reports nothing pending.
+	poll, backstop, pending, now := untilPoll, untilBackstop, untilPending, untilNow
+	t.Cleanup(func() { untilPoll, untilBackstop, untilPending, untilNow = poll, backstop, pending, now })
+	untilPoll = 10 * time.Millisecond
+	untilNow = func() time.Time { return time.Now().Add(2 * time.Hour) }
+	published := false
+	untilPending = func(ctx context.Context, s *pulse.Subscription) (uint64, error) {
+		if !published {
+			published = true
+			for range 5 {
+				if _, err := app.Publish(ctx, "evt.test.late.created", "test.v1", map[string]int{}); err != nil {
+					return 0, err
+				}
+			}
+		}
+		for {
+			n, err := s.Pending(ctx)
+			if err != nil || n == 0 {
+				return 0, err
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	bound := time.Now().Add(time.Hour).Format(time.RFC3339)
+	out, _, err = runTimed("sub", "evt.test.>", "--seq", "1", "--until", bound)
+	if err != nil || strings.Count(out, "\n") != 8 {
+		t.Fatalf("events queued during the check: err %v, output %q", err, out)
+	}
+
 	// A drain check that never succeeds fails at the backstop, non-zero.
-	poll, backstop, pending := untilPoll, untilBackstop, untilPending
-	t.Cleanup(func() { untilPoll, untilBackstop, untilPending = poll, backstop, pending })
-	untilPoll, untilBackstop = 20*time.Millisecond, 500*time.Millisecond
+	untilPoll, untilBackstop, untilNow = 20*time.Millisecond, 500*time.Millisecond, time.Now
 	untilPending = func(context.Context, *pulse.Subscription) (uint64, error) { return 1, nil }
 	out, took, err = runTimed("sub", "evt.test.>", "--seq", "1000", "--until", "0s") // nothing arrives: only the check can end it
 	if err == nil || !strings.Contains(err.Error(), "no progress") || took > quick || strings.Contains(out, "evt.test") {

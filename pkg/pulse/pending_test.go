@@ -75,7 +75,12 @@ func TestSubscriptionPending(t *testing.T) {
 	}
 
 	// Durable: counts unacknowledged deliveries; 0 once everything is acked.
+	// One delivery is held in the handler, so it stays unacknowledged and Pending must stay above 0.
+	hold := make(chan struct{})
 	d, err := c.Subscribe(ctx, "evt.home.>", func(_ context.Context, e pulse.Event) error {
+		if e.Sequence == 5 { // the last matching event
+			<-hold
+		}
 		got <- e.Sequence
 		return nil
 	}, pulse.Durable("p"))
@@ -83,7 +88,17 @@ func TestSubscriptionPending(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Stop()
-	for range 3 {
+	if n, err := d.Pending(ctx); err != nil || n == 0 {
+		t.Fatalf("durable, one delivery held: Pending = %d, %v; want > 0", n, err)
+	}
+	for range 2 {
+		<-got
+	}
+	if n, err := d.Pending(ctx); err != nil || n == 0 {
+		t.Fatalf("durable, one delivery unacked: Pending = %d, %v; want > 0", n, err)
+	}
+	close(hold)
+	for range 1 {
 		<-got
 	}
 	waitPending(t, d, 0)
