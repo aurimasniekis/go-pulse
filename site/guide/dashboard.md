@@ -191,6 +191,20 @@ also lists the prompts the app will get. Connected apps can be disconnected or d
 the consent page shows what it asks for, the grants you type, and the same tool choice, starting from the app's current
 setting.
 
+<Shot name="mcp-apps" themed alt="The MCP apps page with connection snippets, the server settings and the tools" caption="MCP apps" />
+
+<Shot name="mcp-connected" themed alt="The connected apps table with each app's grants, who approved it, when it was last used and when it expires, and buttons to disconnect or delete it" caption="Connected apps" />
+
+#### The consent page
+
+When a remote app connects with OAuth, it sends you to `/connect` on the dashboard. Sign in if you are not signed in. The
+page names the app as it registered itself (anyone can register under any name, so it is marked unverified), shows
+where it will send you back to and what it asks for, and offers a row per kind of access it asked for. Nothing is
+pre-filled: type the event subjects and state names it may use, optionally limit the tools it may call, and approve, or deny. Approving needs `clients.write` and
+may ask you to confirm your password; the request expires after a few minutes if you do nothing.
+
+<Shot name="connect" themed alt="The consent page for an app that asks to read events and states and to publish, with the grants filled in" caption="Approving an app: you type the grants" />
+
 ### Webhooks
 
 **Inbound** hooks turn signed requests from GitHub, Stripe or any HMAC sender into events. **Outbound** hooks deliver

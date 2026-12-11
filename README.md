@@ -60,6 +60,13 @@ flowchart LR
   inbox. Rotation and revocation take effect within seconds and disconnect live sessions.
 - **HTTP when NATS is not an option.** Tokens limited to subjects and source networks for publish, batch publish,
   request/reply, replay and an SSE live tail. Browsers can use NATS over WebSocket at `/ws`.
+- **States.** A named, current value derived from events by a small expression (for example "is the car moving?"),
+  with sliding-window aggregates, backfill and optional signed change events, read over HTTP or MCP. See
+  [States](https://aurimasniekis.github.io/go-pulse/operators/states).
+- **AI apps over MCP.** With `PULSE_MCP`, Claude, ChatGPT and other apps search events, read states and, if you grant it,
+  publish, through the Model Context Protocol. Apps connect with a scoped HTTP token or with OAuth after you approve
+  them on a consent page, see only what their grants allow, and every call is audited. See
+  [AI apps (MCP)](https://aurimasniekis.github.io/go-pulse/clients/mcp).
 - **Webhooks in and out.** Inbound GitHub, Stripe, HMAC and shared-secret verifiers publish to a subject. Outbound
   hooks deliver events in order, signed and retried, with a delivery log and an SSRF guard.
 - **Users, roles and single sign-on.** Dashboard users sign in with a password and TOTP or through any OpenID Connect
@@ -67,8 +74,8 @@ flowchart LR
   viewer roles, recovery codes, invitations, break-glass recovery and personal access tokens for the CLI and
   automation. The dashboard stays behind an SSH tunnel or, if you choose, is served behind Cloudflare (on its own
   hostname or the API hostname).
-- **A dashboard to see it all.** Event explorer with filters, live tail, subject tree, throughput and a disk forecast,
-  streams and consumers, KV and object browser, clients, tokens, webhooks, security, alerts, backups and audit.
+- **A dashboard to see it all.** Overview, event explorer with filters, live tail, states, subject tree, streams and
+  consumers, KV and object browser, clients, tokens, MCP apps, webhooks, security, alerts, backups and audit.
 - **Configuration as code.** A [Terraform provider](https://aurimasniekis.github.io/go-pulse/operators/terraform)
   manages clients, tokens, streams, buckets, webhooks, alert rules, users and single sign-on through the admin API,
   from the SSH tunnel or from CI with a token limited to the runner's networks.
@@ -88,12 +95,12 @@ invite; there is no multi-tenant isolation between users or tools beyond roles a
 
 | | |
 |---|---|
-| <img src="site/public/screenshots/explorer-light.png" alt="Event explorer with filters and a list of events"><br>**Event explorer** | <img src="site/public/screenshots/event-detail.png" alt="One event with its envelope headers and JSON payload"><br>**One event, headers and payload** |
+| <img src="site/public/screenshots/overview-light.png" alt="Overview with event counts, throughput over time and the top domains, types and subjects"><br>**Overview** | <img src="site/public/screenshots/explorer-light.png" alt="Event explorer with filters and a list of events"><br>**Event explorer** |
+| <img src="site/public/screenshots/tail.png" alt="Live tail of incoming events"><br>**Live tail** | <img src="site/public/screenshots/states-light.png" alt="States page with its engine strip and a table of states"><br>**States, current values from events** |
+| <img src="site/public/screenshots/mcp-apps-light.png" alt="MCP apps page with connection snippets, the tools and the connected apps"><br>**MCP apps for Claude, ChatGPT and others** | <img src="site/public/screenshots/connect-light.png" alt="Consent page where an operator approves an app and types the grants it gets"><br>**Approving an app with its own grants** |
 | <img src="site/public/screenshots/clients-light.png" alt="Clients with their grants and live connections"><br>**Clients and their grants** | <img src="site/public/screenshots/client-creds.png" alt="A new client's credentials shown once, with connection snippets"><br>**Credentials shown once, with snippets** |
-| <img src="site/public/screenshots/webhooks-outbound.png" alt="Outbound webhooks with filters, destinations and pending events"><br>**Outbound webhooks** | <img src="site/public/screenshots/webhook-deliveries.png" alt="An outbound hook's delivery log with delivered and retried attempts"><br>**Signed, retried deliveries with a log** |
 | <img src="site/public/screenshots/security-light.png" alt="Security page with automatic and manual bans and recent authentication failures"><br>**Automatic bans and authentication failures** | <img src="site/public/screenshots/alerts.png" alt="Alerts with a firing rule, Telegram and Discord notifiers and the rule list"><br>**Alerts to Telegram and Discord** |
-| <img src="site/public/screenshots/backups.png" alt="Backups page with verified nightly backups"><br>**Verified, encrypted backups** | <img src="site/public/screenshots/backup-restore.png" alt="The restore dialog listing the streams in a backup"><br>**Restore selected streams** |
-| <img src="site/public/screenshots/login-light.png" alt="Sign-in page with password and single sign-on"><br>**Sign in with a password and TOTP, or SSO** | <img src="site/public/screenshots/users.png" alt="Users page with roles and sign-in methods"><br>**Users and roles** |
+| <img src="site/public/screenshots/webhook-deliveries.png" alt="An outbound hook's delivery log with delivered and retried attempts"><br>**Signed, retried deliveries with a log** | <img src="site/public/screenshots/backups.png" alt="Backups page with verified nightly backups"><br>**Verified, encrypted backups** |
 
 ## Quick start
 

@@ -77,6 +77,12 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ### Changed
 
+- Docs: the README and the website cover States and AI apps (MCP): feature entries, a refreshed screenshot table (Overview,
+  Live tail, States, the MCP apps page and the consent page among them), and a dashboard guide section for the MCP apps
+  page and the consent page. The screenshots were regenerated for the current dashboard (the MCP apps entry in the
+  sidebar, the MCP settings) and the screenshot stack now runs with MCP and OAuth on.
+- Docs site tooling: vite and esbuild are pinned to patched versions through a pnpm override (vite 6.4.6, esbuild 0.25.12),
+  which closes the nine Dependabot alerts in `site/pnpm-lock.yaml`. The site content is unchanged.
 - Python and TypeScript SDKs: a subscription to events under `evt.pulse.state.>` (or `evt.>`) now verifies each state change
   signature before yielding it. An existing subscriber that has no state keys stops receiving those events (a single
   `StateKeysMissing` error is reported through `on_error`/`onError`) until it passes `state_keys`/`stateKeys` or
@@ -135,8 +141,10 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ### Fixed
 
+- `pulsed banagent` no longer logs a WARN when pulsed is still starting: failed polls of the ban feed before the first
+  success (for up to 30 seconds) log at INFO. A feed that is lost after it has worked, or that stays down past that,
+  still warns.
 - MCP: an allowlist that names no tools is now reported as `[]` by the admin API (apps, pending requests, tokens, and `mcp_tools` of an HTTP token) instead of being left out, which read as "every tool". The access check already allowed no tools; only the report was wrong.
-
 - MCP consent: approving a consent page no longer puts back a tool list that an operator narrowed after the page was opened;
   the page sends its tools only when the operator changed them there. A stored tool list that is corrupt (a JSON `null`)
   now allows no tools instead of every tool.

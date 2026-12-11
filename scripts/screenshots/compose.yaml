@@ -23,6 +23,9 @@ services:
     environment:
       PULSE_PUBLIC_NATS_URL: tls://r.events.example.com:4222
       PULSE_PUBLIC_URL: https://events.example.com
+      # The MCP apps page and the consent page (/connect) need MCP with OAuth.
+      PULSE_MCP: "true"
+      PULSE_MCP_OAUTH: "true"
       PULSE_OUTBOUND_ALLOW: 192.168.65.0/24,172.16.0.0/12
       # The run seeds traffic for over an hour before it shoots; dialogs that show secrets must not ask to re-authenticate.
       PULSE_REAUTH_WINDOW: 3h
