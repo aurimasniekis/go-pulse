@@ -300,3 +300,31 @@ func TestMCPTools(t *testing.T) {
 		t.Fatalf("unknown: %v", err)
 	}
 }
+
+// A stored value that is not a list fails closed: a JSON null (or garbage) in mcp_tools is no tools, never every tool.
+func TestMCPToolsCorruptStoredFailsClosed(t *testing.T) {
+	s := svc(t)
+	ctx := context.Background()
+	tok, secret, err := s.Create(ctx, CreateInput{Name: "agent", Grants: []natsauth.Grant{{Action: natsauth.ActSubscribe, Subject: "evt.>"}}}, audit.System)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{"null", "{}", "not json"} {
+		if err := s.db.Write(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, "UPDATE http_tokens SET mcp_tools = ? WHERE id = ?", raw, tok.ID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.Authenticate(ctx, secret, "192.0.2.1")
+		if err != nil {
+			t.Fatalf("%s: authenticate: %v", raw, err)
+		}
+		if got.MCPTools == nil || len(got.MCPTools) != 0 {
+			t.Fatalf("%s: want no tools, got %#v", raw, got.MCPTools)
+		}
+		if g, _ := s.Get(ctx, tok.ID); g.MCPTools == nil || len(g.MCPTools) != 0 {
+			t.Fatalf("%s: Get want no tools, got %#v", raw, g.MCPTools)
+		}
+	}
+}

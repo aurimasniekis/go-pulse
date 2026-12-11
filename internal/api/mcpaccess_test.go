@@ -255,6 +255,35 @@ func TestMCPToolAllowlistOAuth(t *testing.T) {
 	}
 }
 
+// A consent page loaded before another operator narrowed the app approves without a tool list (the page sends one only
+// when the operator changed it), so the app keeps the narrower list rather than the older, wider one.
+func TestMCPConsentDoesNotRestoreStaleTools(t *testing.T) {
+	h := newHarness(t)
+	adm, pub := h.mcpServers(t, true)
+	base := adm.URL + AdminPrefix
+	const redirect = "https://app.example.net/oauth/callback"
+	resp, body := do(t, http.MethodPost, pub.URL+"/oauth/register", `{"client_name":"Stale app","redirect_uris":["`+redirect+`"]}`, nil)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("register: %d %s", resp.StatusCode, body)
+	}
+	clientID := jsonField(t, body, "client_id")
+
+	// The consent page is opened while the app may use every tool.
+	handle, _ := oauthAuthorize(t, pub.URL, clientID, redirect, "events:read states:read")
+	// Another operator narrows the app meanwhile.
+	if r, b := do(t, http.MethodPut, base+"/mcp/apps/"+clientID+"/tools", `{"all":false,"tools":["whoami"]}`, nil); r.StatusCode != http.StatusNoContent {
+		t.Fatalf("narrow: %d %s", r.StatusCode, b)
+	}
+	// The stale page approves without a tool list.
+	if r, b := do(t, http.MethodPost, base+"/mcp/requests/approve", `{"req":"`+handle+`","grants":[{"action":"state","subject":"car.*"}]}`, nil); r.StatusCode != http.StatusOK {
+		t.Fatalf("approve: %d %s", r.StatusCode, b)
+	}
+	var stored string
+	if err := h.db.R().QueryRow("SELECT tools FROM oauth_clients WHERE id = ?", clientID).Scan(&stored); err != nil || stored != `["whoami"]` {
+		t.Fatalf("stored tools after stale approve: %q %v", stored, err)
+	}
+}
+
 // A deleted app's tokens are refused as known tokens: 401 invalid_token, and the ban detector is not fed. A value no server
 // issued still is.
 func TestMCPDeletedAppTokenDoesNotFeedBans(t *testing.T) {

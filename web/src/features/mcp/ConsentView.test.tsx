@@ -32,7 +32,29 @@ test('nothing is pre-granted: Approve stays off until the operator names a subje
   fireEvent.change(screen.getByLabelText('Grant 2 subject'), { target: { value: ' car.* ' } })
   expect(approve).toBeEnabled()
   fireEvent.click(approve)
-  expect(onApprove).toHaveBeenCalledWith([{ action: 'state', subject: 'car.*' }], { all: true })
+  // The operator did not touch the tools, so none are sent: the server keeps the app's stored list.
+  expect(onApprove).toHaveBeenCalledWith([{ action: 'state', subject: 'car.*' }], undefined)
+})
+
+test('an untouched tool list is not sent back, so approving keeps the stored list', () => {
+  const onApprove = vi.fn()
+  renderWithTheme(<ConsentView request={{ ...request, tools: ['whoami'] }} onApprove={onApprove} onDeny={() => {}} />)
+  fireEvent.change(screen.getByLabelText('Grant 2 subject'), { target: { value: 'car.*' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+  expect(onApprove).toHaveBeenCalledTimes(1)
+  expect(onApprove.mock.calls[0]).toHaveLength(2)
+  expect(onApprove.mock.calls[0][1]).toBeUndefined()
+})
+
+test('an operator who changes the tools on the page sends the new list', () => {
+  const onApprove = vi.fn()
+  renderWithTheme(<ConsentView request={request} onApprove={onApprove} onDeny={() => {}} />)
+  fireEvent.change(screen.getByLabelText('Grant 2 subject'), { target: { value: 'car.*' } })
+  fireEvent.click(screen.getByRole('switch', { name: /Every tool/ }))
+  // Turning "Every tool" off ticks them all; unticking whoami leaves the other two.
+  fireEvent.click(screen.getByRole('checkbox', { name: 'whoami' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+  expect(onApprove).toHaveBeenCalledWith([{ action: 'state', subject: 'car.*' }], { all: false, tools: ['read_state', 'search_events'] })
 })
 
 test('the operator can limit the tools; an app limited before starts from its current list', () => {

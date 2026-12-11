@@ -790,6 +790,43 @@ func TestDeletedAppTokensStayKnown(t *testing.T) {
 	}
 }
 
+// A stored allowlist that is not a list fails closed: a JSON null decodes to nil, which would mean every tool.
+func TestParseToolsFailsClosed(t *testing.T) {
+	if got := parseTools(sql.NullString{}); got != nil {
+		t.Fatalf("NULL is every tool: %#v", got)
+	}
+	for _, raw := range []string{"null", "{}", "not json"} {
+		if got := parseTools(sql.NullString{String: raw, Valid: true}); got == nil || len(got) != 0 {
+			t.Fatalf("%s: want no tools, got %#v", raw, got)
+		}
+	}
+	if got := parseTools(sql.NullString{String: "[]", Valid: true}); got == nil || len(got) != 0 {
+		t.Fatalf("[]: want no tools, got %#v", got)
+	}
+	if got := parseTools(sql.NullString{String: `["whoami"]`, Valid: true}); !slices.Equal(got, []string{"whoami"}) {
+		t.Fatalf("list: %v", got)
+	}
+}
+
+// A corrupt stored allowlist on an app or its connection is no tools at all, through every reader.
+func TestCorruptStoredToolsFailClosed(t *testing.T) {
+	ctx := context.Background()
+	f := newFx(t)
+	c, tok := f.connect()
+	f.exec(`UPDATE oauth_clients SET tools = 'null' WHERE id = ?`, c)
+	id, err := f.s.Authenticate(ctx, tok.AccessToken, f.addr())
+	if err != nil {
+		t.Fatalf("authenticate: %v", err)
+	}
+	if id.Tools == nil || len(id.Tools) != 0 {
+		t.Fatalf("connection: want no tools, got %#v", id.Tools)
+	}
+	apps, err := f.s.Apps(ctx)
+	if err != nil || len(apps) != 1 || apps[0].Tools == nil || len(apps[0].Tools) != 0 {
+		t.Fatalf("Apps: %+v %v", apps, err)
+	}
+}
+
 // An app's tool allowlist: unset by default, set at consent or later, read with every access token, left alone by an
 // approval that does not send one.
 func TestToolAllowlist(t *testing.T) {
