@@ -61,6 +61,9 @@ Administration: `/users`, `/users/{id}` (+ `/reset-link`, `/sessions`, `/identit
 | DELETE | `/streams/{name}/consumers/{consumer}` | Delete a consumer (`?confirm=`) |
 | GET | `/events` | Explorer page (see below) |
 | GET | `/events/{stream}/{seq}` | One event |
+| GET | `/events/export` | Export the Explorer's filtered events as NDJSON or CSV, capped and audited (ADR-0052) |
+| GET, POST | `/explorer/views` | Saved Explorer views of the signed-in user (ADR-0052) |
+| PUT, DELETE | `/explorer/views/{id}` | Rename or replace a view; delete it |
 | GET | `/tail` | Live tail (SSE) |
 | POST | `/events` | Publish one event as the operator (subject grammar enforced, audited) |
 | GET | `/overview` | KPIs, top domains/types/subjects, disk forecast, subject index stats |
@@ -273,7 +276,9 @@ on `Pulse-Event-Id`. Destinations that resolve to loopback, private, link-local,
 are refused unless allowlisted with `PULSE_OUTBOUND_ALLOW`.
 
 Admin endpoints: `/hooks/inbound` (CRUD, `rotate_secret`), `/hooks/outbound` (CRUD, `/pause`, `/resume`, `/test`,
-`/deliveries`), `/hooks/deliveries/{id}/retry`. Secrets are returned only when created or rotated.
+`/deliveries`), `/hooks/deliveries/{id}/retry`. Secrets are returned only when created or rotated. Replay jobs (ADR-0053, `webhooks.replay`,
+administrators only): `POST /hooks/outbound/{id}/replays` (202), `GET /hooks/outbound/{id}/replays`, `GET /hooks/replays/{job}`,
+`POST /hooks/replays/{job}/cancel`; replayed deliveries carry `Pulse-Replay: true` and `Pulse-Replay-Job`, and `replay_job` in the log.
 
 ## Edge
 

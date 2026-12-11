@@ -47,6 +47,9 @@ const (
 	ActionMaxAge = 5 * time.Minute
 	// MaxOutbox bounds the queued deliveries; firings beyond are dropped and counted.
 	MaxOutbox = 10000
+	// MaxAlertOutbox bounds the queued alert deliveries separately, so a paused hook that fills MaxOutbox cannot
+	// stop alerts.
+	MaxAlertOutbox = 1000
 	// ActionType is the ce-type of action documents.
 	ActionType = "pulse.state.action.v1"
 	// ActionSubjectPrefix names action deliveries in webhook headers and the delivery log. Nothing is published there.

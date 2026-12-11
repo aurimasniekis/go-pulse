@@ -85,6 +85,7 @@ order.
 | `Pulse-Event-Type`, `Pulse-Event-Source`, `Pulse-Event-Time` | The envelope (when set) |
 | `Pulse-Subject`, `Pulse-Stream-Seq` | Where it was stored |
 | `Pulse-Delivery-Attempt` | 1 for the first attempt |
+| `Pulse-Replay`, `Pulse-Replay-Job` | `true` and the job ID, only on a [replayed](#replaying-stored-events) delivery |
 | your extra headers | as configured |
 
 Any `2xx` within 10 seconds acknowledges the event. Anything else is retried after 1 s, 2 s, 5 s, 15 s, 30 s, 1 min,
@@ -143,6 +144,26 @@ delivery. Error messages in the log never include the destination URL, since URL
 <Shot name="webhooks-outbound" alt="Outbound webhooks with filters, destinations, pending events and the last delivery" caption="Outbound webhooks" />
 
 <Shot name="webhook-deliveries" alt="An outbound hook's delivery log with delivered and retried attempts" caption="The delivery log" />
+
+### Replaying stored events
+
+To backfill a receiver that only speaks HTTP, an administrator can re-send stored events to an existing outbound hook: on
+the Webhooks page (the replay button on the hook's row) or from the Explorer (**Replay to webhook**, which starts from the
+filters you have applied). A replay job selects events from the stream with the Explorer's filters (subjects, type, headers,
+payload, time range, sequences) and POSTs them **oldest first** through the normal delivery path: the hook's current URL,
+headers and secret, a fresh `Pulse-Signature` and the same destination checks. Only events the hook could receive live are
+sent (inside its subject filter; state change events that fail verification are skipped).
+
+Receivers can tell a replay from a live delivery: it carries `Pulse-Replay: true` and `Pulse-Replay-Job`, and the delivery log
+marks each attempt with a **replay** badge. The headers are not part of the signature, like every Pulse header; de-duplicate
+on `Pulse-Event-Id` as always.
+
+A job is bounded: at most 10,000 events (default 1,000), 1 to 50 events a second (default 10), up to three attempts per
+event (retrying after 1 s and 2 s) and one job per hook, two at once. Ten events in a row that cannot be delivered end the job as
+failed, so a wrong URL costs ten events. The job reports sent, failed and skipped events, the stored messages it scanned and,
+when it stopped early, why (cap, scan limit, time limit, canceled, hook paused). **Cancel** stops it; events already sent stay sent.
+The hook's own position is untouched, and live deliveries go on beside the job. Starting, canceling and finishing a replay are
+audited. Only administrators can start or cancel one (`webhooks.replay`); operators and viewers can read the progress.
 
 ### State actions
 

@@ -2385,6 +2385,10 @@
             ],
             "type": "string"
           },
+          "replay_job": {
+            "description": "Set when a replay job made the delivery: the job's ID",
+            "type": "string"
+          },
           "response_excerpt": {
             "type": "string"
           },
@@ -2852,6 +2856,77 @@
           "last_seq",
           "scanned_seq"
         ],
+        "type": "object"
+      },
+      "ExplorerView": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/admin/v1/schemas/ExplorerView.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "preset": {
+            "description": "A relative range such as 24h: opening the view recomputes the start instead of reusing the saved instant",
+            "type": "string"
+          },
+          "query": {
+            "$ref": "#/components/schemas/ViewQuery"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "query",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "ExplorerViewInput": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/admin/v1/schemas/ExplorerViewInput.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 60,
+            "minLength": 0,
+            "type": "string"
+          },
+          "preset": {
+            "maxLength": 16,
+            "pattern": "^[a-z0-9]*$",
+            "type": "string"
+          },
+          "query": {
+            "$ref": "#/components/schemas/ViewQuery"
+          }
+        },
         "type": "object"
       },
       "Failure": {
@@ -5127,6 +5202,193 @@
         },
         "required": [
           "network"
+        ],
+        "type": "object"
+      },
+      "ReplayFilter": {
+        "additionalProperties": false,
+        "properties": {
+          "contains": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "end_time": {
+            "description": "Stream time, inclusive",
+            "format": "date-time",
+            "type": "string"
+          },
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "json_path": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "json_value": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "start_seq": {
+            "description": "First sequence to read (not with start_time)",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "start_time": {
+            "description": "Stream time, inclusive",
+            "format": "date-time",
+            "type": "string"
+          },
+          "subjects": {
+            "description": "Subject filters (wildcards allowed); empty means the hook's own filter",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "to_seq": {
+            "description": "Last sequence to read, inclusive",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": {
+            "description": "Exact ce-type, or (untyped)",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ReplayInput": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/admin/v1/schemas/ReplayInput.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "filter": {
+            "$ref": "#/components/schemas/ReplayFilter"
+          },
+          "max_events": {
+            "description": "Cap on events sent; default 1000, at most 10000",
+            "format": "int64",
+            "maximum": 10000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rate": {
+            "description": "Events per second; default 10, at most 50",
+            "format": "int64",
+            "maximum": 50,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "ReplayJob": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/admin/v1/schemas/ReplayJob.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "failed": {
+            "description": "Events no attempt delivered",
+            "format": "int64",
+            "type": "integer"
+          },
+          "filter": {
+            "$ref": "#/components/schemas/ReplayFilter"
+          },
+          "finished_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "hook_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "max_events": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "rate": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "reason": {
+            "description": "Why the job ended before reading everything: max_events, scanned, time, canceled, hook_paused",
+            "type": "string"
+          },
+          "scanned": {
+            "description": "Stored messages read",
+            "format": "int64",
+            "type": "integer"
+          },
+          "sent": {
+            "description": "Events the hook accepted (2xx)",
+            "format": "int64",
+            "type": "integer"
+          },
+          "skipped": {
+            "description": "Matches the hook does not take: outside its own filter, undecodable, or a state change that failed verification",
+            "format": "int64",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "completed",
+              "canceled",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "hook_id",
+          "state",
+          "filter",
+          "max_events",
+          "rate",
+          "scanned",
+          "sent",
+          "failed",
+          "skipped",
+          "created_by",
+          "created_at",
+          "updated_at"
         ],
         "type": "object"
       },
@@ -7660,6 +7922,75 @@
         ],
         "type": "object"
       },
+      "ViewQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "contains": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "dir": {
+            "enum": [
+              "forward",
+              "backward"
+            ],
+            "type": "string"
+          },
+          "end_time": {
+            "description": "Stream time (RFC 3339), inclusive",
+            "format": "date-time",
+            "type": "string"
+          },
+          "header": {
+            "description": "key=value filters",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "json_path": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "json_value": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "start_seq": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "start_time": {
+            "description": "Stream time (RFC 3339), inclusive",
+            "format": "date-time",
+            "type": "string"
+          },
+          "stream": {
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "type": "string"
+          },
+          "subject": {
+            "description": "Subject filters (wildcards allowed)",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "to_seq": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": {
+            "maxLength": 256,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "Window": {
         "additionalProperties": false,
         "properties": {
@@ -9980,6 +10311,198 @@
         ]
       }
     },
+    "/events/export": {
+      "get": {
+        "description": "Streams the events the Explorer filters select, oldest or newest first as asked, within the Explorer's scan budgets. Never unbounded: it stops at max events (at most 50000), 1000000 scanned messages, 64 MiB or 60 s, and a stopped export ends with a marker, a final `{\"_pulse_export\":{\"truncated\":true,...}}` line (NDJSON) or `# truncated: ...` line (CSV), naming the reason and the last sequence exported, so a complete export has none. CSV cells that could run as spreadsheet formulas are prefixed with a quote. Audited (events.export).",
+        "operationId": "export-events",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "stream",
+            "schema": {
+              "default": "EVENTS",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Subject filter; repeat for several (wildcards allowed)",
+            "explode": true,
+            "in": "query",
+            "name": "subject",
+            "schema": {
+              "description": "Subject filter; repeat for several (wildcards allowed)",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "description": "backward = newest first",
+            "explode": false,
+            "in": "query",
+            "name": "dir",
+            "schema": {
+              "default": "backward",
+              "description": "backward = newest first",
+              "enum": [
+                "forward",
+                "backward"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "forward: first sequence; backward: the newest sequence to read, inclusive",
+            "explode": false,
+            "in": "query",
+            "name": "start_seq",
+            "schema": {
+              "description": "forward: first sequence; backward: the newest sequence to read, inclusive",
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Stream time (RFC 3339), inclusive",
+            "explode": false,
+            "in": "query",
+            "name": "start_time",
+            "schema": {
+              "description": "Stream time (RFC 3339), inclusive",
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Stream time (RFC 3339), inclusive: nothing newer is read",
+            "explode": false,
+            "in": "query",
+            "name": "end_time",
+            "schema": {
+              "description": "Stream time (RFC 3339), inclusive: nothing newer is read",
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Last sequence to read, inclusive, in either direction",
+            "explode": false,
+            "in": "query",
+            "name": "to_seq",
+            "schema": {
+              "description": "Last sequence to read, inclusive, in either direction",
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Exact ce-type, or (untyped)",
+            "explode": false,
+            "in": "query",
+            "name": "type",
+            "schema": {
+              "description": "Exact ce-type, or (untyped)",
+              "type": "string"
+            }
+          },
+          {
+            "description": "key=value, repeatable",
+            "explode": true,
+            "in": "query",
+            "name": "header",
+            "schema": {
+              "description": "key=value, repeatable",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "contains",
+            "schema": {
+              "maxLength": 256,
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "json_path",
+            "schema": {
+              "maxLength": 256,
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "json_value",
+            "schema": {
+              "maxLength": 256,
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "format",
+            "schema": {
+              "default": "ndjson",
+              "enum": [
+                "ndjson",
+                "csv"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Cap on exported events",
+            "explode": false,
+            "in": "query",
+            "name": "max",
+            "schema": {
+              "default": 10000,
+              "description": "Cap on exported events",
+              "format": "int64",
+              "maximum": 50000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-ndjson": {},
+              "text/csv": {}
+            },
+            "description": "The events"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Export events as NDJSON or CSV",
+        "tags": [
+          "events"
+        ]
+      }
+    },
     "/events/{stream}/{seq}": {
       "get": {
         "operationId": "get-event",
@@ -10027,6 +10550,166 @@
           }
         },
         "summary": "Get one event by sequence",
+        "tags": [
+          "events"
+        ]
+      }
+    },
+    "/explorer/views": {
+      "get": {
+        "operationId": "list-explorer-views",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ExplorerView"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List your saved Explorer views",
+        "tags": [
+          "events"
+        ]
+      },
+      "post": {
+        "description": "Views belong to the signed-in user; names are unique per user (case-insensitive); at most 50 per user.",
+        "operationId": "create-explorer-view",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExplorerViewInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExplorerView"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Save the current Explorer filters under a name",
+        "tags": [
+          "events"
+        ]
+      }
+    },
+    "/explorer/views/{id}": {
+      "delete": {
+        "operationId": "delete-explorer-view",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]{6,32}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Delete a saved view",
+        "tags": [
+          "events"
+        ]
+      },
+      "put": {
+        "description": "Fields left out keep their value.",
+        "operationId": "update-explorer-view",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]{6,32}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExplorerViewInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExplorerView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Rename a view or replace its filters",
         "tags": [
           "events"
         ]
@@ -10541,6 +11224,114 @@
         ]
       }
     },
+    "/hooks/outbound/{id}/replays": {
+      "get": {
+        "operationId": "list-replays",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]{6,32}$",
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 20,
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ReplayJob"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Replay jobs of a hook",
+        "tags": [
+          "webhooks-out"
+        ]
+      },
+      "post": {
+        "description": "Starts a job that re-sends stored EVENTS matching the filter to the hook, oldest first, through the normal delivery path (signature, SSRF guard, delivery log) with Pulse-Replay headers. Capped (max_events), rate limited (rate), one job per hook. Administrators only; audited.",
+        "operationId": "start-replay",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]{6,32}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplayInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReplayJob"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Replay stored events to a hook",
+        "tags": [
+          "webhooks-out"
+        ]
+      }
+    },
     "/hooks/outbound/{id}/resume": {
       "post": {
         "operationId": "resume-outbound-hook",
@@ -10620,6 +11411,91 @@
           }
         },
         "summary": "Send a test event",
+        "tags": [
+          "webhooks-out"
+        ]
+      }
+    },
+    "/hooks/replays/{job}": {
+      "get": {
+        "operationId": "get-replay",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]{6,32}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReplayJob"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Replay job progress",
+        "tags": [
+          "webhooks-out"
+        ]
+      }
+    },
+    "/hooks/replays/{job}/cancel": {
+      "post": {
+        "description": "Events already sent stay sent.",
+        "operationId": "cancel-replay",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]{6,32}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReplayJob"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Cancel a running replay",
         "tags": [
           "webhooks-out"
         ]

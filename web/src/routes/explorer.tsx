@@ -1,10 +1,11 @@
-import { Badge, Button, Group, NumberInput, SegmentedControl, Select, TagsInput, Text, TextInput } from '@mantine/core'
+import { Badge, Button, Group, Menu, NumberInput, SegmentedControl, Select, TagsInput, Text, TextInput } from '@mantine/core'
 import { useHotkeys, useLocalStorage } from '@mantine/hooks'
-import { IconDownload, IconKeyboard, IconRefresh, IconSend } from '@tabler/icons-react'
+import { notifications } from '@mantine/notifications'
+import { IconChevronDown, IconDownload, IconKeyboard, IconRefresh, IconRepeat, IconSend } from '@tabler/icons-react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { EventDTO } from '@/api/client'
-import { useEvent, useEvents, useStreams, useSystemInfo, type EventsQuery } from '@/api/queries'
+import { useEvent, useEvents, useExplorerViewMutations, useExplorerViews, useStreams, useSystemInfo, type EventsQuery } from '@/api/queries'
 import { Can } from '@/components/Can'
 import { EmptyState } from '@/components/EmptyState'
 import { ErrorAlert } from '@/components/ErrorAlert'
@@ -14,13 +15,16 @@ import { Field } from '@/components/Field'
 import { FilterBar } from '@/components/FilterBar'
 import { PageHeader } from '@/components/PageHeader'
 import { PublishModal } from '@/components/PublishModal'
+import { ReplayModal } from '@/components/ReplayModal'
 import { RangePicker } from '@/components/RangePicker'
 import { SavedViewsMenu } from '@/components/SavedViewsMenu'
 import { ScanStrip, reasonLabel, stripState } from '@/components/ScanStrip'
 import { Shortcuts } from '@/components/Shortcuts'
-import { activeFilterCount, eventKey, eventsNDJSON, filterByValue, scanProgress, stepIndex, type Density, type FilterField } from '@/lib/explorer'
+import { activeFilterCount, eventKey, filterByValue, scanProgress, stepIndex, type Density, type FilterField } from '@/lib/explorer'
 import { presetFor, presetRange, type TimeRange } from '@/lib/range'
-import { addView, loadViews, persistViews, removeView, viewQuery, type SavedView } from '@/lib/savedViews'
+import { downloadExport, exportEvents, truncationMessage, type ExportFormat } from '@/lib/exportDownload'
+import { notifyErr, notifyOk } from '@/lib/notify'
+import { clearLegacyViews, loadViews, viewQuery, type SavedView } from '@/lib/savedViews'
 import { parseEventsSearch } from '@/lib/search'
 import { useStopwatch } from '@/lib/useStopwatch'
 
@@ -119,10 +123,26 @@ function Explorer() {
 
   const [publishing, setPublishing] = useState(false)
   const [density, setDensity] = useLocalStorage<Density>({ key: 'pulse.explorer.density', defaultValue: 'compact' })
-  const [views, setViews] = useState<SavedView[]>(() => loadViews())
-  const updateViews = (v: SavedView[]) => {
-    setViews(v)
-    persistViews(v)
+  const [replaying, setReplaying] = useState(false)
+  const [exporting, setExporting] = useState<ExportFormat | null>(null)
+  // Saved views live in pulsed, per user. Views an earlier version kept in this browser can be imported once.
+  const savedViews = useExplorerViews()
+  const viewOps = useExplorerViewMutations()
+  const views: SavedView[] = useMemo(() => (savedViews.data ?? []).map((v) => ({ id: v.id, name: v.name, query: v.query as EventsQuery, preset: v.preset || undefined })), [savedViews.data])
+  const [legacy, setLegacy] = useState<SavedView[]>(() => loadViews())
+  const importLegacy = async () => {
+    let n = 0
+    for (const v of legacy) {
+      try {
+        await viewOps.create.mutateAsync({ name: v.name, query: viewQuery(v.query), preset: v.preset })
+        n++
+      } catch {
+        // a name that exists already, or the limit: skip it, keep going
+      }
+    }
+    clearLegacyViews()
+    setLegacy([])
+    notifyOk(`Imported ${n} of ${legacy.length} views`)
   }
 
   // The detail pane: the focused event, from the loaded rows or fetched by sequence.
@@ -153,13 +173,18 @@ function Explorer() {
     ['Escape', () => focus !== undefined && close()],
   ])
 
-  const exportRows = () => {
-    const url = URL.createObjectURL(new Blob([eventsNDJSON(rows)], { type: 'application/x-ndjson' }))
-    const a = Object.assign(document.createElement('a'), { href: url, download: `pulse-${stream}-${rows.length}-events.ndjson` })
-    document.body.append(a)
-    a.click()
-    a.remove()
-    setTimeout(() => URL.revokeObjectURL(url), 0)
+  // The export is streamed by pulsed within its read budgets and caps, not built from the rows loaded here.
+  const exportRange = async (format: ExportFormat) => {
+    setExporting(format)
+    try {
+      const r = await downloadExport(applied, format)
+      if (r.truncation) notifications.show({ color: 'warn', title: 'Export is incomplete', message: truncationMessage(r.truncation, applied.dir), autoClose: false })
+      else notifyOk(`Exported ${r.exported.toLocaleString('en-US')} events`)
+    } catch (e) {
+      notifyErr(e)
+    } finally {
+      setExporting(null)
+    }
   }
 
   // The focused sequence belongs to one stream: another stream drops it.
@@ -180,6 +205,17 @@ function Explorer() {
             <Can perm="events.publish">
               <Button variant="default" leftSection={<IconSend size={14} />} onClick={() => setPublishing(true)}>
                 Publish event
+              </Button>
+            </Can>
+            <Can perm="webhooks.replay">
+              <Button
+                variant="default"
+                leftSection={<IconRepeat size={14} />}
+                onClick={() => setReplaying(true)}
+                disabled={stream !== 'EVENTS'}
+                title={stream !== 'EVENTS' ? 'Only EVENTS can be replayed to a webhook' : undefined}
+              >
+                Replay to webhook
               </Button>
             </Can>
             <Button leftSection={<IconRefresh size={14} />} variant="default" onClick={() => events.refetch()} loading={events.isFetching && !events.isFetchingNextPage}>
@@ -205,8 +241,18 @@ function Explorer() {
               }
               void navigate({ search: parseEventsSearch(q) })
             }}
-            onSave={(name) => updateViews(addView(views, name, viewQuery(applied), presetFor({ start: applied.start_time, end: applied.end_time })))}
-            onDelete={(v) => updateViews(removeView(views, v.id))}
+            saving={viewOps.create.isPending}
+            onSave={(name) => {
+              const preset = presetFor({ start: applied.start_time, end: applied.end_time })
+              viewOps.create.mutate(
+                { name: name.trim(), query: viewQuery(applied), preset: preset === 'any' || preset === 'custom' ? '' : preset },
+                { onSuccess: () => notifyOk('View saved'), onError: notifyErr },
+              )
+            }}
+            onRename={(v, name) => viewOps.update.mutate({ id: v.id, name: name.trim() }, { onSuccess: () => notifyOk('View renamed'), onError: notifyErr })}
+            onDelete={(v) => viewOps.remove.mutate(v.id, { onSuccess: () => notifyOk('View deleted'), onError: notifyErr })}
+            legacyCount={legacy.length}
+            onImport={() => void importLegacy()}
           />
         }
       >
@@ -255,9 +301,18 @@ function Explorer() {
         </Group>
         <Group gap="xs">
           <SegmentedControl size="xs" aria-label="Row density" value={density} onChange={(v) => setDensity(v as Density)} data={[{ label: 'Compact', value: 'compact' }, { label: 'Comfortable', value: 'comfortable' }]} />
-          <Button size="xs" variant="default" leftSection={<IconDownload size={14} />} disabled={rows.length === 0} onClick={exportRows}>
-            Export NDJSON ({rows.length.toLocaleString('en-US')})
-          </Button>
+          <Menu position="bottom-end" withinPortal>
+            <Menu.Target>
+              <Button size="xs" variant="default" leftSection={<IconDownload size={14} />} rightSection={<IconChevronDown size={12} />} loading={exporting !== null} aria-label="Export">
+                Export
+              </Button>
+            </Menu.Target>
+            <Menu.Dropdown>
+              <Menu.Label>The whole range, up to {exportEvents.toLocaleString('en-US')} events</Menu.Label>
+              <Menu.Item onClick={() => void exportRange('ndjson')}>NDJSON</Menu.Item>
+              <Menu.Item onClick={() => void exportRange('csv')}>CSV</Menu.Item>
+            </Menu.Dropdown>
+          </Menu>
           <Shortcuts>
             <Button size="xs" variant="subtle" color="gray" leftSection={<IconKeyboard size={14} />}>
               Keys
@@ -311,6 +366,9 @@ function Explorer() {
         )}
       </div>
       <PublishModal opened={publishing} onClose={() => setPublishing(false)} />
+      <Can perm="webhooks.replay">
+        <ReplayModal opened={replaying} onClose={() => setReplaying(false)} query={applied} />
+      </Can>
     </>
   )
 }

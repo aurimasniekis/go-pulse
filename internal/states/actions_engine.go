@@ -52,11 +52,20 @@ type outboxRow struct {
 	actionID, target, hookID, eventID, kind string
 	payload                                 []byte
 	// What a firing changed on its rule, to undo it when the outbox is full and the firing is dropped.
+	// For a resolution, rev is the revision of the firing it resolves.
 	at, rev, prevLastFired, prevAlertRev int64
 }
 
 // drop undoes a dropped firing's effect on its rule: it is not counted as fired and sets no cooldown or alert.
+// A dropped resolution (its firing was dropped in the same batch) only gives the alert back to the firing's undo.
+// Drops must be undone in reverse queue order so that lastFiredAt and alertRev chain back correctly.
 func (rt *ruleRuntime) drop(q outboxRow) {
+	if q.kind == "resolved" {
+		if rt.alertRev == 0 {
+			rt.alertRev = q.rev
+		}
+		return
+	}
 	rt.fired--
 	rt.dropped++
 	if rt.lastFiredAt == q.at {
@@ -148,6 +157,9 @@ func (e *Engine) restoreActions(s actSave) {
 
 // maxOutbox is MaxOutbox; tests lower it.
 var maxOutbox = MaxOutbox
+
+// maxAlertOutbox is MaxAlertOutbox; tests lower it.
+var maxAlertOutbox = MaxAlertOutbox
 
 // prevValue is a state before a transition.
 type prevValue struct {
@@ -295,7 +307,7 @@ func (e *Engine) resolveAlert(d *stateDef, v *val, r *actionRule, at int64) {
 	r.alertRev = 0
 	e.actDirty[r.id] = true
 	e.actQ = append(e.actQ, outboxRow{actionID: r.id, target: r.target, kind: "resolved",
-		eventID: fmt.Sprintf("act-%s-%d-resolved", r.id, rev), payload: e.actionDoc(d, v, r, r.trigger, at, nil, true)})
+		rev: rev, eventID: fmt.Sprintf("act-%s-%d-resolved", r.id, rev), payload: e.actionDoc(d, v, r, r.trigger, at, nil, true)})
 }
 
 func prevState(p *prevValue) expr.StateValue {
@@ -343,10 +355,17 @@ func (e *Engine) actionDoc(d *stateDef, v *val, r *actionRule, trigger string, a
 func (e *Engine) writeActions(ctx context.Context, tx *sql.Tx) (int, error) {
 	e.actDropped = e.actDropped[:0]
 	if len(e.actQ) > 0 {
-		var n int
-		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM state_action_outbox").Scan(&n); err != nil {
+		// Webhook and alert firings have separate budgets: a paused hook that fills its own cannot stop alerts.
+		var nHook, nAlert int
+		if err := tx.QueryRowContext(ctx, "SELECT COALESCE(SUM(target <> ?), 0), COALESCE(SUM(target = ?), 0) FROM state_action_outbox",
+			TargetAlert, TargetAlert).Scan(&nHook, &nAlert); err != nil {
 			return 0, err
 		}
+		type firingKey struct {
+			action string
+			rev    int64
+		}
+		lostFiring := map[firingKey]bool{}
 		now := store.Ms(e.o.Now())
 		stmt, err := tx.PrepareContext(ctx, `INSERT INTO state_action_outbox(action_id, target, hook_id, event_id, kind, payload, created_at, next_at)
 			SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM state_actions WHERE id = ?)`)
@@ -355,7 +374,18 @@ func (e *Engine) writeActions(ctx context.Context, tx *sql.Tx) (int, error) {
 		}
 		defer stmt.Close()
 		for _, q := range e.actQ {
-			if n >= maxOutbox && q.kind != "resolved" {
+			n, limit := &nHook, maxOutbox
+			if q.target == TargetAlert {
+				n, limit = &nAlert, maxAlertOutbox
+			}
+			if q.kind == "resolved" {
+				// A resolution is exempt from the cap only when its firing was queued (now or earlier).
+				if lostFiring[firingKey{q.actionID, q.rev}] {
+					e.actDropped = append(e.actDropped, q)
+					continue
+				}
+			} else if *n >= limit {
+				lostFiring[firingKey{q.actionID, q.rev}] = true
 				e.actDropped = append(e.actDropped, q)
 				continue
 			}
@@ -364,7 +394,7 @@ func (e *Engine) writeActions(ctx context.Context, tx *sql.Tx) (int, error) {
 				return 0, err
 			}
 			if k, _ := res.RowsAffected(); k > 0 {
-				n++
+				*n++
 			}
 		}
 	}
@@ -382,7 +412,7 @@ func (e *Engine) writeActions(ctx context.Context, tx *sql.Tx) (int, error) {
 				continue
 			}
 			rt := r.runtime()
-			for _, q := range e.actDropped {
+			for _, q := range slices.Backward(e.actDropped) {
 				if q.actionID == id {
 					rt.drop(q)
 				}
@@ -405,6 +435,7 @@ func (e *Engine) writeActions(ctx context.Context, tx *sql.Tx) (int, error) {
 // actionsCommitted runs after a successful commit: the queue is written, the dispatcher is woken.
 func (e *Engine) actionsCommitted(dropped int) {
 	queued := len(e.actQ) - dropped
+	dq := slices.Clone(e.actDropped)
 	if dropped > 0 {
 		byID := map[string]*actionRule{}
 		for _, rs := range e.actions {
@@ -412,7 +443,7 @@ func (e *Engine) actionsCommitted(dropped int) {
 				byID[r.id] = r
 			}
 		}
-		for _, q := range e.actDropped {
+		for _, q := range slices.Backward(e.actDropped) {
 			if r := byID[q.actionID]; r != nil {
 				rt := r.runtime()
 				rt.drop(q)
@@ -420,7 +451,13 @@ func (e *Engine) actionsCommitted(dropped int) {
 			}
 		}
 		e.actDropped = e.actDropped[:0]
-		metrics.StateActions.WithLabelValues("dropped").Add(float64(dropped))
+		firings := 0
+		for _, q := range dq {
+			if q.kind != "resolved" {
+				firings++
+			}
+		}
+		metrics.StateActions.WithLabelValues("dropped").Add(float64(firings))
 		e.log.Warn("states: action outbox is full; firings dropped", "dropped", dropped, "max", maxOutbox)
 	}
 	e.actQ, e.actDirty = e.actQ[:0], map[string]bool{}

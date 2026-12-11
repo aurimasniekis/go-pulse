@@ -485,7 +485,9 @@ func TestActionBackfillCauseGuards(t *testing.T) {
 func TestActionOutboxCap(t *testing.T) {
 	old := maxOutbox
 	maxOutbox = 1
-	t.Cleanup(func() { maxOutbox = old })
+	oldAlert := maxAlertOutbox
+	maxAlertOutbox = 1
+	t.Cleanup(func() { maxOutbox, maxAlertOutbox = old, oldAlert })
 	f := setupEngine(t)
 	door := f.create(t, f.svc, frontDoorDef())
 	settle(t, f.db)
@@ -540,5 +542,68 @@ func TestActionAlertRevNotResurrected(t *testing.T) {
 	var rev, fired int64
 	if err := f.db.R().QueryRow("SELECT alert_rev, fired FROM state_actions WHERE id = ?", a.ID).Scan(&rev, &fired); err != nil || rev != 0 || fired != 1 {
 		t.Fatalf("alert_rev %d fired %d: %v", rev, fired, err)
+	}
+}
+
+// Flapping against a full outbox: a firing that is dropped queues no resolution either, however many set and clear
+// events land in one batch, so the outbox stays bounded and holds no orphan resolution.
+func TestActionOutboxCapFlapping(t *testing.T) {
+	oldAlert := maxAlertOutbox
+	maxAlertOutbox = 1
+	t.Cleanup(func() { maxAlertOutbox = oldAlert })
+	f := setupEngine(t)
+	door := f.create(t, f.svc, frontDoorDef())
+	settle(t, f.db)
+	first := f.action(t, door.ID, ActionInput{Name: "a-set", Trigger: TriggerSet})
+	second := f.action(t, door.ID, ActionInput{Name: "b-set", Trigger: TriggerSet})
+	r := f.run(t, f.svc, EngineOptions{})
+	var s uint64
+	for i := 0; i < 200; i++ {
+		f.pub(t, "evt.home.door.opened", "")
+		s = f.pub(t, "evt.home.door.closed", "")
+	}
+	f.caughtUp(t, r, s)
+	f.waitFor(t, "drops counted", func() bool { return actionByID(t, f.svc, door.ID, second.ID).Dropped > 0 })
+	got := fired(t, f.svc)
+	for _, id := range got {
+		if strings.Contains(id, second.ID) {
+			t.Fatalf("a dropped action left an outbox row: %v", id)
+		}
+	}
+	if len(got) > 2 {
+		t.Fatalf("outbox grew to %d rows: %v", len(got), got)
+	}
+	if a := actionByID(t, f.svc, door.ID, second.ID); a.Fired != 0 || a.AlertFiring {
+		t.Fatalf("dropped alert action: %+v", a)
+	}
+	_ = first
+}
+
+// A webhook outbox filled by a paused hook does not stop alert actions.
+func TestActionAlertBudgetSeparate(t *testing.T) {
+	old := maxOutbox
+	maxOutbox = 0
+	t.Cleanup(func() { maxOutbox = old })
+	f := setupEngine(t)
+	door := f.create(t, f.svc, frontDoorDef())
+	settle(t, f.db)
+	alert := f.action(t, door.ID, ActionInput{Name: "a-set", Trigger: TriggerSet})
+	r := f.run(t, f.svc, EngineOptions{})
+	s := f.pub(t, "evt.home.door.opened", "")
+	f.caughtUp(t, r, s)
+	waitFired(t, f, []string{eid(alert, 1, "")})
+}
+
+// Dropped firings are undone newest first, so the rule's last firing time ends where it started.
+func TestRuleRuntimeDropReverse(t *testing.T) {
+	rt := ruleRuntime{lastFiredAt: 300, fired: 2}
+	a := outboxRow{kind: "firing", at: 200, prevLastFired: 100}
+	b := outboxRow{kind: "firing", at: 300, prevLastFired: 200}
+	rt.fired = 3
+	rt.lastFiredAt = 300
+	rt.drop(b)
+	rt.drop(a)
+	if rt.lastFiredAt != 100 || rt.fired != 1 || rt.dropped != 2 {
+		t.Fatalf("runtime after undo: %+v", rt)
 	}
 }

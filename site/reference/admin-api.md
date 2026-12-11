@@ -83,6 +83,9 @@ curl -s -X POST -H "Authorization: Bearer $PULSE_ADMIN_TOKEN" http://127.0.0.1:8
 |---|---|---|
 | GET | `/events` | Explorer page (filters below) |
 | GET | `/events/{stream}/{seq}` | One event |
+| GET | `/events/export` | Export the events the Explorer filters select as NDJSON or CSV, streamed and capped (below); audited |
+| GET, POST | `/explorer/views` | Your saved Explorer views; save the current filters under a name |
+| PUT, DELETE | `/explorer/views/{id}` | Rename a view or replace its filters; delete it |
 | POST | `/events` | Publish one event as the operator (subject grammar enforced, audited) |
 | GET | `/tail` | Live tail (SSE): `stream`, `subject` (repeatable), `since` or `from_seq` (replay before going live), the Explorer's content filters (`type`, `header`, `contains`, `json_path` with `json_value`), `Last-Event-ID` (wins over `from_seq` and `since`). Filters that do not parse, or `since` with `from_seq`, answer 422 before the stream opens |
 | GET | `/streams` | Streams in the APP account (`kind`: stream, kv, object; `managed` for `EVENTS` and `blobs`) |
@@ -105,6 +108,15 @@ newest first; `forward`), `start_seq`, `start_time`, `end_time`, `to_seq`, `limi
 response has `events[]`, an opaque `next` cursor bound to the filters, `scanned`, `scanned_bytes`, `scanned_seq` (the last
 sequence the scan covered, in scan direction: how far a partial page got), and `partial` with a `reason` (`msgs`,
 `bytes`, `time`) when the scan budget ran out before the page filled. At most 4 queries run at once; more get 429.
+
+`GET /events/export` takes the same filters (not `limit` or `cursor`), `format` (`ndjson` or `csv`) and `max` (default 10,000, at
+most 50,000), and streams the events in the order asked, paging the same engine under its budgets. It is never unbounded: it
+stops at `max` events, 1,000,000 scanned messages, 64 MiB or 60 s, and then ends with a marker, `{"_pulse_export":{"truncated":true,
+"reason":"events","exported":N,"last_seq":S,"max":M}}` (NDJSON) or `# truncated: reason=events exported=N last_seq=S max=M` (CSV);
+a complete export has none. Continue from `last_seq` with `start_seq` in the scan direction. CSV columns are `seq`, `stream_time`,
+`subject`, `type`, `id`, `source`, `content_type`, `size`, `encoding`, `data`; cells starting with `=`, `+`, `-`, `@` or a control character get a
+leading quote. At most two exports run at once (429 otherwise), and each one is audited as `events.export`. Saved views
+(`/explorer/views`) belong to the signed-in user: up to 50, unique names (409), the filters validated like `GET /events` (422).
 
 Time bounds are stream time (when NATS stored the event), not the `ce-time` header. `start_time` and `end_time` are
 inclusive and work in both directions: with `dir=backward` the page is newest first within the range, `start_time` being
@@ -161,6 +173,9 @@ bound by sequence, in either direction. A start after the end answers 422. A cur
 | POST | `/hooks/outbound/{id}/test` | Send a test delivery |
 | GET | `/hooks/outbound/{id}/deliveries` | Delivery log |
 | POST | `/hooks/deliveries/{delivery}/retry` | Retry a delivery |
+| GET, POST | `/hooks/outbound/{id}/replays` | A hook's replay jobs; start one (`webhooks.replay`, administrators): `filter`, `max_events` (≤ 10,000), `rate` (≤ 50 a second). Answers 202; 409 when the hook is paused or a job is running |
+| GET | `/hooks/replays/{job}` | A replay job's progress: `state`, `scanned`, `sent`, `failed`, `skipped`, `reason` |
+| POST | `/hooks/replays/{job}/cancel` | Cancel a running replay (`webhooks.replay`) |
 
 ### Security
 

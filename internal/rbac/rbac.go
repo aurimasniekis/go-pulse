@@ -22,6 +22,7 @@ const (
 	ClientsWrite   Permission = "clients.write"   // create/rotate/revoke/kick clients; HTTP tokens
 	WebhooksRead   Permission = "webhooks.read"   // inbound/outbound hooks and the delivery log
 	WebhooksWrite  Permission = "webhooks.write"  // create/update/delete hooks, rotate secrets, retry deliveries
+	WebhooksReplay Permission = "webhooks.replay" // re-send stored events to an outbound hook (administrators only)
 	SecurityRead   Permission = "security.read"   // bans, failures, allowlist
 	SecurityWrite  Permission = "security.write"  // ban, lift, allowlist
 	AlertsRead     Permission = "alerts.read"     // rules, instances, history, notifiers
@@ -52,7 +53,7 @@ var (
 	viewer   = []Permission{DashboardRead, EventsRead, ClientsRead, WebhooksRead, SecurityRead, AlertsRead, BackupsRead, SystemRead, StatesRead}
 	auditor  = append(slices.Clone(viewer), AuditRead, UsersRead)
 	operator = append(slices.Clone(viewer), AuditRead, EventsPublish, StreamsWrite, ClientsWrite, WebhooksWrite, SecurityWrite, AlertsWrite, BackupsRun, StatesWrite)
-	admin    = append(slices.Clone(operator), BackupsRestore, UsersRead, UsersManage, AuthSettings)
+	admin    = append(slices.Clone(operator), WebhooksReplay, BackupsRestore, UsersRead, UsersManage, AuthSettings)
 	matrix   = map[string][]Permission{users.RoleAdministrator: admin, users.RoleOperator: operator, users.RoleAuditor: auditor, users.RoleViewer: viewer}
 )
 
