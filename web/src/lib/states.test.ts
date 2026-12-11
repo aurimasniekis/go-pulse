@@ -1,5 +1,8 @@
 import type { Schemas } from '@/api/client'
-import { bodyFromForm, emptyStateForm, engineStrip, formFromState, parseJSON, readCurl, stateStatus, stateWarnings, validateStateForm, valueText, validStateName, visibilityTone, type AdminState } from './states'
+import {
+  bodyFromForm, broadFilter, definitionKey, emptyStateForm, engineStrip, formFromState, parseJSON, readCurl, statePatternError, statesRefetchInterval, stateStatus, stateWarnings,
+  validateStateForm, valueText, validStateName, visibilityTone, type AdminState,
+} from './states'
 import { statusColor } from './status'
 
 const ok = { ...emptyStateForm, name: 'car.driving', filters: ['evt.car.>'] }
@@ -102,4 +105,34 @@ describe('engineStrip', () => {
     expect(loading.map((i) => i.tone)).toEqual(['gray', 'gray', 'gray', 'gray'])
     expect(loading[1].value).toBe('—')
   })
+})
+
+test('statePatternError follows the server grammar for state grants', () => {
+  for (const ok of ['car.driving', 'car.*', 'home.>', '>', '*', 'a-b.c_d.e.f', '']) expect(statePatternError(ok), ok).toBeNull()
+  expect(statePatternError('a.>.b')).toMatch("'>' must be the last")
+  expect(statePatternError('a.b.c.d.e')).toMatch('At most 4')
+  expect(statePatternError('Car.driving')).toMatch('Invalid token "Car"')
+  expect(statePatternError('car..x')).toMatch('Empty token')
+  expect(statePatternError('car.')).toMatch('Empty token')
+  expect(statePatternError('$sys')).toMatch('Invalid token')
+  expect(statePatternError('a'.repeat(129))).toMatch('128 bytes')
+})
+
+test('broadFilter flags filters that match every domain', () => {
+  for (const f of ['evt.>', 'evt.*.door', 'evt.*.>', 'evt.*']) expect(broadFilter(f), f).toBe(true)
+  for (const f of ['evt.home.>', 'evt.home.*.open', 'evt.car.ignition.on']) expect(broadFilter(f), f).toBe(false)
+})
+
+test('statesRefetchInterval slows down once more than the first page is loaded', () => {
+  expect(statesRefetchInterval(0)).toBe(10_000)
+  expect(statesRefetchInterval(1)).toBe(10_000)
+  expect(statesRefetchInterval(3)).toBe(60_000)
+})
+
+test('definitionKey changes with anything the dry run evaluates', () => {
+  const a = { ...emptyStateForm, filters: ['evt.car.>'], set: 'true' }
+  expect(definitionKey(a)).toBe(definitionKey({ ...a }))
+  expect(definitionKey({ ...a, set: 'false' })).not.toBe(definitionKey(a))
+  expect(definitionKey({ ...a, windows: [{ name: 'w', duration_seconds: 600, where: '', value: '', key: '' }] })).not.toBe(definitionKey(a))
+  expect(definitionKey({ ...a, name: '' })).toBe(definitionKey({ ...a, name: 'test' }))
 })

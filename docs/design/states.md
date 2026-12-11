@@ -924,6 +924,11 @@ Details the backfill settled while implementing §5.4 and §5.7.4; none relaxes 
   `pulse_state_backfill_failures_total` counts it; saving the definition again retries. "complete_from = the start of
   the last attempt's span" could not be honoured: that attempt never reached the checkpoint, so committing its data
   would skip events or need an unbounded read, and the windows report where their data actually starts instead.
+- **Re-derived values read the windows at engine time.** When windows were rebuilt and the value was re-derived, the
+  hand-over drops what left the windows by engine time and, if something left or `partial` ended, evaluates `value`
+  once as a decay tick at the latest such boundary, as the live tick would. Without it a value last evaluated at the
+  newest replayed event's stream time could read `partial` (that window reaches back before the read's start) until
+  the next tick (ADR-0051).
 - **Window-only changes re-evaluate once.** When windows were rebuilt but the value was not re-derived, the hand-over
   evaluates `value` once like a decay tick at engine time (`trigger == 'tick'`, §4.1), so a value reading a rebuilt
   window does not wait for the next event; reducer guards keep counters intact.

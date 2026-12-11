@@ -69,7 +69,7 @@ type EngineOptions struct {
 	// beforeSweep, when set, runs at the start of every TTL sweep (tests: publish an event the engine has not seen).
 	beforeSweep func()
 	// backfillMaxMsgs and backfillMaxTime replace the catch-up caps (BackfillMaxMessages, BackfillMaxTime) in tests;
-	// backfillMsg, when set, runs after each message a catch-up applies (tests: slow a catch-up down).
+	// backfillMsg, when set, runs in applyMsg after each message a catch-up applies (tests: slow a catch-up down or hold it, see HoldBackfill).
 	backfillMaxMsgs int
 	backfillMaxTime time.Duration
 	backfillMsg     func()

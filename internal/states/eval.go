@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"regexp"
@@ -128,6 +129,12 @@ func (e *Engine) compileCtx(ctx context.Context, st *State) *stateDef {
 	return d
 }
 
+// isCtxErr reports whether err is a context's cancellation or deadline. compileCtx stops with it when the engine stops;
+// it says nothing about the definition, so it is never kept as a compileErr.
+func isCtxErr(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+}
+
 func scanVal(st *State) *val {
 	c := st.Current
 	return &val{active: c.Active, value: []byte(c.Value), since: store.Ms(c.Since), changedAt: store.Ms(c.ChangedAt),
@@ -149,7 +156,11 @@ func (e *Engine) loadDefinitions(ctx context.Context) error {
 		if old := e.defs[st.ID]; old != nil && old.st.Version == st.Version {
 			defs[st.ID] = old
 		} else {
-			defs[st.ID] = e.compileCtx(ctx, st)
+			d := e.compileCtx(ctx, st)
+			if isCtxErr(d.compileErr) {
+				return d.compileErr // stopping: a property of the context, not of the definition, so never cached
+			}
+			defs[st.ID] = d
 		}
 		if e.vals[st.ID] == nil {
 			e.vals[st.ID] = scanVal(st)

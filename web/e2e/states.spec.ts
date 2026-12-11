@@ -1,11 +1,33 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type APIRequestContext } from '@playwright/test'
+import { csrf } from './admin'
 
 const run = Date.now().toString(36)
 const publicURL = process.env.PULSE_E2E_PUBLIC_URL ?? 'http://127.0.0.1:8443'
+const tokenName = `st-${run}`
+const state = `st${run}.car`
+
+// Whatever the test left behind (it failed half-way, or a retry starts again) is removed through the admin API: the
+// state, then the token (revoked and deleted, so a retry can reuse the name).
+async function cleanup(request: APIRequestContext) {
+  const states = await request.get('/api/admin/v1/states?limit=100')
+  if (states.ok()) {
+    for (const s of ((await states.json()) as { states: { id: string; name: string }[] }).states.filter((x) => x.name === state)) {
+      await request.delete(`/api/admin/v1/states/${s.id}?confirm=${encodeURIComponent(s.name)}`, { headers: csrf })
+    }
+  }
+  const tokens = await request.get('/api/admin/v1/tokens')
+  if (tokens.ok()) {
+    for (const t of ((await tokens.json()) as { id: string; name: string; status: string }[]).filter((x) => x.name === tokenName)) {
+      if (t.status === 'active') await request.post(`/api/admin/v1/tokens/${t.id}/revoke`, { headers: csrf })
+      await request.delete(`/api/admin/v1/tokens/${t.id}`, { headers: csrf })
+    }
+  }
+}
+
+test.beforeEach(async ({ request }) => cleanup(request))
+test.afterEach(async ({ request }) => cleanup(request))
 
 test('states: grant a token, create a state, publish two events, see the value flip, read it over HTTP', async ({ page, request }) => {
-  const tokenName = `st-${run}`
-  const state = `st${run}.car`
   const subject = `evt.st${run}.car.ignition`
 
   // A never-expiring token with a narrow publish grant and a narrow state read grant.
@@ -27,7 +49,7 @@ test('states: grant a token, create a state, publish two events, see the value f
   await dialog.getByRole('button', { name: 'Create' }).click()
   const secret = (await page.getByTestId('secret-value').textContent())?.trim() ?? ''
   expect(secret).toMatch(/^pulse_[a-z0-9]{8}_/)
-  await expect(page.getByText('Read state')).toBeVisible()
+  await expect(page.getByTestId('snippets').getByRole('tab', { name: 'Read state' })).toBeVisible()
   await page.getByRole('button', { name: 'I saved it' }).click()
   await expect(page.getByTestId('tokens-table').getByRole('row', { name: new RegExp(tokenName) })).toContainText('Never')
 
@@ -46,7 +68,7 @@ test('states: grant a token, create a state, publish two events, see the value f
   await form.getByRole('button', { name: 'Test', exact: true }).click()
   await expect(form.getByTestId('state-test-empty')).toBeVisible()
   await form.getByRole('button', { name: 'Create' }).click()
-  await expect(page.getByTestId('states-table')).toContainText(state)
+  await expect(page.getByRole('button', { name: `Open ${state}`, exact: true })).toBeVisible()
 
   const publish = (type: string, suffix: string) =>
     request.post(`${publicURL}/api/v1/publish/${subject}.${suffix}`, {
@@ -55,7 +77,7 @@ test('states: grant a token, create a state, publish two events, see the value f
     })
   const read = () => request.get(`${publicURL}/api/v1/states/${state}/value`, { headers: { Authorization: `Bearer ${secret}` } })
 
-  await page.getByRole('button', { name: `Open ${state}` }).click()
+  await page.getByRole('button', { name: `Open ${state}`, exact: true }).click()
   const drawer = page.getByRole('dialog', { name: `State · ${state}` })
   await expect(drawer.getByTestId('state-curl')).toContainText(`/api/v1/states/${state}`)
 
@@ -77,12 +99,12 @@ test('states: grant a token, create a state, publish two events, see the value f
   const reset = page.getByRole('dialog', { name: `Reset ${state}` })
   await reset.getByLabel('confirmation').fill(state)
   await reset.getByRole('button', { name: 'Reset' }).click()
-  await expect(page.getByText('State reset')).toBeVisible()
+  await expect(page.getByRole('alert').filter({ hasText: 'State reset' })).toBeVisible()
   await drawer.getByRole('button', { name: 'Delete', exact: true }).click()
   const del = page.getByRole('dialog', { name: `Delete ${state}` })
   await del.getByLabel('confirmation').fill(state)
   await del.getByRole('button', { name: 'Delete' }).click()
-  await expect(page.getByTestId('states-table').getByRole('row', { name: new RegExp(state) })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: `Open ${state}`, exact: true })).toHaveCount(0)
 
   await page.goto('/tokens')
   await page.getByRole('button', { name: `Revoke ${tokenName}` }).click()

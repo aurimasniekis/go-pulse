@@ -586,7 +586,7 @@
     state name, or a pattern without `>` of at least 2 tokens whose first token is literal and not `pulse` (`car.*`). The publish rule
     is unchanged (literal `evt.<domain>.<entity>` prefix, at least 4 tokens, no `>`); `subscribe`, `request` and
     every other action still disqualify the token. A token with only narrow `state` grants qualifies.
-  - **Change announcements:** every committed change is published on core NATS as `_sys.state.<name>`
+  - **Change announcements:** each commit that changes a state publishes it once, with its latest value, on core NATS as `_sys.state.<name>`
     (`pulse.state.changed.v1`, not stored; `_sys.state.>` becomes grantable for `subscribe`), and, for states with
     `change_events` on (the default), **also stored in `EVENTS`** as `evt.pulse.state.changed.<name>` with the same
     versioned type and document (**operator decision B**), at most once per state per second (coalesced to the latest
@@ -943,6 +943,42 @@ limit and audit record (`mcp.call`, tool `resource:<name>`) as a tool call and r
 
 **Deferred.** Prompts, per-app tool allowlists, client ID metadata documents, and a `system`-style grant action that would let
 an operator hand out stream or settings access to an app.
+
+### ADR-0051 — A catch-up's hand-over runs the decay tick that is already due
+
+Status: accepted (implementor, v0.2.0 hardening). Not a security-relevant change: no access rule changes, and no
+window claims more history than before.
+
+A catch-up that rebuilds windows sets their `complete_from` to the start of its read, engine time − range when it
+started (§5.7.4). A value it re-derives (`replay`, `last` with a range) is last evaluated at the newest replayed
+event's stream time. When a bucket boundary falls between that event and engine time, the window at the event's time
+reaches back before `complete_from`, so the committed and announced value read `window.x.partial == true`; the
+live engine's decay tick for the end of `partial` (§5.7.3) corrected it shortly after, as a second revision and a
+second change event. Counts were right; the flag was transiently wrong (seen as a ~2% flake of
+`TestBackfillEnableRebuildsWindows` under `-race`, made tolerant by PR #41).
+
+Decision: when windows were rebuilt and the value was re-derived, the hand-over drops what left the windows by engine
+time and, if something left or `partial` ended, evaluates `value` once as a decay tick at the latest such boundary,
+exactly as `ticks` would, before it commits. The window-only case already re-evaluated at engine time (§5.7.4
+*Window-only changes re-evaluate once*) and is unchanged.
+
+Rejected: anchoring `complete_from` to what the value was evaluated against instead. The window at the last
+replayed event's time genuinely covers time before the read started (for an old last event, arbitrarily far
+before), so `partial` there is honest. Making it false would mean reading further back than the range or claiming
+completeness for time that was never read.
+
+Why this never claims completeness for time that was not replayed: `complete_from` and `partialAt` are untouched.
+The tick reads the window at a boundary at or after the end of `partial`, where the window's lowest bucket starts at
+or after `complete_from`; every event stored from `complete_from` up to the hand-over checkpoint H was read by the
+catch-up, and everything after H goes through the live engine. The result is the value the live tick would have
+produced (the window content at the latest boundary equals the content at engine time, §5.7.3), committed in the
+hand-over's transaction instead of after it. Like the existing window-only re-evaluation, the tick time is engine
+time without the sweep's consumer check (§5.5); while the engine lags, engine time is the newest processed stream
+time, so no undelivered event can precede it.
+
+Test: `TestBackfillHandOverRederivedValueAtEngineTime` moves the test clock 25 s past the events (10 s buckets), so
+the old behaviour fails on every run (revision 2 or `[10,true]`); `TestBackfillEnableRebuildsWindows` asserts
+`[n,false]` at once again.
 
 ## 2. Open review items
 

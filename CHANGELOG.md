@@ -76,6 +76,13 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   status pill per state (active, cleared, backfilling, disabled); the create button is now "New state".
 - Docs: the dashboard guide and every screenshot in `site/public/screenshots` show the v0.2.0 interface (placeholder data),
   including the Overview, Explorer, Live tail, States and the three Settings tabs, with the keyboard shortcuts.
+- Dashboard (States): a state grant on a token is checked against the state name grammar as you type; the "wide" badge
+  marks every filter that matches events of every domain (`evt.*.…`), not only `evt.>`; a dry run's result is marked
+  stale once the definition is edited after it; a list with more than one page loaded (a search) refreshes once a minute
+  instead of every 10 seconds.
+- Docs: the States guide lists the expression builtins (allowed, changed from expr-lang, Pulse-only and disabled),
+  checked against the code by a test, and says that change announcements go out once per commit batch with the latest
+  value.
 
 ### Fixed
 
@@ -93,6 +100,13 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 - A state read checks the token's grants whether or not the state exists, so a missing state and an ungranted one do the
   same work. The public state document's `$schema` link is documented, and tests pin the ETag's visibility prefix and
   that publishing to the reserved state and alert subjects stays denied for a broad publish grant.
+- States: a value that a backfill re-derived while rebuilding windows could be committed and announced with
+  `window.<name>.partial == true` until the next decay tick when a bucket boundary fell between
+  the newest replayed event and the time the backfill started. The hand-over now runs the decay tick that is already due,
+  so the first committed value reads the windows at engine time (ADR-0051). Complete history is still claimed only from
+  where the backfill started reading.
+- States: a definition compile stopped because pulsed was shutting down is no longer kept as the definition's compile
+  error.
 
 ## [0.1.9] - 2026-12-01
 

@@ -130,7 +130,7 @@ func TestTickLatency(t *testing.T) {
 	}
 	const attempts = 2
 	// The first ticks are warm-up (page cache, allocator, SQLite statements) and are not measured. 300 samples make
-	// the p99 the third-largest, which still moves with any real slowdown.
+	// the p99 the fourth-largest (index 296 of the sorted samples), which still moves with any real slowdown.
 	const warmup, samples = 10, 300
 	var f *wfx
 	var failure string

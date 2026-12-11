@@ -375,12 +375,12 @@ func TestWindowDistinctOverflow(t *testing.T) {
 func TestWindowNonFiniteIsAnEvaluationError(t *testing.T) {
 	f := newWfx(t,
 		Input{Name: "big", Filters: []string{"evt.big.>"}, Windows: []Window{{Name: "s", DurationSeconds: 60, Value: "payload.x"},
-			{Name: "c", DurationSeconds: 60}}, Value: "[window.s.count, window.s.sum, window.c.count]"},
+			{Name: "c", DurationSeconds: 60}}, Value: "[window.s.count, window.s.sum, window.c.count, payload.x]"},
 		Input{Name: "other", Filters: []string{"evt.big.>"}, Value: "payload.x"})
 	f.event(base+10, "evt.big.a", `{"x":1.5e308}`)
 	f.event(base+20, "evt.big.a", `{"x":1.5e308}`)
 	st := f.state("big")
-	if string(st.Current.Value) != "[1,1.5e+308,1]" || st.Current.Errors != 1 || !strings.Contains(st.Current.LastError, "non-finite") ||
+	if string(st.Current.Value) != "[1,1.5e+308,1,1.5e+308]" || st.Current.Errors != 1 || !strings.Contains(st.Current.LastError, "non-finite") ||
 		strings.Contains(st.Current.LastError, "1.5e+308") {
 		t.Fatalf("big: %s %+v", st.Current.Value, st.Current)
 	}
@@ -393,9 +393,10 @@ func TestWindowNonFiniteIsAnEvaluationError(t *testing.T) {
 	if b, _ := f.stored("big", "s"); b != fmt.Sprintf("%d:1/1.5e+308/1.5e+308..1.5e+308 ", base/1000) {
 		t.Fatalf("stored %q", b)
 	}
-	// A window expression error is counted the same way; the event stays out of every window of the state.
+	// A window expression error is counted the same way; the event stays out of every window of the state and the
+	// value (which reads the payload) does not run.
 	f.event(base+30, "evt.big.a", `{"x":"text"}`)
-	if st := f.state("big"); string(st.Current.Value) != "[1,1.5e+308,1]" || st.Current.Errors != 2 || strings.Contains(st.Current.LastError, "text") {
+	if st := f.state("big"); string(st.Current.Value) != "[1,1.5e+308,1,1.5e+308]" || st.Current.Errors != 2 || strings.Contains(st.Current.LastError, "text") {
 		t.Fatalf("after a window value error: %s %+v", st.Current.Value, st.Current)
 	}
 	_ = math.MaxFloat64
@@ -407,15 +408,16 @@ func TestWindowExpressionErrorSkipsTheEventForTheState(t *testing.T) {
 	f := newWfx(t, Input{Name: "two", Filters: []string{"evt.two.>"}, Windows: []Window{
 		{Name: "a", DurationSeconds: 60},
 		{Name: "b", DurationSeconds: 60, Where: "int(payload.s) >= 0"}},
-		Set: "true", Value: "[window.a.count, window.b.count]", Initial: json.RawMessage("[0,0]")})
+		Set: "true", Value: "[window.a.count, window.b.count, payload.s]", Initial: json.RawMessage(`[0,0,""]`)})
 	f.event(base+10, "evt.two.a", `{"s":"1"}`)
-	if v := f.value("two"); v != "[1,1]" {
+	if v := f.value("two"); v != `[1,1,"1"]` {
 		t.Fatalf("first: %s", v)
 	}
-	// int() fails on "zz": window b's where errors, window a (listed first) must not count it.
+	// int() fails on "zz": window b's where errors, window a (listed first) must not count it, and the rules must not
+	// run (the value reads the payload, so a value evaluated anyway would end in "zz").
 	f.event(base+20, "evt.two.a", `{"s":"zz"}`)
 	st := f.state("two")
-	if string(st.Current.Value) != "[1,1]" || st.Current.Errors != 1 {
+	if string(st.Current.Value) != `[1,1,"1"]` || st.Current.Errors != 1 {
 		t.Fatalf("after a window where error: %s %+v", st.Current.Value, st.Current)
 	}
 	if a, _ := f.stored("two", "a"); a != fmt.Sprintf("%d:1/1 ", base/1000) {
@@ -540,5 +542,36 @@ func TestWindowDisabledStateIsFrozen(t *testing.T) {
 	}
 	if b, _ := f.stored("door", "opens"); b == "" {
 		t.Fatal("a disabled state's buckets were pruned")
+	}
+}
+
+// errCtx reports itself cancelled but never closes Done: the database reads in loadDefinitions go through and the
+// compile's own context checks stop it, as when the engine stops in the middle of a reload.
+type errCtx struct{ context.Context }
+
+func (errCtx) Err() error { return context.Canceled }
+
+// A compile stopped by the engine's context is not kept as the definition's compile error: the next load, with the
+// same definition version, compiles it.
+func TestLoadDefinitionsDoesNotCacheContextErrors(t *testing.T) {
+	f := newWfx(t, Input{Name: "a.b", Filters: []string{"evt.a.>"}, Set: "true", Value: "1"})
+	e := NewEngine(f.svc, nil, nil, EngineOptions{Now: f.clock.Now})
+	e.defs, e.vals = map[string]*stateDef{}, map[string]*val{}
+	if err := e.loadDefinitions(errCtx{context.Background()}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("load with a cancelled context: %v, want context.Canceled", err)
+	}
+	if len(e.defs) != 0 {
+		t.Fatalf("a stopped compile was kept: %d definitions", len(e.defs))
+	}
+	if err := e.loadDefinitions(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.defs) != 1 {
+		t.Fatalf("%d definitions, want 1", len(e.defs))
+	}
+	for _, d := range e.defs {
+		if d.compileErr != nil {
+			t.Fatalf("compile error after the reload: %v", d.compileErr)
+		}
 	}
 }

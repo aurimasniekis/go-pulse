@@ -30,7 +30,11 @@ test('streams: EVENTS is managed; create, inspect and delete a user stream', asy
 
   await table.getByRole('link', { name }).click()
   await expect(page.getByRole('heading', { name })).toBeVisible()
-  await expect(page.getByTestId('consumers-table')).toContainText('No consumers')
+  // A new stream has no consumer of its own. pulsed's rollup engine may be reading it at this moment with a short-lived
+  // ordered consumer (ephemeral: filter (all), deliver all), so only durable consumers are ruled out here.
+  const consumers = page.getByTestId('consumers-table')
+  await expect(consumers.getByRole('columnheader', { name: 'Name' })).toBeVisible()
+  await expect(consumers.getByRole('row').filter({ hasText: 'durable' })).toHaveCount(0)
 
   await page.getByRole('button', { name: 'Delete' }).click()
   const confirm = page.getByRole('dialog', { name: `Delete stream ${name}` })

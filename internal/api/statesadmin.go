@@ -139,7 +139,10 @@ type engineStatus interface {
 
 var errNoStates = huma.Error503ServiceUnavailable("the states service is not running")
 
-// dryGate bounds the dry runs in progress (their compile cost is the largest an unprivileged role can ask for).
+// dryGate bounds the dry runs in progress (their compile cost is the largest an unprivileged role can ask for). It is
+// global, with no per-actor fairness: one caller sending dry runs back to back can hold both slots and others get the
+// 429 until a slot frees (each run is bounded by statesDeadline, so the wait is short). Accepted for a single-operator
+// system; TODO: give each actor at most one slot if dry runs ever contend in practice.
 var dryGate = make(chan struct{}, 2)
 
 // compileState compiles a definition inside the request deadline.
@@ -263,7 +266,7 @@ func registerStateAdmin(api huma.API, d *Deps) {
 	huma.Register(api, huma.Operation{OperationID: "create-state", Method: http.MethodPost, Path: "/states", Summary: "Create a state", Tags: tags,
 		DefaultStatus: http.StatusCreated,
 		Description: "Creates a state, cleared at its initial value, and backfills it from history (unless backfill is none). " +
-			"Making it public needs recent authentication. 422 carries the compiler's message for an invalid expression or limit; 409 means the name is taken."},
+			"Creating a public state needs recent authentication. 422 carries the compiler's message for an invalid expression or limit; 409 means the name is taken."},
 		func(ctx context.Context, in *struct{ Body StateBody }) (*struct{ Body AdminState }, error) {
 			c, err := compileState(ctx, in.Body.input())
 			if err != nil {
@@ -292,7 +295,8 @@ func registerStateAdmin(api huma.API, d *Deps) {
 
 	huma.Register(api, huma.Operation{OperationID: "update-state", Method: http.MethodPut, Path: "/states/{id}", Summary: "Replace a state's definition", Tags: tags,
 		Description: "Replaces the definition if version is the stored one (412 otherwise). A change to what the value derives from re-derives it from history " +
-			"per the backfill mode. Making a state public, or changing its visibility, needs recent authentication."},
+			"per the backfill mode. Recent authentication is needed when the state is public after the edit (made public, or edited while it stays public) " +
+			"and when its visibility changes."},
 		func(ctx context.Context, in *struct {
 			ID   string `path:"id" pattern:"^[a-z0-9]{6,32}$"`
 			Body StateUpdateBody

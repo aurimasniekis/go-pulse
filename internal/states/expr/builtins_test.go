@@ -456,3 +456,61 @@ func TestReplaceBounded(t *testing.T) {
 		t.Fatalf("%s %v", got, err)
 	}
 }
+
+// TestSiteBuiltinsTable checks the operator guide's builtin table (site/operators/states.md) against the code: every
+// allowed builtin and Pulse function appears once with the right status, the replaced ones are marked changed, and
+// every disabled builtin is listed as disabled.
+func TestSiteBuiltinsTable(t *testing.T) {
+	raw, err := os.ReadFile("../../../site/operators/states.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(raw)
+	start, end := strings.Index(s, "<!-- builtins:start"), strings.Index(s, "<!-- builtins:end -->")
+	if start < 0 || end < start {
+		t.Fatal("no builtins table markers in site/operators/states.md")
+	}
+	status := map[string]string{}
+	for _, line := range strings.Split(s[start:end], "\n") {
+		cells := strings.Split(line, "|")
+		if len(cells) < 4 || !strings.Contains(cells[1], "`") {
+			continue
+		}
+		st := strings.TrimSpace(cells[2])
+		for _, f := range strings.Fields(cells[1]) {
+			name := strings.Trim(f, "`")
+			if prev, dup := status[name]; dup {
+				t.Errorf("%s listed twice (%s, %s)", name, prev, st)
+			}
+			status[name] = st
+		}
+	}
+	replaced := map[string]bool{"uniq": true, "keys": true, "values": true, "toPairs": true, "toJSON": true, "fromJSON": true,
+		"replace": true, "trim": true}
+	pulse := map[string]bool{"merge": true, "omit": true}
+	want := map[string]string{}
+	for name := range allowedBuiltins {
+		switch {
+		case pulse[name]:
+			want[name] = "Pulse"
+		case replaced[name]:
+			want[name] = "changed"
+		default:
+			want[name] = "allowed"
+		}
+	}
+	want["omit"] = "Pulse"
+	for _, name := range disabledBuiltins() {
+		want[name] = "disabled"
+	}
+	for name, w := range want {
+		if status[name] != w {
+			t.Errorf("%s: %q in the site table, want %q", name, status[name], w)
+		}
+	}
+	for name := range status {
+		if _, ok := want[name]; !ok {
+			t.Errorf("the site table lists %s, which is no builtin or Pulse function", name)
+		}
+	}
+}
