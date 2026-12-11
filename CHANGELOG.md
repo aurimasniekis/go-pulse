@@ -77,6 +77,22 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 - Docs: the dashboard guide and every screenshot in `site/public/screenshots` show the v0.2.0 interface (placeholder data),
   including the Overview, Explorer, Live tail, States and the three Settings tabs, with the keyboard shortcuts.
 
+### Fixed
+
+- Client account updates that shrink the account (for example after a revocation) are always applied, even when the
+  account is over the size limit, so the sync no longer fails on the size guard in that state.
+- The Explorer, the replay API and the dashboard no longer fail a whole page because one stored event has an unreadable
+  header block: it is listed in place as a marked placeholder (`undecodable`, with its sequence, subject and stored
+  time, and no headers or payload), and reading that one event answers a clear error (422; the MCP `get_event` answers
+  "event not found").
+- A manual webhook retry and the state change recovery check drop the read headers of a stored event before using it,
+  and are covered by tests with a publisher-set `Nats-Subject` header.
+- A `blobs` grant lets a client delete the object-store read consumers it creates, on the blobs stream only, which
+  quiets a permissions violation the TypeScript client caused.
+- A state read checks the token's grants whether or not the state exists, so a missing state and an ungranted one do the
+  same work. The public state document's `$schema` link is documented, and tests pin the ETag's visibility prefix and
+  that publishing to the reserved state and alert subjects stays denied for a broad publish grant.
+
 ## [0.1.9] - 2026-12-01
 
 ### Known limitations

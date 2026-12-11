@@ -354,7 +354,7 @@ func PublishMalformedHeaders(t testing.TB, env *Env, subject, payload string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := net.Dial("tcp", strings.TrimPrefix(env.ClientURL, "tls://"))
+	raw, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(context.Background(), "tcp", strings.TrimPrefix(env.ClientURL, "tls://"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -365,7 +365,7 @@ func PublishMalformedHeaders(t testing.TB, env *Env, subject, payload string) {
 		t.Fatalf("info: %q %v", line, err)
 	}
 	conn := tls.Client(raw, env.ClientTLS())
-	if err := conn.Handshake(); err != nil {
+	if err := conn.HandshakeContext(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	rd := bufio.NewReader(conn)

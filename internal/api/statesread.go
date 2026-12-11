@@ -122,7 +122,9 @@ func (s *stateReads) resolve(grants []natsauth.Grant, name string) (doc StateDoc
 	if s.reader != nil {
 		en, found = s.reader.Lookup(name)
 	}
-	granted := found && natsauth.Allows(grants, natsauth.ActState, name)
+	// The grant match runs whether or not the state exists, so a read does the same work either way.
+	allowed := natsauth.Allows(grants, natsauth.ActState, name)
+	granted := found && allowed
 	served := found && s.public && en.Visibility == states.Public
 	if !granted && !served {
 		return StateDoc{}, false, false
@@ -186,7 +188,8 @@ const stateReadDescription = "Without a token, only a public state is readable, 
 	"A missing state, a protected state without a matching grant and a public state on a server that does not serve public " +
 	"states all return the same 404. An invalid token gets 401. Requests without a token are rate limited per address " +
 	"(2 per second, burst 10). Responses are never cached (no-store) and carry an ETag; send If-None-Match to get 304 " +
-	"while the state is unchanged."
+	"while the state is unchanged. The 200 document carries a `$schema` link like every other JSON response; it names the " +
+	"request's host and is not a resource Pulse serves, so ignore it (the ETag does not depend on it)."
 
 func registerStateReads(api huma.API, d *Deps) {
 	s := &stateReads{d: d, reader: d.States, public: d.StatesPublic, limit: newIPLimiter(stateReadRate, stateReadBurst)}

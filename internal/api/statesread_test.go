@@ -235,6 +235,46 @@ func TestStateReadETag(t *testing.T) {
 	}
 }
 
+// The ETag carries how the document was served: a public state whose times are public reads as the same document
+// with and without a grant, and the two still have different ETags (the visibility prefix of stateETag).
+func TestStateReadETagVisibility(t *testing.T) {
+	doc := StateDoc{Name: "m.times", Active: true, Value: json.RawMessage("1"), Enabled: true}
+	if stateETag(doc, true) == stateETag(doc, false) {
+		t.Fatal("a public and a protected read of one document share an ETag")
+	}
+	again := doc
+	if stateETag(doc, true) != stateETag(again, true) {
+		t.Fatal("the ETag is not stable")
+	}
+	h := newHarness(t)
+	_, on, _ := h.stateServers(t, testEntries())
+	grant := h.token(t, `{"name":"grant","grants":[{"action":"state","subject":"m.times"}]}`)
+	url := on.URL + PublicPrefix + "/states/m.times"
+	anon, abody := do(t, "GET", url, "", map[string]string{"X-Test-IP": "203.0.113.30"})
+	granted, gbody := do(t, "GET", url, "", bearer(grant, nil))
+	if anon.StatusCode != 200 || granted.StatusCode != 200 || abody != gbody {
+		t.Fatalf("documents differ: %d %q / %d %q", anon.StatusCode, abody, granted.StatusCode, gbody)
+	}
+	if anon.Header.Get("ETag") == "" || anon.Header.Get("ETag") == granted.Header.Get("ETag") {
+		t.Fatalf("ETags %q and %q", anon.Header.Get("ETag"), granted.Header.Get("ETag"))
+	}
+	// The $schema link of a 200 document echoes the request host, like every JSON response; the ETag does not.
+	if !strings.Contains(abody, `"$schema"`) {
+		t.Fatalf("public document lost its $schema link: %s", abody)
+	}
+	req, _ := http.NewRequest(http.MethodGet, url, nil)
+	req.Host = "other.example.com"
+	req.Header.Set("X-Test-IP", "203.0.113.31")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.Header.Get("ETag") != anon.Header.Get("ETag") {
+		t.Fatalf("the ETag depends on the request host: %q vs %q", resp.Header.Get("ETag"), anon.Header.Get("ETag"))
+	}
+}
+
 // TestStateReadRateLimit: requests without Authorization pass a 2 req/s, burst 10 per-address bucket (429 with
 // Retry-After and the state headers); token reads and other addresses are not limited by it, and 429 feeds no ban.
 func TestStateReadRateLimit(t *testing.T) {
