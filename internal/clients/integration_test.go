@@ -346,6 +346,58 @@ func TestSyncAppliesShrinkOverLimit(t *testing.T) {
 	}
 }
 
+// A blobs client can delete the ephemeral consumer an object-store read leaves behind, on the blobs stream only.
+func TestBlobsClientConsumerDelete(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	appJS, err := jetstream.New(f.env.AppConn())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := streams.EnsureEvents(ctx, appJS, 256<<20, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := streams.EnsureBlobs(ctx, appJS); err != nil {
+		t.Fatal(err)
+	}
+	// A consumer on EVENTS that is not the client's own.
+	if _, err := appJS.CreateOrUpdateConsumer(ctx, streams.Events, jetstream.ConsumerConfig{Durable: "victim", AckPolicy: jetstream.AckExplicitPolicy}); err != nil {
+		t.Fatal(err)
+	}
+	c, creds, err := f.svc.Create(ctx, CreateInput{Name: "blobber", Grants: []natsauth.Grant{{Action: natsauth.ActBlobs}, {Action: natsauth.ActSubscribe, Subject: "evt.x.>"}}}, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eh, errs := errCollector()
+	nc, err := f.env.ConnectCreds(creds, eh, nats.CustomInboxPrefix(c.InboxPrefix()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	js, err := jetstream.New(nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if _, err := js.CreateConsumer(cctx, "OBJ_blobs", jetstream.ConsumerConfig{Name: "reader", FilterSubject: "$O.blobs.>", InactiveThreshold: time.Minute}); err != nil {
+		t.Fatalf("create the read consumer: %v", err)
+	}
+	if err := js.DeleteConsumer(cctx, "OBJ_blobs", "reader"); err != nil {
+		t.Fatalf("delete the read consumer: %v", err)
+	}
+	drain(errs)
+	dctx, dcancel := context.WithTimeout(ctx, time.Second)
+	defer dcancel()
+	if err := js.DeleteConsumer(dctx, streams.Events, "victim"); err == nil {
+		t.Fatal("deleted a consumer of EVENTS")
+	}
+	expectViolation(t, errs, "CONSUMER.DELETE.EVENTS.victim")
+	if _, err := appJS.Consumer(ctx, streams.Events, "victim"); err != nil {
+		t.Fatalf("the EVENTS consumer is gone: %v", err)
+	}
+}
+
 // PL-AUTH-008: rotation invalidates the previous creds and issues working new ones.
 func TestRotate(t *testing.T) {
 	f := setup(t)
