@@ -520,6 +520,29 @@ test('documentation screenshots', async ({ browser, request }) => {
     await p.getByTestId('events-table').getByRole('row').nth(3).click()
     await expect(p.getByTestId('event-pane')).toBeVisible()
   })
+  // v0.2.0 Explorer: saved views (kept in pulsed), the export menu and the replay-to-webhook dialog.
+  for (const v of [
+    { name: 'Front door, last day', query: { subject: ['evt.home.door.>'] }, preset: '24h' },
+    { name: 'Thermostat readings', query: { type: 'home.thermostat.reading.v1' } },
+    { name: 'Paid invoices', query: { subject: ['evt.hook.stripe.>'], type: 'invoice.paid' } },
+  ]) await admin(request, 'POST', '/explorer/views', v)
+  for (const scheme of ['light', 'dark'] as const) {
+    await shoot(browser, scheme, '/explorer', `explorer-views-${scheme}.png`, async (p) => {
+      await rows(p, 'events-table')
+      await p.getByRole('button', { name: 'Saved views' }).click()
+      await expect(p.getByRole('menuitem', { name: /Paid invoices/ })).toBeVisible()
+    })
+    await shoot(browser, scheme, '/explorer?subject=evt.home.door.>', `explorer-export-${scheme}.png`, async (p) => {
+      await rows(p, 'events-table')
+      await p.getByRole('button', { name: 'Export' }).click()
+      await expect(p.getByRole('menuitem', { name: 'CSV' })).toBeVisible()
+    })
+    await shoot(browser, scheme, '/explorer?subject=evt.home.door.>', `explorer-replay-${scheme}.png`, async (p) => {
+      await rows(p, 'events-table')
+      await p.getByRole('button', { name: 'Replay to webhook' }).click()
+      await expect(p.getByRole('dialog', { name: 'Replay events to a webhook' })).toBeVisible()
+    })
+  }
   await shoot(browser, 'light', '/tail', 'tail.png', async (p) => {
     await p.getByRole('button', { name: 'Start', exact: true }).click()
     await expect(p.getByTestId('tail-table').getByRole('row').nth(12)).toBeVisible({ timeout: 30_000 })

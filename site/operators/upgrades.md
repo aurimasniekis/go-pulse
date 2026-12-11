@@ -25,6 +25,25 @@ provenance. The [GitHub releases](https://github.com/aurimasniekis/go-pulse/rele
    applies SQLite migrations at start.
 5. Check `curl -fsS 127.0.0.1:9464/readyz`, the System page and the Alerts page.
 
+## Upgrading to 0.2.0
+
+- **Migrations.** pulsed applies SQLite migrations 0015 to 0018 at start: MCP OAuth (0015), MCP tool allowlists (0016),
+  Explorer views and replay jobs (0017) and state actions (0018). They only move forward, so take the backup first and
+  see [rolling back](#rolling-back).
+- **Go 1.27.5.** The image is built with Go 1.27.5; nothing to change unless you build it yourself, which then needs that
+  Go version.
+- **SDK state verification.** Python and TypeScript subscribers on `evt.pulse.state.>` (or `evt.>`) now verify state
+  change signatures and stop receiving those events until they are given state keys or opt out. Python depends on PyNaCl.
+  See the [Python](/clients/python#state-change-events) and [TypeScript](/clients/typescript#state-change-events) pages.
+- **New permission.** `webhooks.replay` (administrators) gates replaying stored events to a webhook.
+- **MCP is off** until you set `PULSE_MCP`, which needs `PULSE_PUBLIC_ADDR`; `PULSE_MCP_OAUTH` and
+  `PULSE_MCP_OAUTH_REGISTRATION` control OAuth apps. See [the MCP settings](/reference/configuration#mcp) and
+  [AI apps (MCP)](/clients/mcp#turn-it-on).
+- **Explorer API.** The Explorer responses gain fields (`scanned_seq`, and `until`, `end_time` and `to_seq` on the
+  request side). They are additive; a client that rejects unknown fields needs to allow them.
+
+What changed, with screenshots: [What's new in 0.2.0](/releases/v0.2.0).
+
 ## Rolling back
 
 Migrations only move forward. To roll back past a migration, stop pulsed, restore `pulse.db` from the backup taken

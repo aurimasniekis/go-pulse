@@ -93,6 +93,7 @@ Pulse is small on purpose: one VPS with 2 GB of RAM, one distroless image plus t
 
 ## Where to go next
 
+- Already running Pulse? See [What's new in 0.2.0](/releases/v0.2.0), with before and after screenshots.
 - New here? Read [What is Pulse?](/guide/what-is-pulse) and the [concepts](/guide/concepts).
 - Want to see it run? [Try it locally](/guide/try-locally) with Docker in a few minutes.
 - Connecting a tool? [Clients & SDKs](/clients/) for Go, Python, TypeScript, the CLI, HTTP and webhooks.
