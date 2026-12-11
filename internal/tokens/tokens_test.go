@@ -268,3 +268,35 @@ func TestTokenStateNotifyGrants(t *testing.T) {
 		t.Errorf("subscribe on _sys.state.>: %v", err)
 	}
 }
+
+// The MCP tool allowlist: every tool by default (nil), a list once set, read back by Authenticate, Get and List.
+func TestMCPTools(t *testing.T) {
+	s := svc(t)
+	ctx := context.Background()
+	tok, secret, err := s.Create(ctx, CreateInput{Name: "agent", Grants: []natsauth.Grant{{Action: natsauth.ActSubscribe, Subject: "evt.>"}}}, audit.System)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Authenticate(ctx, secret, "192.0.2.1"); got.MCPTools != nil {
+		t.Fatalf("default: %v", got.MCPTools)
+	}
+	if err := s.SetMCPTools(ctx, tok.ID, []string{"read_events", "whoami"}, audit.System); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.Authenticate(ctx, secret, "192.0.2.1")
+	if strings.Join(got.MCPTools, ",") != "read_events,whoami" {
+		t.Fatalf("after set: %v", got.MCPTools)
+	}
+	if l, _ := s.List(ctx); len(l) != 1 || len(l[0].MCPTools) != 2 {
+		t.Fatalf("list: %+v", l)
+	}
+	if err := s.SetMCPTools(ctx, tok.ID, nil, audit.System); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ := s.Get(ctx, tok.ID); g.MCPTools != nil {
+		t.Fatalf("every tool again: %v", g.MCPTools)
+	}
+	if err := s.SetMCPTools(ctx, "nope", nil, audit.System); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown: %v", err)
+	}
+}

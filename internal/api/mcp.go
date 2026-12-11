@@ -42,6 +42,7 @@ type mcpIdentity struct {
 	scope   string
 	expires time.Time
 	actor   audit.Actor
+	tools   []string // the allowlist of the app or token; nil is every tool
 }
 
 type mcpIdentityKey struct{}
@@ -57,7 +58,8 @@ const mcpInstructions = "Pulse is an event bus. Events are stored on NATS subjec
 	"values derived from events (for example car.driving). Your access is limited to the grants the operator gave you: call whoami first " +
 	"to see them. Read with search_events (time ranges, filters, newest first), get_event, read_events, list_states and read_state; " +
 	"publish_event needs a publish grant; list_streams, stream_stats, system_info, list_alerts and alert_history describe the server. " +
-	"Results are small pages: follow next to continue. Every call is written to Pulse's audit log."
+	"Results are small pages: follow next to continue. An operator may limit a connection to some of the tools: tools/list shows only those. " +
+	"Every call is written to Pulse's audit log."
 
 // mcpHandler serves MCP over streamable HTTP (stateless, JSON responses). A request needs Authorization: Bearer with
 // an HTTP token or, when OAuth is on, an app's access token.
@@ -68,6 +70,8 @@ func (d *Deps) mcpHandler() http.Handler {
 	m.addEventTools()
 	m.addSystemTools()
 	m.addResources()
+	m.addPrompts()
+	m.srv.AddReceivingMiddleware(m.filterLists)
 	stream := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return m.srv }, &sdk.StreamableHTTPOptions{
 		Stateless: true, JSONResponse: true,
 		// The endpoint takes no ambient credentials (no cookies), only a bearer token, so a DNS-rebound page gains
@@ -131,13 +135,14 @@ func (m *mcpServer) authenticate(r *http.Request) (*mcpIdentity, error) {
 			return fail(errors.Is(err, oauth.ErrUnknownToken) || !errors.Is(err, oauth.ErrInvalidToken))
 		}
 		return &mcpIdentity{via: "oauth", id: c.GrantID, name: c.ClientName, grants: c.Grants, scope: c.Scope, expires: c.ExpiresAt,
-			actor: oauth.Actor(c.GrantID, ip)}, nil
+			actor: oauth.Actor(c.GrantID, ip), tools: c.Tools}, nil
 	}
 	t, err := m.d.Tokens.Authenticate(ctx, raw, ip)
 	if err != nil {
 		return fail(true)
 	}
-	return &mcpIdentity{via: "token", id: t.ID, name: t.Name, grants: t.Grants, expires: t.ExpiresAt, actor: audit.Actor{Name: "token:" + t.Name, IP: ip}}, nil
+	return &mcpIdentity{via: "token", id: t.ID, name: t.Name, grants: t.Grants, expires: t.ExpiresAt, actor: audit.Actor{Name: "token:" + t.Name, IP: ip},
+		tools: t.MCPTools}, nil
 }
 
 // challenge answers 401 with a WWW-Authenticate header that, with OAuth on, names the protected resource metadata so an
@@ -165,8 +170,9 @@ func identityOf(req *sdk.CallToolRequest) *mcpIdentity {
 	return id
 }
 
-// addTool registers a tool behind the per-identity rate limit, the metrics and the audit log: every call writes one
-// audit record (action mcp.call, target the tool) with the identity, the subject or state it named and the outcome.
+// addTool registers a tool behind the per-identity rate limit, the identity's tool allowlist, the metrics and the audit
+// log: every call writes one audit record (action mcp.call, target the tool) with the identity, the subject or state it
+// named and the outcome. The allowlist is checked here, on every call, whether or not tools/list showed the tool.
 func addTool[In any](m *mcpServer, t *sdk.Tool, target func(In) string, run func(context.Context, *mcpIdentity, In) (any, error)) {
 	sdk.AddTool(m.srv, t, func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, any, error) {
 		id := identityOf(req)
@@ -176,9 +182,12 @@ func addTool[In any](m *mcpServer, t *sdk.Tool, target func(In) string, run func
 		var out any
 		var err error
 		outcome := "ok"
-		if !m.limit.allow(id.via + ":" + id.id) {
+		switch {
+		case !m.limit.allow(id.via + ":" + id.id):
 			outcome, err = "rate_limited", errors.New("too many tool calls; wait a moment and try again")
-		} else {
+		case !id.allows(t.Name):
+			err = errToolNotAllowed(t.Name)
+		default:
 			out, err = run(ctx, id, in)
 		}
 		result, msg := audit.OK, ""
@@ -230,6 +239,9 @@ func whoamiOf(id *mcpIdentity) map[string]any {
 	}
 	if !id.expires.IsZero() {
 		out["expires_at"] = id.expires
+	}
+	if id.tools != nil {
+		out["tools"] = id.tools
 	}
 	return out
 }

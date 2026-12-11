@@ -6,6 +6,7 @@ import { admin, unwrap, type Grant } from '@/api/client'
 import { errorMessage } from '@/features/auth/errors'
 import { AuthLayout } from '@/features/auth/AuthLayout'
 import { ConsentView } from '@/features/mcp/ConsentView'
+import type { ToolAccess } from '@/lib/mcp'
 
 interface ConnectSearch {
   req?: string
@@ -27,9 +28,9 @@ function Connect() {
     queryFn: async () => unwrap(await admin.GET('/mcp/requests', { params: { query: { req: req ?? '' } } })),
   })
   const decide = useMutation({
-    mutationFn: async (d: { approve: true; grants: Grant[] } | { approve: false }) =>
+    mutationFn: async (d: { approve: true; grants: Grant[]; tools: ToolAccess } | { approve: false }) =>
       d.approve
-        ? unwrap(await admin.POST('/mcp/requests/approve', { body: { req: req ?? '', grants: d.grants } }))
+        ? unwrap(await admin.POST('/mcp/requests/approve', { body: { req: req ?? '', grants: d.grants, tools: d.tools } }))
         : unwrap(await admin.POST('/mcp/requests/deny', { body: { req: req ?? '' } })),
     onMutate: (d) => setBusy(d.approve ? 'approve' : 'deny'),
     onSuccess: (r) => window.location.assign(r.redirect_to),
@@ -59,7 +60,7 @@ function Connect() {
           <ConsentView
             request={request.data}
             busy={busy}
-            onApprove={(grants) => decide.mutate({ approve: true, grants })}
+            onApprove={(grants, tools) => decide.mutate({ approve: true, grants, tools })}
             onDeny={() => decide.mutate({ approve: false })}
           />
         </Stack>

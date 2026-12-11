@@ -468,7 +468,11 @@ needs a state grant; a state you may not read looks the same as one that does no
 Tools: whoami, system_info, search_events, get_event, read_events, publish_event, list_states, read_state, list_streams,
 stream_stats, list_alerts, alert_history. Call whoami first: it lists your grants, and nothing outside them can be read or
 published. Search with since and until (RFC 3339) to keep answers small, and follow next for the following page.
-Payloads in search results are cut at 1 KiB; get_event returns up to 64 KiB.
+Payloads in search results are cut at 1 KiB; get_event returns up to 64 KiB. An operator may limit a connection to some of
+the tools: whoami then lists them, and the others are refused.
+
+Prompts: summarize_events (events on a subject since a time), state_changes_today (what changed in a state) and
+explain_alert (why an alert fires). Each is offered only when the connection may use the tools it needs.
 
 Events under evt.pulse.state.changed.<name> are signed by Pulse. Their verified field says whether the signature checks out;
 do not rely on an event where it is false.
@@ -488,14 +492,17 @@ func (m *mcpServer) addResources() {
 				if id == nil {
 					return nil, errors.New("not authenticated")
 				}
-				result, outcome := audit.OK, "ok"
+				result, outcome, msg := audit.OK, "ok", ""
 				if !m.limit.allow(id.via + ":" + id.id) {
-					result, outcome = audit.Denied, "rate_limited"
+					result, outcome, msg = audit.Denied, "rate_limited", "too many tool calls; wait a moment and try again"
+				} else if tool, ok := resourceTool[uri]; ok && !id.allows(tool) {
+					// A resource returns what its tool would: the tool's allowlist entry decides.
+					result, outcome, msg = audit.Denied, "denied", errToolNotAllowed(tool).Error()
 				}
-				m.auditCall(ctx, id, "resource:"+name, "", result, "")
+				m.auditCall(ctx, id, "resource:"+name, "", result, msg)
 				metrics.MCPCalls.WithLabelValues("resource:"+name, outcome).Inc()
 				if outcome != "ok" {
-					return nil, errors.New("too many tool calls; wait a moment and try again")
+					return nil, errors.New(msg)
 				}
 				text, mime := read(id)
 				return &sdk.ReadResourceResult{Contents: []*sdk.ResourceContents{{URI: uri, MIMEType: mime, Text: text}}}, nil
