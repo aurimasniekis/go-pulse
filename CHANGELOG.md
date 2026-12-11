@@ -34,9 +34,10 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 - Changes that widen access, so review them before you enable the features: the MCP server with its OAuth 2.1 flow and
   new credential types (ADR-0049, ADR-0050); `publish_event`, the first MCP tool that publishes, behind the
   `events:publish` scope and a `publish` grant; the `webhooks.replay` permission for replaying stored events to a
-  webhook (ADR-0053); and a `blobs` grant that may now delete consumers. The MCP server is off by default.
+  webhook (ADR-0053); state actions, which send state values to outbound webhooks and alert notifiers (ADR-0054);
+  and a `blobs` grant that may now delete consumers. The MCP server is off by default.
 - Hardening: corrupt or stale MCP tool allowlists fail closed, deleted MCP apps are remembered so their tokens stay
-  refused, client account updates that shrink the account are always applied, and the state-read grant check is stricter.
+  refused, client account updates that shrink the account are always applied, and the state-read grant check no longer depends on whether the state exists.
 
 ### Added
 
