@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { allowedActions, consentProblem, grantSummary, grantsToApprove, initialGrants, mcpSnippets, normalizeToolAccess, promptsFor, toolAccessOf, toolAccessProblem, toolsLabel, type MCPScope } from './mcp'
+import { allowedActions, consentProblem, grantSummary, grantsToApprove, initialGrants, mcpSnippets, normalizeToolAccess, promptsFor, toolAccessChanged, toolAccessOf, toolAccessProblem, toolsLabel, type MCPScope } from './mcp'
 
 const events: MCPScope = { scope: 'events:read', action: 'subscribe', description: 'Read stored events' }
 const states: MCPScope = { scope: 'states:read', action: 'state', description: 'Read states' }
@@ -42,6 +42,10 @@ test('a tool allowlist: absent is every tool, a list is sorted and deduplicated,
   expect(toolAccessOf(['whoami'])).toEqual({ all: false, tools: ['whoami'] })
   expect(normalizeToolAccess({ all: false, tools: ['whoami', 'read_state', 'whoami'] })).toEqual({ all: false, tools: ['read_state', 'whoami'] })
   expect(normalizeToolAccess({ all: true, tools: ['whoami'] })).toEqual({ all: true })
+  expect(toolAccessChanged(undefined, { all: true })).toBe(false)
+  expect(toolAccessChanged(['whoami', 'read_state'], { all: false, tools: ['read_state', 'whoami'] })).toBe(false)
+  expect(toolAccessChanged(undefined, { all: false, tools: ['whoami'] })).toBe(true)
+  expect(toolAccessChanged(['whoami'], { all: true })).toBe(true)
   expect(toolAccessProblem({ all: false, tools: [] })).toMatch(/at least one tool/)
   expect(toolAccessProblem({ all: true })).toBeNull()
   expect(toolsLabel(undefined, 12)).toBe('All tools')

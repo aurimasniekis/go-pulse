@@ -341,8 +341,12 @@ func (s *Service) scan(row interface{ Scan(...any) error }) (*Token, error) {
 		return nil, err
 	}
 	if tools.Valid {
-		t.MCPTools = []string{}
-		_ = json.Unmarshal([]byte(tools.String), &t.MCPTools)
+		// A stored value that is not a list (JSON null included, which would decode to nil) fails closed: no tools.
+		var list []string
+		if err := json.Unmarshal([]byte(tools.String), &list); err != nil || list == nil {
+			list = []string{}
+		}
+		t.MCPTools = list
 	}
 	_ = json.Unmarshal([]byte(g), &t.Grants)
 	_ = json.Unmarshal([]byte(c), &t.CIDRs)

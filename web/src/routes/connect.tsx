@@ -28,7 +28,7 @@ function Connect() {
     queryFn: async () => unwrap(await admin.GET('/mcp/requests', { params: { query: { req: req ?? '' } } })),
   })
   const decide = useMutation({
-    mutationFn: async (d: { approve: true; grants: Grant[]; tools: ToolAccess } | { approve: false }) =>
+    mutationFn: async (d: { approve: true; grants: Grant[]; tools?: ToolAccess } | { approve: false }) =>
       d.approve
         ? unwrap(await admin.POST('/mcp/requests/approve', { body: { req: req ?? '', grants: d.grants, tools: d.tools } }))
         : unwrap(await admin.POST('/mcp/requests/deny', { body: { req: req ?? '' } })),

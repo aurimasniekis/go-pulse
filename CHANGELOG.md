@@ -135,6 +135,9 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ### Fixed
 
+- MCP consent: approving a consent page no longer puts back a tool list that an operator narrowed after the page was opened;
+  the page sends its tools only when the operator changed them there. A stored tool list that is corrupt (a JSON `null`)
+  now allows no tools instead of every tool.
 - MCP: deleting an app no longer makes its old tokens look like guessed ones. The tokens are remembered (as hashes) until a
   day after they would have expired, so a deleted app that keeps calling gets 401 `invalid_token` without feeding the ban
   detector.

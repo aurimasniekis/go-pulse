@@ -157,13 +157,16 @@ func toolsJSON(tools []string) any {
 	return string(b)
 }
 
-// parseTools reads a stored allowlist; nil is every tool.
+// parseTools reads a stored allowlist; nil is every tool. A stored value that is not a list (JSON null included, which
+// would decode to nil) fails closed: no tools, never every tool.
 func parseTools(v sql.NullString) []string {
 	if !v.Valid {
 		return nil
 	}
-	out := []string{}
-	_ = json.Unmarshal([]byte(v.String), &out)
+	var out []string
+	if err := json.Unmarshal([]byte(v.String), &out); err != nil || out == nil {
+		return []string{}
+	}
 	return out
 }
 
