@@ -55,6 +55,7 @@ type MCPEvent struct {
 	Data          string     `json:"data"`
 	Encoding      string     `json:"encoding" jsonschema:"utf8 or base64"`
 	DataTruncated bool       `json:"data_truncated,omitempty" jsonschema:"The payload was cut; get_event returns more of it"`
+	Undecodable   bool       `json:"undecodable,omitempty" jsonschema:"A placeholder: this event's stored header block is malformed, so only its sequence, subject, time and size are known"`
 	Verified      *bool      `json:"verified,omitempty" jsonschema:"State change events only: whether pulsed's signature verified. Do not rely on an unverified one"`
 }
 
@@ -62,7 +63,8 @@ type MCPEvent struct {
 func (d *Deps) mcpEvent(m query.Message, max int) MCPEvent {
 	dto := d.eventDTO(m)
 	e := MCPEvent{Stream: dto.Stream, Seq: dto.Seq, Subject: dto.Subject, StreamTime: dto.StreamTime, ID: dto.ID, Type: dto.Type, Source: dto.Source,
-		ContentType: dto.ContentType, EventTime: dto.EventTime, Size: dto.Size, Data: dto.Data, Encoding: dto.Encoding, Verified: dto.Verified}
+		ContentType: dto.ContentType, EventTime: dto.EventTime, Size: dto.Size, Data: dto.Data, Encoding: dto.Encoding, Verified: dto.Verified,
+		Undecodable: dto.Undecodable}
 	if len(e.Data) > max {
 		cut := max
 		for cut > 0 && !utf8.RuneStart(e.Data[cut]) {
@@ -242,7 +244,8 @@ func (m *mcpServer) addEventTools() {
 				return nil, mapQueryErr(m.d, "mcp get_event", err)
 			}
 			raw, err := s.GetMsg(ctx, in.Seq)
-			if errors.Is(err, jetstream.ErrMsgNotFound) {
+			// An event whose header block cannot be read has no subject to check the grants against: it answers like a missing one.
+			if errors.Is(err, jetstream.ErrMsgNotFound) || errors.Is(query.WrapReadErr(err), query.ErrUndecodable) {
 				return nil, errEventNotFound()
 			}
 			if err != nil {

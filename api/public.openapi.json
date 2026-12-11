@@ -177,6 +177,10 @@
           "id": {
             "type": "string"
           },
+          "reason": {
+            "description": "Why the event is a placeholder (only with undecodable)",
+            "type": "string"
+          },
           "seq": {
             "format": "int64",
             "minimum": 0,
@@ -206,6 +210,10 @@
           },
           "type": {
             "type": "string"
+          },
+          "undecodable": {
+            "description": "Placeholder for an event whose stored header block is malformed: only seq, subject, stream_time and size are known; headers and data are empty",
+            "type": "boolean"
           },
           "untyped": {
             "type": "boolean"

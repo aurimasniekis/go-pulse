@@ -266,6 +266,8 @@ export interface components {
                 [key: string]: string[];
             };
             id?: string;
+            /** @description Why the event is a placeholder (only with undecodable) */
+            reason?: string;
             /** Format: int64 */
             seq: number;
             /** Format: int64 */
@@ -281,6 +283,8 @@ export interface components {
             /** @description Subject follows evt.<domain>.<entity>.<action>[.<key>] */
             subject_valid: boolean;
             type?: string;
+            /** @description Placeholder for an event whose stored header block is malformed: only seq, subject, stream_time and size are known; headers and data are empty */
+            undecodable?: boolean;
             untyped: boolean;
             /** @description Only for state change subjects (evt.pulse.state.>): whether pulsed's signature verified. Do not rely on an unverified one. */
             verified?: boolean;

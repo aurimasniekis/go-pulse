@@ -439,6 +439,9 @@ func (d *Deps) dryEvents(ctx context.Context, in StateTestInput, def states.Inpu
 	evs := make([]states.DryEvent, 0, len(res.Messages))
 	for i := len(res.Messages) - 1; i >= 0; i-- { // the query is newest first
 		m := res.Messages[i]
+		if m.Undecodable {
+			continue // no headers or payload to evaluate
+		}
 		evs = append(evs, states.DryEvent{Seq: m.Seq, Subject: m.Subject, Header: nats.Header(m.Headers), Data: m.Data, Time: m.Time})
 	}
 	return evs, "latest", res.Partial, nil

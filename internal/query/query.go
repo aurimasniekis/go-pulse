@@ -74,6 +74,10 @@ type Message struct {
 	Headers map[string][]string `json:"headers"`
 	Data    []byte              `json:"data"`
 	Size    int                 `json:"size"`
+	// Undecodable marks a placeholder for an event whose stored header block cannot be parsed, so it cannot be read
+	// through direct get. It carries the sequence, stored time and subject only (no headers or payload); Reason says why.
+	Undecodable bool   `json:"undecodable,omitempty"`
+	Reason      string `json:"reason,omitempty"`
 }
 
 // Result is a page.
@@ -483,7 +487,7 @@ func (x *run) forward(st jetstream.StreamState) (uint64, error) {
 		if err != nil {
 			return 0, err
 		}
-		n, last, err := x.drain(msgs, func() bool { return len(x.res.Messages) >= x.r.Limit })
+		n, last, cut, err := x.drain(msgs, seq, func() bool { return len(x.res.Messages) >= x.r.Limit })
 		if err != nil {
 			return 0, err
 		}
@@ -497,24 +501,35 @@ func (x *run) forward(st jetstream.StreamState) (uint64, error) {
 			}
 			return seq, nil
 		}
-		if n < batch || last >= x.ceil {
+		if (n < batch && !cut) || last >= x.ceil {
 			return 0, nil
 		}
 	}
 	return seq, nil
 }
 
-// drain consumes a GetBatch iterator, stopping early when stop() is true. It returns how many messages were read and
-// the last sequence read.
-func (x *run) drain(msgs iter.Seq2[*jetstream.RawStreamMsg, error], stop func() bool) (int, uint64, error) {
-	n := 0
-	var last uint64
+// drain consumes a GetBatch iterator that started at from, stopping early when stop() is true. It returns how many
+// messages were read and the last sequence read. cut reports that the batch ended at a message that could not be
+// decoded: that message is counted (and listed as a placeholder when it passes the filters) and the caller continues
+// after last.
+func (x *run) drain(msgs iter.Seq2[*jetstream.RawStreamMsg, error], from uint64, stop func() bool) (n int, last uint64, cut bool, err error) {
 	for m, err := range msgs {
 		if errors.Is(err, jetstreamext.ErrNoMessages) {
 			break
 		}
+		if errors.Is(err, jetstreamext.ErrInvalidResponse) {
+			seq, ok, perr := x.skipUndecodable(max(from, last+1, x.floor))
+			if perr != nil || !ok {
+				return n, last, false, err
+			}
+			if seq > x.ceil {
+				x.hitCeil = true
+				break
+			}
+			return n + 1, seq, true, nil
+		}
 		if err != nil {
-			return n, last, err
+			return n, last, false, err
 		}
 		subject, seq, t := StoredMeta(m)
 		if seq > x.ceil {
@@ -528,7 +543,86 @@ func (x *run) drain(msgs iter.Seq2[*jetstream.RawStreamMsg, error], stop func() 
 			break
 		}
 	}
-	return n, last, nil
+	return n, last, false, nil
+}
+
+// ErrUndecodable is returned when a single event cannot be read because its stored header block is malformed.
+var ErrUndecodable = errors.New("the event's stored header block is malformed, so it cannot be read")
+
+// WrapReadErr turns the error a direct get of one message gives for an unparsable header block into ErrUndecodable.
+// Other errors pass through.
+func WrapReadErr(err error) error {
+	if err != nil && (errors.Is(err, jetstreamext.ErrInvalidResponse) || strings.Contains(err.Error(), "response should have headers")) {
+		return ErrUndecodable
+	}
+	return err
+}
+
+// ReasonUndecodable is the Reason of a placeholder for an event whose stored header block cannot be parsed.
+const ReasonUndecodable = "malformed header block"
+
+// rawGet reads the first message stored at or after from that matches subject (a filter, or ">" for any) through the
+// stream's message API instead of direct get: its reply is JSON, so it works for a message whose header block the
+// NATS client cannot parse. It returns the message's sequence, stored subject and time.
+func (e *Engine) rawGet(ctx context.Context, stream string, from uint64, subject string) (uint64, string, time.Time, error) {
+	if subject == "" {
+		subject = ">"
+	}
+	req, _ := json.Marshal(map[string]any{"seq": from, "next_by_subj": subject})
+	prefix := "$JS.API."
+	if o := e.js.Options(); o.APIPrefix != "" {
+		prefix = strings.TrimSuffix(o.APIPrefix, ".") + "."
+	} else if o.Domain != "" {
+		prefix = "$JS." + o.Domain + "."
+	}
+	reply, err := e.js.Conn().RequestWithContext(ctx, prefix+"STREAM.MSG.GET."+stream, req)
+	if err != nil {
+		return 0, "", time.Time{}, err
+	}
+	var resp struct {
+		Error *struct {
+			Description string `json:"description"`
+		} `json:"error"`
+		Message *struct {
+			Subject string    `json:"subject"`
+			Seq     uint64    `json:"seq"`
+			Time    time.Time `json:"time"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal(reply.Data, &resp); err != nil {
+		return 0, "", time.Time{}, err
+	}
+	if resp.Error != nil || resp.Message == nil {
+		return 0, "", time.Time{}, errors.New("message lookup failed")
+	}
+	return resp.Message.Seq, resp.Message.Subject, resp.Message.Time, nil
+}
+
+// skipUndecodable finds the message a direct-get batch stopped at (the first one at or after from that matches the
+// request's subject filter), records it as a placeholder when it passes the filters, and returns its sequence. ok is
+// false when it cannot be found, and the original error then stands.
+func (x *run) skipUndecodable(from uint64) (seq uint64, ok bool, err error) {
+	filter := ""
+	if len(x.r.Subjects) == 1 {
+		filter = x.r.Subjects[0]
+	}
+	seq, subject, t, err := x.e.rawGet(x.ctx, x.r.Stream, from, filter)
+	if err != nil {
+		return 0, false, err
+	}
+	if seq < from || (x.r.Dir == Forward && !x.r.StartTime.IsZero() && t.Before(x.r.StartTime)) {
+		return 0, false, nil // not the message the batch stopped at
+	}
+	x.res.Scanned++
+	x.saw(seq)
+	x.res.ScannedBytes += int64(len(subject))
+	// A placeholder has no headers or payload to test, so it only stands in for events when no content filter is set.
+	r := x.r
+	if seq <= x.ceil && matchesAny(r.Subjects, subject) && r.Type == "" && len(r.Headers) == 0 && r.Contains == "" && r.JSONPath == "" {
+		x.res.Messages = append(x.res.Messages, Message{Stream: r.Stream, Seq: seq, Subject: subject, Time: t.UTC(),
+			Size: len(subject), Undecodable: true, Reason: ReasonUndecodable})
+	}
+	return seq, true, nil
 }
 
 func (x *run) forwardConsumer(st jetstream.StreamState) (uint64, error) {
@@ -601,22 +695,37 @@ func (x *run) backward(st jetstream.StreamState) (uint64, error) {
 		if len(x.r.Subjects) == 1 {
 			opts = append(opts, jetstreamext.GetBatchSubject(x.r.Subjects[0]))
 		}
-		msgs, err := jetstreamext.GetBatch(x.ctx, x.e.js, x.r.Stream, int(hi-lo+1), opts...) //nolint:gosec // hi-lo < window
-		if err != nil {
-			return 0, err
-		}
-		for m, err := range msgs {
-			if errors.Is(err, jetstreamext.ErrNoMessages) {
-				break
-			}
+		// A message that cannot be decoded ends its batch; it is listed as a placeholder and the read goes on after it.
+		read := lo - 1 // the last sequence read in this window
+		for cur := lo; cur <= hi; {
+			opts[0] = jetstreamext.GetBatchSeq(cur)
+			msgs, err := jetstreamext.GetBatch(x.ctx, x.e.js, x.r.Stream, int(hi-cur+1), opts...) //nolint:gosec // hi-cur < window
 			if err != nil {
 				return 0, err
 			}
-			subject, seq, t := StoredMeta(m)
-			if seq > hi {
-				break // a sparse subject filter can jump past the window
+			cur = hi + 1
+			for m, err := range msgs {
+				if errors.Is(err, jetstreamext.ErrNoMessages) {
+					break
+				}
+				if errors.Is(err, jetstreamext.ErrInvalidResponse) {
+					seq, ok, perr := x.skipUndecodable(max(lo, read+1))
+					if perr != nil || !ok || seq > hi {
+						return 0, err
+					}
+					cur = seq + 1
+					break
+				}
+				if err != nil {
+					return 0, err
+				}
+				subject, seq, t := StoredMeta(m)
+				if seq > hi {
+					break // a sparse subject filter can jump past the window
+				}
+				read = seq
+				x.consider(x.r.Stream, seq, subject, t, m.Header, m.Data)
 			}
-			x.consider(x.r.Stream, seq, subject, t, m.Header, m.Data)
 		}
 		page = x.res.Messages
 		x.res.Messages = saved
