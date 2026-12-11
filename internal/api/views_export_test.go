@@ -3,8 +3,10 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -265,4 +267,100 @@ func TestReplayAPIAdminOnlyAndAudited(t *testing.T) {
 	if es, _ := audit.List(context.Background(), h.db, audit.Filter{Action: "hook_out.replay.end", Limit: 5}); len(es) != 1 {
 		t.Fatalf("end audit %+v", es)
 	}
+}
+
+// lowerExportCaps sets the export caps for one test.
+func lowerExportCaps(t *testing.T, scanned int, bytes int64, maxTime time.Duration, page int) {
+	t.Helper()
+	os, ob, ot, op := ExportMaxScanned, ExportMaxBytes, ExportMaxTime, exportPage
+	ExportMaxScanned, ExportMaxBytes, ExportMaxTime, exportPage = scanned, bytes, maxTime, page
+	t.Cleanup(func() { ExportMaxScanned, ExportMaxBytes, ExportMaxTime, exportPage = os, ob, ot, op })
+}
+
+func TestExportScannedBytesAndTimeCaps(t *testing.T) {
+	h := newHarness(t)
+	base := h.admin.URL + AdminPrefix + "/events/export?subject=evt.cap.%3E&dir=forward"
+	for i := range 6 {
+		h.publishTyped(t, "evt.cap.thing.made", "", "payload"+strconv.Itoa(i), nil)
+	}
+	reasonOf := func(format string) (string, int) {
+		_, out := do(t, "GET", base+"&format="+format, "", nil)
+		lines := strings.Split(strings.TrimSpace(out), "\n")
+		last := lines[len(lines)-1]
+		if format == "csv" {
+			rest, ok := strings.CutPrefix(last, "# truncated: reason=")
+			if !ok {
+				return "", len(lines)
+			}
+			return strings.Fields(rest)[0], len(lines)
+		}
+		var m struct {
+			Meta struct {
+				Reason string `json:"reason"`
+			} `json:"_pulse_export"`
+		}
+		_ = json.Unmarshal([]byte(last), &m)
+		return m.Meta.Reason, len(lines)
+	}
+
+	lowerExportCaps(t, 2, 1<<30, time.Minute, 2) // two messages scanned: stops after the first page
+	if r, n := reasonOf("ndjson"); r != "scanned" || n != 3 {
+		t.Fatalf("scanned cap: %q, %d lines", r, n)
+	}
+	lowerExportCaps(t, 1_000_000, 1<<30, time.Nanosecond, 2)
+	if r, n := reasonOf("ndjson"); r != "time" || n != 3 {
+		t.Fatalf("time cap: %q, %d lines", r, n)
+	}
+	// The byte cap is checked per event, in the page: one event, then the marker.
+	lowerExportCaps(t, 1_000_000, 1, time.Minute, 100)
+	if r, n := reasonOf("ndjson"); r != "bytes" || n != 2 {
+		t.Fatalf("bytes cap: %q, %d lines", r, n)
+	}
+	if r, n := reasonOf("csv"); r != "bytes" || n != 3 { // header, one row, marker
+		t.Fatalf("csv bytes cap: %q, %d lines", r, n)
+	}
+}
+
+func TestExportStalledReaderFreesItsSlot(t *testing.T) {
+	h := newHarness(t)
+	chunk := strings.Repeat("x", 200<<10)
+	for range 60 { // about 12 MB: more than the socket buffers hold
+		h.publishTyped(t, "evt.stall.thing.made", "", chunk, nil)
+	}
+	old := exportWriteTimeout
+	exportWriteTimeout = 300 * time.Millisecond
+	defer func() { exportWriteTimeout = old }()
+
+	// The client's socket keeps a tiny receive buffer, and the test never reads the body.
+	prev := http.DefaultTransport
+	tr := prev.(*http.Transport).Clone()
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+		if tc, ok := c.(*net.TCPConn); ok {
+			_ = tc.SetReadBuffer(4096)
+		}
+		return c, err
+	}
+	http.DefaultTransport = tr
+	defer func() { http.DefaultTransport = prev; tr.CloseIdleConnections() }()
+	req, _ := http.NewRequestWithContext(context.Background(), "GET", h.admin.URL+AdminPrefix+"/events/export?subject=evt.stall.%3E&dir=forward", nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	// Read nothing. The export takes a slot, blocks on the full socket, and must give the slot back.
+	deadline := time.Now().Add(15 * time.Second)
+	sawSlot := false
+	for time.Now().Before(deadline) {
+		n := len(exportSlots)
+		if n > 0 {
+			sawSlot = true
+		}
+		if n == 0 && sawSlot {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("slot still held after the reader stalled (seen=%v)", sawSlot)
 }

@@ -1007,7 +1007,9 @@ line (NDJSON) or `# truncated: reason=… exported=… last_seq=… max=…` lin
 dashboard reads it and says why it stopped and where to continue (`last_seq`, with `start_seq` in the scan
 direction). CSV (`seq, stream_time, subject, type, id, source, content_type, size, encoding, data`) prefixes cells that
 start with `= + - @` or a control character with a quote, so a spreadsheet does not run payload text as a formula.
-Every export is audited as `events.export` (target: stream; format, events, scanned messages, bytes, whether and why
+Every write to the client has a deadline (15 s, never past the time cap plus one write timeout), so a client that stops
+reading is dropped after a failed write, ends the export with reason `write`, and gives its slot back. The byte cap is
+checked after every event, not every page. Every export is audited as `events.export` (target: stream; format, events, scanned messages, bytes, whether and why
 it stopped, and which filters were set, with payload filters reduced to a flag).
 
 Rejected: an unbounded export (a stream can hold terabytes and a client can stall the engine), a cursor in the marker

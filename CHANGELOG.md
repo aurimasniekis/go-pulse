@@ -13,7 +13,8 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 - Explorer export streams from the server (`GET /events/export`, NDJSON or CSV) for the applied filters instead of the loaded rows,
   within the Explorer's read budgets and hard caps (10,000 events by default, at most 50,000; 1,000,000 scanned messages, 64 MiB,
   60 s). A stopped export ends with a marker line and the dashboard says why and where to continue. CSV cells that could run as
-  spreadsheet formulas are quoted. Every export is audited (`events.export`).
+  spreadsheet formulas are quoted. A client that stops reading is dropped by a per-write deadline and frees its export slot. Every export is audited
+  (`events.export`).
 - Replay stored events to an outbound webhook (`POST /hooks/outbound/{id}/replays`; Webhooks page and Explorer, administrators
   only through the new `webhooks.replay` permission): filters and time range, oldest first, through the normal delivery path
   (signature, SSRF guard, delivery log), marked with `Pulse-Replay` headers and a `replay_job` in the log, capped (10,000

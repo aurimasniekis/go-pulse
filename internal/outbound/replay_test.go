@@ -2,6 +2,7 @@ package outbound
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"net/http"
 	"strconv"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/aurimasniekis/go-pulse/internal/audit"
+	"github.com/aurimasniekis/go-pulse/internal/store"
 )
 
 func (f *fx) waitJob(t *testing.T, id string, states ...string) *ReplayJob {
@@ -186,5 +188,78 @@ func TestReplayStopsAfterConsecutiveFailures(t *testing.T) {
 	}
 	if dead != ReplayMaxFailures {
 		t.Fatalf("%d dead letters in the log", dead)
+	}
+}
+
+func TestReplayLimitsConcurrencyTimeAndRestart(t *testing.T) {
+	f := setup(t, []string{"127.0.0.0/8"})
+	ctx := context.Background()
+	_, srv := newSink(func(int) int { return http.StatusOK })
+	defer srv.Close()
+	var ids []string
+	for i := range ReplayMaxConcurrent + 1 {
+		f.pub(t, "evt.rl"+strconv.Itoa(i)+".a.b", "1")
+		f.pub(t, "evt.rl"+strconv.Itoa(i)+".a.b", "2")
+		h, _, err := f.svc.Create(ctx, Input{Name: "rl" + strconv.Itoa(i), Filter: "evt.rl" + strconv.Itoa(i) + ".>", URL: srv.URL}, audit.System)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, h.ID)
+	}
+	var jobs []string
+	for _, id := range ids[:ReplayMaxConcurrent] {
+		j, err := f.svc.StartReplay(ctx, id, ReplayInput{Rate: 1}, audit.System)
+		if err != nil {
+			t.Fatal(err)
+		}
+		jobs = append(jobs, j.ID)
+	}
+	if _, err := f.svc.StartReplay(ctx, ids[ReplayMaxConcurrent], ReplayInput{Rate: 1}, audit.System); !errors.Is(err, ErrConflict) {
+		t.Fatalf("a job beyond the global limit: %v", err)
+	}
+	for _, id := range jobs {
+		if _, err := f.svc.CancelReplay(ctx, id, audit.System); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The cancel is audited against the hook, with the job in the details.
+	es, err := audit.List(ctx, f.db, audit.Filter{Action: "hook_out.replay.cancel", Limit: 10})
+	if err != nil || len(es) != ReplayMaxConcurrent {
+		t.Fatalf("cancel audit: %v %v", err, es)
+	}
+	for _, e := range es {
+		if e.Target != ids[0] && e.Target != ids[1] || e.Details["job"] == nil {
+			t.Fatalf("cancel audit entry %+v", e)
+		}
+	}
+
+	// The duration cap is checked per event: the second event is not sent after it.
+	old := ReplayMaxDuration
+	ReplayMaxDuration = 100 * time.Millisecond
+	defer func() { ReplayMaxDuration = old }()
+	job, err := f.svc.StartReplay(ctx, ids[0], ReplayInput{Rate: 1}, audit.System)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := f.waitJob(t, job.ID, ReplayCompleted, ReplayFailed)
+	if j.State != ReplayCompleted || j.Reason != "time" || j.Sent != 1 {
+		t.Fatalf("time cap: %+v", j)
+	}
+
+	// A restart marks the jobs it interrupted as failed.
+	now := store.Ms(time.Now())
+	if err := f.db.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO replay_jobs(id, hook_id, state, filter, max_events, rate, created_by, created_at, updated_at)
+			VALUES ('interrupted1', ?, 'running', '{}', 10, 1, 'tester', ?, ?)`, ids[0], now, now)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.failInterruptedReplays(ctx); err != nil {
+		t.Fatal(err)
+	}
+	j, err = f.svc.ReplayJob(ctx, "interrupted1")
+	if err != nil || j.State != ReplayFailed || j.Error != "interrupted by a restart" || j.FinishedAt == nil {
+		t.Fatalf("interrupted job: %+v %v", j, err)
 	}
 }

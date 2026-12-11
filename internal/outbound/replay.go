@@ -28,10 +28,6 @@ const (
 	// ReplayDefaultRate and ReplayMaxRate are events per second.
 	ReplayDefaultRate = 10
 	ReplayMaxRate     = 50
-	// ReplayMaxScanned bounds the stored messages one job reads while looking for matches.
-	ReplayMaxScanned = 1_000_000
-	// ReplayMaxDuration bounds how long one job runs.
-	ReplayMaxDuration = time.Hour
 	// ReplayAttempts is the delivery attempts per event, waiting the hook's first backoff delays between them.
 	ReplayAttempts = 3
 	// ReplayMaxFailures ends a job after this many events in a row that no attempt delivered.
@@ -40,6 +36,14 @@ const (
 	ReplayMaxConcurrent = 2
 	replayPage          = 100
 	replayFlushEvery    = 500 * time.Millisecond
+)
+
+// The caps are variables only so tests can lower them.
+var (
+	// ReplayMaxScanned bounds the stored messages one job reads while looking for matches.
+	ReplayMaxScanned int64 = 1_000_000
+	// ReplayMaxDuration bounds how long one job runs; it is checked before every event.
+	ReplayMaxDuration = time.Hour
 )
 
 // Replay job states.
@@ -245,7 +249,7 @@ func (s *Service) CancelReplay(ctx context.Context, jobID string, actor audit.Ac
 	case <-time.After(15 * time.Second):
 	case <-ctx.Done():
 	}
-	_ = audit.Write(ctx, s.db, actor, "hook_out.replay.cancel", jobID, audit.OK, map[string]any{"hook": run.hookID})
+	_ = audit.Write(ctx, s.db, actor, "hook_out.replay.cancel", run.hookID, audit.OK, map[string]any{"job": jobID})
 	return s.ReplayJob(ctx, jobID)
 }
 
@@ -393,6 +397,10 @@ func (s *Service) runReplay(ctx context.Context, run *replayRun, j ReplayJob, re
 			if ctx.Err() != nil {
 				break
 			}
+			if time.Since(started) >= ReplayMaxDuration {
+				finish(ReplayCompleted, "time", "")
+				return
+			}
 			if m.Undecodable || !query.SubjectMatches(hookFilter, m.Subject) {
 				j.Skipped++
 				continue
@@ -408,6 +416,10 @@ func (s *Service) runReplay(ctx context.Context, run *replayRun, j ReplayJob, re
 			}
 			if d := time.Until(next); d > 0 && !sleepCtx(ctx, d) {
 				break
+			}
+			if time.Since(started) >= ReplayMaxDuration {
+				finish(ReplayCompleted, "time", "")
+				return
 			}
 			next = time.Now().Add(interval)
 			// Reload per event so URL, header and secret changes apply, and a paused or deleted hook ends the job.

@@ -6,6 +6,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -20,15 +21,21 @@ import (
 const (
 	ExportDefaultEvents = 10_000
 	ExportMaxEvents     = 50_000
+	// ExportMaxConcurrent is how many exports run at once; more answer 429.
+	ExportMaxConcurrent = 2
+)
+
+// The caps and the page size are variables only so tests can lower them.
+var (
 	// ExportMaxScanned bounds the stored messages one export reads while looking for matches.
 	ExportMaxScanned = 1_000_000
 	// ExportMaxBytes bounds the response body.
-	ExportMaxBytes = 64 << 20
+	ExportMaxBytes int64 = 64 << 20
 	// ExportMaxTime bounds how long one export streams.
 	ExportMaxTime = 60 * time.Second
-	exportPage    = 100
-	// ExportMaxConcurrent is how many exports run at once; more answer 429.
-	ExportMaxConcurrent = 2
+	// exportWriteTimeout is how long one write to the client may block: a client that stops reading is dropped, which frees its slot.
+	exportWriteTimeout = 15 * time.Second
+	exportPage         = 100
 )
 
 var exportSlots = make(chan struct{}, ExportMaxConcurrent)
@@ -78,6 +85,28 @@ func (c *countWriter) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// deadlineWriter bounds every write to the client: a reader that stalls ends the export instead of holding its slot. The deadline is
+// extended per write but never past the export's overall time cap plus one write timeout.
+type deadlineWriter struct {
+	w       io.Writer
+	rc      *http.ResponseController
+	started time.Time
+}
+
+func (d *deadlineWriter) Write(p []byte) (int, error) {
+	if d.rc != nil {
+		_ = d.rc.SetWriteDeadline(minTime(time.Now().Add(exportWriteTimeout), d.started.Add(ExportMaxTime+exportWriteTimeout)))
+	}
+	return d.w.Write(p)
+}
+
+func minTime(a, b time.Time) time.Time {
+	if b.Before(a) {
+		return b
+	}
+	return a
+}
+
 func registerExport(api huma.API, d *Deps) {
 	huma.Register(api, huma.Operation{OperationID: "export-events", Method: http.MethodGet, Path: "/events/export", Summary: "Export events as NDJSON or CSV",
 		Description: "Streams the events the Explorer filters select, oldest or newest first as asked, within the Explorer's scan budgets. Never unbounded: it stops " +
@@ -122,12 +151,17 @@ func registerExport(api huma.API, d *Deps) {
 			return &huma.StreamResponse{Body: func(hc huma.Context) {
 				defer release()
 				exported, scanned, lastSeq, reason := 0, 0, uint64(0), ""
-				cw := &countWriter{w: bufio.NewWriterSize(hc.BodyWriter(), 32<<10)}
-				flush := func() {
-					_ = cw.w.Flush()
-					if f, ok := hc.BodyWriter().(http.Flusher); ok {
+				dw := &deadlineWriter{w: hc.BodyWriter(), started: started}
+				if rw, ok := hc.BodyWriter().(http.ResponseWriter); ok {
+					dw.rc = http.NewResponseController(rw)
+				}
+				cw := &countWriter{w: bufio.NewWriterSize(dw, 32<<10)}
+				flush := func() error {
+					err := cw.w.Flush()
+					if f, ok := hc.BodyWriter().(http.Flusher); ok && err == nil {
 						f.Flush()
 					}
+					return err
 				}
 				defer func() {
 					details := map[string]any{"format": in.Format, "exported": exported, "scanned": scanned, "bytes": cw.n, "truncated": reason != "",
@@ -149,9 +183,10 @@ func registerExport(api huma.API, d *Deps) {
 				}
 				enc := json.NewEncoder(cw)
 				page := first
+			pages:
 				for {
 					scanned += page.Scanned
-					for _, m := range page.Messages {
+					for i, m := range page.Messages {
 						dto := d.eventDTO(m)
 						if cwr != nil {
 							_ = cwr.Write(csvRow(dto))
@@ -160,11 +195,22 @@ func registerExport(api huma.API, d *Deps) {
 						}
 						exported++
 						lastSeq = m.Seq
+						if cwr != nil {
+							cwr.Flush() // so the byte count below sees the row
+						}
+						// The byte cap is checked per event, not per page: a page of large events must not run far past it.
+						if cw.n >= ExportMaxBytes && (i < len(page.Messages)-1 || page.Next != "") {
+							reason = "bytes"
+							break pages
+						}
 					}
 					if cwr != nil {
 						cwr.Flush()
 					}
-					flush()
+					if err := flush(); err != nil {
+						reason = "write" // the client stopped reading or went away
+						return
+					}
 					switch {
 					case ctx.Err() != nil:
 						return // the client went away
@@ -180,14 +226,14 @@ func registerExport(api huma.API, d *Deps) {
 						reason = "time"
 					}
 					if reason != "" {
-						break
+						break pages
 					}
 					req.Cursor = page.Next
 					req.Limit = min(exportPage, in.Max-exported)
 					var err error
 					if page, err = d.Query.Run(ctx, req); err != nil {
 						reason = "error"
-						break
+						break pages
 					}
 				}
 				meta := map[string]any{"truncated": true, "reason": reason, "exported": exported, "last_seq": lastSeq, "max": in.Max}
@@ -197,7 +243,7 @@ func registerExport(api huma.API, d *Deps) {
 				} else {
 					_ = enc.Encode(map[string]any{"_pulse_export": meta})
 				}
-				flush()
+				_ = flush()
 			}}, nil
 		})
 }
