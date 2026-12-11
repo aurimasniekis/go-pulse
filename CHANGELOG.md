@@ -5,6 +5,30 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-11
+
+### Known limitations
+
+- No external review: nobody other than the author has reviewed the code, the key handling or the backup format.
+- The reference deployment is not yet verified on a real VM behind Cloudflare (firewall, ban enforcement, IPv6 client
+  addresses and host roles were tested in containers only).
+- The sizing spike (about 10 GB of events, 5,000 subjects) has not been run, so the memory budget and the
+  subject-cardinality guideline are provisional.
+- Webhook verifiers are tested against documented vectors, not live GitHub or Stripe deliveries; single sign-on is
+  tested against an in-process identity provider, not a live one such as Keycloak or Entra ID.
+- The MCP server is tested against in-process clients, not live Claude or ChatGPT connections, and state actions are
+  not verified against live Telegram or Discord notifiers.
+- A `subscribe` grant can pull from another client's consumer on the same stream if it knows the consumer's name.
+- `EVENTS` cannot be shrunk from Pulse: a lower `PULSE_EVENTS_MAX_BYTES` is ignored with a warning.
+- Exactly-once delivery beyond JetStream's two-minute de-duplication window is not provided, and shared-secret webhooks
+  have no replay protection.
+- No visual regression tests for the dashboard; browser tests run in Chromium only.
+- States are read from `EVENTS` only (one ordered consumer, no user streams), a state cannot read another state's
+  value, and a decay tick does not re-run `set` or `clear`. The SSE watch, a NATS read path with SDK helpers and `pulse
+  state get` in the CLI are not in this release.
+- The prod-profile refusals do not yet cover every unsafe combination, and the refusal to put the database on a network filesystem is implemented but untested.
+- The Terraform provider's `pulse_state_action` resource and MCP tool allowlists arrive with the provider's own release.
+
 ### Added
 
 - `pulse sub --until <time|duration>`: stop the subscription (exit 0) once events pass that stored time, inclusive, for replay
@@ -525,7 +549,8 @@ clients, webhooks, bans, alerts and backups. The image is `docker.io/aurimasniek
   throttled, audited and, on the public listener, count toward bans (`dashboard` source).
 - Outbound webhook delivery errors never include the destination URL, which can carry a secret.
 
-[Unreleased]: https://github.com/aurimasniekis/go-pulse/compare/v0.1.9...HEAD
+[Unreleased]: https://github.com/aurimasniekis/go-pulse/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/aurimasniekis/go-pulse/compare/v0.1.9...v0.2.0
 [0.1.9]: https://github.com/aurimasniekis/go-pulse/compare/v0.1.8...v0.1.9
 [0.1.8]: https://github.com/aurimasniekis/go-pulse/compare/v0.1.7...v0.1.8
 [0.1.7]: https://github.com/aurimasniekis/go-pulse/compare/v0.1.6...v0.1.7

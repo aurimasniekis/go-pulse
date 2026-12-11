@@ -83,6 +83,12 @@ under a name in your account, so they follow you across browsers; open, rename o
 same menu. Administrators also get **Replay to webhook**, which re-sends the events matching the current filters to an outbound
 webhook (see [Webhooks](#webhooks)).
 
+<Shot name="explorer-views" themed alt="The Explorer's Saved views menu listing three views with rename and delete buttons" caption="Views: saved filters, kept in pulsed" />
+
+<Shot name="explorer-export" themed alt="The Explorer's Export menu with NDJSON and CSV" caption="Export the whole range" />
+
+<Shot name="explorer-replay" themed alt="The Replay events to a webhook dialog with the webhook, filters, time range, event cap and rate" caption="Replay to webhook" />
+
 Click a row (or focus the table and use the arrow keys and Enter) to dock the event beside the table: envelope, headers, payload
 as JSON, text or hex, previous and next, **Copy** (a curl command with a `$PULSE_TOKEN` placeholder, the event as JSON, the
 payload, the replay command or a link) and a filter button next to the subject, type and headers. `j` and `k` step, `Esc`

@@ -42,6 +42,48 @@ html:not(.dark) .pl-shot .pl-dark {
   display: none;
 }
 
+.pl-compare {
+  margin: 20px 0;
+}
+
+.pl-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: 12px 20px;
+}
+
+.pl-compare-side img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--pl-shot-border);
+  border-radius: 8px;
+  box-shadow: 0 6px 24px rgba(15, 23, 42, 0.08);
+}
+
+.pl-compare-label {
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--vp-c-text-2);
+}
+
+.pl-compare-new {
+  color: var(--vp-c-brand-1);
+}
+
+.pl-compare figcaption {
+  margin-top: 8px;
+  font-size: 14px;
+  color: var(--vp-c-text-2);
+  text-align: center;
+}
+
+.dark .pl-compare .pl-light,
+html:not(.dark) .pl-compare .pl-dark {
+  display: none;
+}
+
 .pl-gallery {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));

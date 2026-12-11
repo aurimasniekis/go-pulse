@@ -23,6 +23,7 @@ export default defineConfig({
     logo: '/logo.svg',
     nav: [
       { text: 'Get started', link: '/guide/what-is-pulse' },
+      { text: "What's new", link: '/releases/v0.2.0' },
       { text: 'Clients & SDKs', link: '/clients/' },
       { text: 'Operators', link: '/operators/' },
       { text: 'Security', link: '/security/' },
@@ -74,6 +75,10 @@ export default defineConfig({
       {
         text: 'Security',
         items: [{ text: 'Security model', link: '/security/' }],
+      },
+      {
+        text: 'Releases',
+        items: [{ text: "What's new in 0.2.0", link: '/releases/v0.2.0' }],
       },
       {
         text: 'Help',
