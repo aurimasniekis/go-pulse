@@ -129,13 +129,60 @@ func UnverifiedStateChanges() SubOption { return func(o *subOptions) { o.state.o
 // Subscription is a running subscription.
 type Subscription struct {
 	cc       jetstream.ConsumeContext
+	cons     jetstream.Consumer
 	consumer string
 	cancel   context.CancelFunc
 	once     sync.Once
+
+	durable bool
+
+	mu       sync.Mutex // guards the two fields below
+	doneName string     // server-side consumer of the last message the callback finished with
+	doneSeq  uint64     // its consumer sequence
 }
 
 // Consumer is the JetStream consumer name.
 func (s *Subscription) Consumer() string { return s.consumer }
+
+// Pending asks the server how far the subscription is and returns how many matching events it has not finished
+// with: those the server still has to deliver, plus those the server delivered that the subscription has not yet
+// handled (the handler has not returned) or dropped (a state change event that failed verification counts as
+// finished once it is dropped). It counts consumer sequences, not stream sequences, so events of other subjects and a
+// start position past the end never hold it up. 0 means every matching event stored when the server answered has
+// been handled or dropped. For a durable subscription the delivered part is the server's count of unacknowledged
+// deliveries (a nak'd event stays pending until it is redelivered and acked or termed).
+func (s *Subscription) Pending(ctx context.Context) (uint64, error) {
+	info, err := s.cons.Info(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if s.durable {
+		pending := info.NumPending
+		if n := info.NumAckPending; n > 0 {
+			pending += uint64(n)
+		}
+		return pending, nil
+	}
+	s.mu.Lock()
+	name, seq := s.doneName, s.doneSeq
+	s.mu.Unlock()
+	inFlight := info.Delivered.Consumer
+	if name == info.Name { // an ordered consumer that was recreated counts its sequences from 1 again
+		inFlight -= min(seq, inFlight)
+	}
+	return info.NumPending + inFlight, nil
+}
+
+// finished records that the callback is done with m (handled or dropped) for Pending.
+func (s *Subscription) finished(m jetstream.Msg) {
+	md, err := m.Metadata()
+	if err != nil {
+		return
+	}
+	s.mu.Lock()
+	s.doneName, s.doneSeq = md.Consumer, md.Sequence.Consumer
+	s.mu.Unlock()
+}
 
 // Stop stops delivery immediately. Durable consumers keep their position on the server. An event delivered while
 // Stop is in progress is never acked, so the server redelivers it only after AckWait; use Drain for a graceful stop.
@@ -175,7 +222,7 @@ func (s *Subscription) Closed() <-chan struct{} { return s.cc.Closed() }
 func toEvent(m jetstream.Msg) Event {
 	e := envelope.Decode(m.Subject(), m.Headers(), m.Data())
 	if md, err := m.Metadata(); err == nil {
-		e.Stream, e.Sequence, e.StreamTime = md.Stream, md.Sequence.Stream, md.Timestamp
+		e.Stream, e.Sequence, e.StreamTime, e.Pending = md.Stream, md.Sequence.Stream, md.Timestamp, md.NumPending
 	}
 	return e
 }
@@ -246,7 +293,9 @@ func (c *Client) Subscribe(ctx context.Context, filter string, h Handler, opts .
 	sv := &o.state
 	sv.maxDeliver = cons.CachedInfo().Config.MaxDeliver // the bound durable's real config, not the options
 	sv.prefetch(subCtx)
+	sub := &Subscription{cons: cons, consumer: cons.CachedInfo().Name, cancel: cancel, durable: durable}
 	cc, err := cons.Consume(func(m jetstream.Msg) {
+		defer sub.finished(m)
 		e := toEvent(m)
 		// Verified on the message itself (its subject and headers), not on the decoded envelope.
 		act, verr := sv.check(subCtx, m.Subject(), m.Headers(), m.Data())
@@ -297,7 +346,8 @@ func (c *Client) Subscribe(ctx context.Context, filter string, h Handler, opts .
 		cancel()
 		return nil, err
 	}
-	return &Subscription{cc: cc, consumer: cons.CachedInfo().Name, cancel: cancel}, nil
+	sub.cc = cc
+	return sub, nil
 }
 
 // redeliveryUnit is the first redelivery delay; a variable only so tests can shorten the whole schedule.
