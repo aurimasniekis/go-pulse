@@ -124,6 +124,7 @@ func (l *lockedBuf) String() string { l.mu.Lock(); defer l.mu.Unlock(); return l
 // A feed that is down at startup logs no WARN; once it has answered, a later outage does.
 func TestStartupFailureIsNotWarned(t *testing.T) {
 	var down atomic.Bool
+	var answered atomic.Bool
 	down.Store(true)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if down.Load() {
@@ -132,6 +133,7 @@ func TestStartupFailureIsNotWarned(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond) // stand in for the long poll
 		_, _ = w.Write([]byte(`{"generation":1,"bans":[]}`))
+		answered.Store(true)
 	}))
 	defer srv.Close()
 	buf := &lockedBuf{}
@@ -157,9 +159,56 @@ func TestStartupFailureIsNotWarned(t *testing.T) {
 		t.Fatalf("WARN at startup:\n%s", buf.String())
 	}
 	down.Store(false)
-	time.Sleep(1500 * time.Millisecond) // first retry (1 s backoff) succeeds
+	// The retry after the 1 s backoff gets an answer: wait for that, not for a fixed time.
+	for range 100 {
+		if answered.Load() {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !answered.Load() {
+		t.Fatalf("retry never reached the feed; log:\n%s", buf.String())
+	}
 	down.Store(true)
 	waitFor("level=WARN")
+}
+
+// Still failing StartupGrace after the start, with no fetch ever answered, is a real outage and logs WARN. The clock is
+// fake: the second attempt happens after the grace period, so the test does not have to wait for it.
+func TestStartupFailureWarnsAfterGrace(t *testing.T) {
+	epoch := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	var offset atomic.Int64 // nanoseconds since epoch
+	now := func() time.Time { return epoch.Add(time.Duration(offset.Load())) }
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if attempts.Add(1) == 2 {
+			offset.Store(int64(StartupGrace + time.Second))
+		}
+		http.Error(w, "down", http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	buf := &lockedBuf{}
+	a := &Agent{URL: srv.URL, Token: "tok", Now: now,
+		Backend: &fakeBackend{set: map[netip.Prefix]time.Time{}, ch: make(chan struct{}, 10)},
+		Log:     slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug}))}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = a.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	for range 100 {
+		if strings.Contains(buf.String(), "level=WARN") {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "waiting for pulsed ban feed") {
+		t.Fatalf("first failure not logged at INFO:\n%s", out)
+	}
+	if !strings.Contains(out, "level=WARN") {
+		t.Fatalf("no WARN %s after start without a successful fetch (attempts %d):\n%s", StartupGrace, attempts.Load(), out)
+	}
 }
 
 func TestAgentFollowsFeed(t *testing.T) {
