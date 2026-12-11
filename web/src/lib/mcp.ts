@@ -52,7 +52,7 @@ export function mcpSnippets(url: string): Record<string, string> {
   }
 }
 
-/** An allowlist as the dashboard edits it: every tool, or only the named ones (ADR-0052). The server checks the names. */
+/** An allowlist as the dashboard edits it: every tool, or only the named ones (ADR-0055). The server checks the names. */
 export type ToolAccess = Schemas['ToolAccess']
 export type MCPToolInfo = Schemas['MCPToolInfo']
 export type MCPPromptInfo = Schemas['MCPPromptInfo']

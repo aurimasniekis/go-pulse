@@ -980,7 +980,7 @@ Test: `TestBackfillHandOverRederivedValueAtEngineTime` moves the test clock 25 s
 the old behaviour fails on every run (revision 2 or `[10,true]`); `TestBackfillEnableRebuildsWindows` asserts
 `[n,false]` at once again.
 
-### ADR-0052 — MCP tool allowlists per app and token, prompts, and tombstones for a deleted app's tokens
+### ADR-0055 — MCP tool allowlists per app and token, prompts, and tombstones for a deleted app's tokens
 
 Status: accepted (operator request for v0.2.0, 2026-12-11; the follow-ups deferred by ADR-0049 and ADR-0050).
 **Security-relevant change (strengthening)**: an operator can narrow what an MCP identity may do, and a deleted app's

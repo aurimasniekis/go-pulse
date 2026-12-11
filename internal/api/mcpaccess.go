@@ -18,7 +18,7 @@ import (
 	"github.com/aurimasniekis/go-pulse/pkg/pulse/statesig"
 )
 
-// Per-app MCP tool allowlists and prompts (ADR-0052). An allowlist narrows what an app (an OAuth client) or an HTTP token
+// Per-app MCP tool allowlists and prompts (ADR-0055). An allowlist narrows what an app (an OAuth client) or an HTTP token
 // may list and call; it never widens anything, since every tool still checks the identity's grants. The default, no
 // allowlist, is every tool.
 

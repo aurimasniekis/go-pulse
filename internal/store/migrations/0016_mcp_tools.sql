@@ -1,4 +1,4 @@
--- MCP follow-ups (ADR-0052): per-app tool allowlists and tombstones for the tokens of deleted apps.
+-- MCP follow-ups (ADR-0055): per-app tool allowlists and tombstones for the tokens of deleted apps.
 
 -- The MCP tools an app or an HTTP token may list and call, as a JSON array of tool names. NULL: every tool (the grants
 -- still decide what each tool may read or publish). An allowlist only ever narrows.

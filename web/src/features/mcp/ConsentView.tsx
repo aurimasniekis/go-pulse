@@ -11,7 +11,7 @@ import { ToolsPicker } from './ToolsPicker'
 /**
  * The operator's decision on an app's request to connect (ADR-0049). Nothing is pre-granted: the operator types the
  * subjects and state names the app may read, within the scopes it asked for (reading, and publishing when it asks to), and
- * may limit the MCP tools it can use (ADR-0052; the app's current setting is the starting point, every tool for a new app).
+ * may limit the MCP tools it can use (ADR-0055; the app's current setting is the starting point, every tool for a new app).
  */
 export function ConsentView({
   request,

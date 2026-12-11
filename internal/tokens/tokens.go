@@ -60,7 +60,7 @@ type Token struct {
 	LastUsedIP   string    `json:"last_used_ip,omitempty"`
 	RevokedAt    time.Time `json:"revoked_at,omitzero"`
 	Status       string    `json:"status" enum:"active,revoked,expired"`
-	// MCPTools is the token's MCP tool allowlist (ADR-0052); nil is every tool.
+	// MCPTools is the token's MCP tool allowlist (ADR-0055); nil is every tool.
 	MCPTools []string `json:"mcp_tools,omitempty" doc:"The only MCP tools this token may list and call; absent means every tool"`
 }
 

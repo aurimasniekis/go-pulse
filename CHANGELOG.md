@@ -23,7 +23,7 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   (**Limit tools**) or, for an app, on the consent page. Tools outside the list are hidden from `tools/list` and refused on
   every call (audited as denied); the grants still apply to the tools that are allowed. The default stays every tool.
   Admin API: `PUT /mcp/apps/{id}/tools`, `PUT /mcp/tokens/{id}/tools`, `tools` on `/mcp/requests/approve`; `/mcp/apps` also
-  lists the tools, prompts and active HTTP tokens. See ADR-0052.
+  lists the tools, prompts and active HTTP tokens. See ADR-0055.
 - MCP prompts: `summarize_events`, `state_changes_today` and `explain_alert`, offered only to apps that may use the tools
   they need, rate limited and audited like tool calls.
 - Python and TypeScript SDKs verify state change signatures, as the Go SDK does: subscriptions on `evt.pulse.state.>` drop and

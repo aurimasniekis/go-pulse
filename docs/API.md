@@ -94,7 +94,7 @@ Administration: `/users`, `/users/{id}` (+ `/reset-link`, `/sessions`, `/identit
 | POST | `/mcp/requests/deny` | `{req}`: deny; returns `redirect_to` with `error=access_denied` |
 | POST | `/mcp/connections/{id}/revoke` | Disconnect one connection; its tokens stop at once (`clients.write`) |
 | DELETE | `/mcp/apps/{id}` | Delete an app and end all its connections; its tokens are kept as tombstones, refused without feeding the ban detector, until they would have expired (`clients.write`) |
-| PUT | `/mcp/apps/{id}/tools` | `{all}` or `{all: false, tools}`: the MCP tools the app may list and call, from its next call (`clients.write`; ADR-0052) |
+| PUT | `/mcp/apps/{id}/tools` | `{all}` or `{all: false, tools}`: the MCP tools the app may list and call, from its next call (`clients.write`; ADR-0055) |
 | PUT | `/mcp/tokens/{id}/tools` | The same for an HTTP token used as an MCP bearer token; the token API is unaffected (`clients.write`) |
 
 ### Explorer (`GET /events`)
@@ -230,9 +230,9 @@ after a refresh). Tools (ADR-0050), all run through the token API's checks: `who
 (`subscribe` grant on the subject); `publish_event` (`publish` grant, reserved subjects refused, 64 KiB); `list_states` and
 `read_state` (`state` grants, ungranted states read as not found; `verify` adds the signed latest change event);
 `list_streams` and `stream_stats` (`subscribe` grant on the stream); `list_alerts` and `alert_history` (`subscribe` grant on
-`_sys.alert.>`). Resources: `pulse://whoami`, `pulse://states`, `pulse://guide`. Prompts (ADR-0052): `summarize_events`, `state_changes_today`,
+`_sys.alert.>`). Resources: `pulse://whoami`, `pulse://states`, `pulse://guide`. Prompts (ADR-0055): `summarize_events`, `state_changes_today`,
 `explain_alert`. Each call, resource read and prompt get is audited as `mcp.call` and limited to 2/s (burst 60) per identity. An app or
-token limited to some tools (ADR-0052) sees only those in `tools/list` (and only the prompts and resources whose tools it may use) and
+token limited to some tools (ADR-0055) sees only those in `tools/list` (and only the prompts and resources whose tools it may use) and
 gets a tool error, audited as denied, for any other. A deleted app's OAuth token gets 401 `invalid_token` without the ban feed.
 
 OAuth endpoints (only with `PULSE_MCP_OAUTH=true`):

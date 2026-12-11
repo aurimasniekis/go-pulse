@@ -2,7 +2,7 @@ import { Checkbox, SimpleGrid, Stack, Switch, Text } from '@mantine/core'
 import type { MCPToolInfo, ToolAccess } from '@/lib/mcp'
 
 /**
- * Edits an MCP tool allowlist (ADR-0052): every tool (the default), or only the ticked ones. It only narrows what an app
+ * Edits an MCP tool allowlist (ADR-0055): every tool (the default), or only the ticked ones. It only narrows what an app
  * or token can do: each tool still checks the grants.
  */
 export function ToolsPicker({ tools, value, onChange, disabled }: { tools: MCPToolInfo[]; value: ToolAccess; onChange: (a: ToolAccess) => void; disabled?: boolean }) {
