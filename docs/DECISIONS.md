@@ -847,8 +847,8 @@ read-only tools: `whoami`, `list_states`, `read_state`, `read_events` (at most 5
   path), RFC 8414 server metadata; a 401 from the MCP endpoint names the resource metadata in `WWW-Authenticate`;
 - RFC 7591 dynamic registration of public clients only (`token_endpoint_auth_method=none`, no secrets); redirect URIs
   must be `https`, or `http` on a loopback address; no custom schemes, fragments, credentials or non-ASCII; at most 5.
-  Client ID metadata documents are not supported (deferred). `PULSE_MCP_OAUTH_REGISTRATION=false` closes registration
-  and also stops existing apps' tokens from working;
+  Client ID metadata documents are not supported (deferred). `PULSE_MCP_OAUTH_REGISTRATION=false` closes new
+  registrations (amended by ADR-0050: existing apps keep working);
 - authorization code with PKCE `S256` only (no `plain`), exact string match of the redirect URI against the registered
   list, RFC 8707 `resource` (must be the MCP endpoint, else `invalid_target`), RFC 9207 `iss` on the redirect.
   Errors before the redirect URI is validated render a page on pulsed and never redirect;
@@ -879,7 +879,70 @@ bearer tokens answer 401 `invalid_token` and feed the ban detector like the toke
 challenge without a ban feed, which MCP clients need for discovery.
 
 **Deferred to MCP 2/2:** the full tool set (and write tools, which will need new scopes and their own review), client ID
-metadata documents, per-app tool allowlists.
+metadata documents, per-app tool allowlists. The tool set and the review follow-ups are ADR-0050.
+
+### ADR-0050 — MCP tools for events, publishing, streams, system and alerts; follow-ups to ADR-0049
+
+Status: accepted (operator request for v0.2.0, 2026-12-10). **Security-relevant change**: it adds the first MCP tool that
+writes (publishing), a new OAuth scope, and tightens the OAuth authorization server. It relaxes nothing: every tool
+passes the checks of the HTTP API and no new credential type or grant action exists. Requirements PL-MCP-009 and
+PL-MCP-010; PL-MCP-002, -004, -006 and -008 are refined.
+
+**Tool set (twelve).** The four of ADR-0049 stay. New: `search_events`, `get_event`, `publish_event`, `list_streams`,
+`stream_stats`, `system_info`, `list_alerts`, `alert_history`. `read_state` takes `verify`. Each tool is registered through
+`addTool` (rate limit, metrics, `mcp.call` audit), calls the HTTP API's own functions (`checkGrant`, `stateReads.resolve`,
+the query engine, `publishOne`, the overview and alert services) and has no grant action of its own. What each needs:
+
+| Tool | Needs | Notes |
+|---|---|---|
+| `search_events` | `subscribe` grant covering the subject | The Explorer's engine: `since` / `until` (stream time, inclusive both ways), newest first by default, `type`, `contains`, `json_path` / `json_value`, cursor paging. 1–50 events a page (default 20); each payload is cut at 1 KiB and marked `data_truncated`; the raw headers are not returned. State change events carry `verified` (pulsed's Ed25519 signature checked against the state keys). |
+| `get_event` | `subscribe` grant covering the event's subject | By sequence in `EVENTS`, payload cut at `max_bytes` (default 16 KiB, at most 64 KiB). The grant is checked after the read, and a missing event and one outside the grants give the same "event not found" (as states do), so sequence numbers do not reveal what exists. |
+| `publish_event` | `publish` grant covering the subject | The token API's checks: reserved subjects (state changes, alerts, state notifications) are refused whatever the grants. Payload at most 64 KiB, `id` is the idempotency key (`Nats-Msg-Id`), source defaults to `mcp:<name>`. Not read-only, not destructive. `events:publish` is the scope; no connection holds it unless the app asked for it by name **and** the operator typed publish grants. |
+| `read_state` `verify` | `state` grant; also a `subscribe` grant on `evt.pulse.state.changed.<name>` for the change | Returns the latest change event with `verified`; without the second grant only the state, with the reason. |
+| `list_streams` | any `subscribe` grant | Only streams the grants name (`EVENTS` for apps), with totals. |
+| `stream_stats` | `subscribe` grant on the stream | The Overview's KPIs: totals, events in the last hour and day, disk forecast. The subject, prefix and type rankings are left out: they would name subjects the grants do not cover. Totals are for the whole stream; a grant on part of it already shows that much through `list_streams`. |
+| `system_info` | any identity | Version, profile, readiness, uptime. No addresses, certificates, CA or settings. |
+| `list_alerts`, `alert_history` | `subscribe` grant covering `_sys.alert.>` | The subject pulsed publishes alert notifications on, which operators can already grant. Rules, what fires, history (1–50 a page, `before_id` paging). Notifier settings are not returned. 503 "alert engine is not running" when it is off. |
+
+The grant model is unchanged on purpose: dashboard permissions (`dashboard.read`, `system.read`) belong to operators, and an MCP
+identity has none. Where the HTTP API has no grant-based equivalent (streams, alerts) a `subscribe` grant on the data the tool
+describes stands in, and anything broader than that (settings, connection details, subject rankings) is not offered.
+Not offered at all: stream, consumer, state, hook, alert-rule or client management, KV and object stores, the request
+bridge, and anything that needs an operator's session.
+
+**Scopes.** `events:read` (`subscribe`), `states:read` (`state`), new `events:publish` (`publish`). An authorization request
+that names no known scope is offered the two read scopes only; publishing has to be asked for. The consent page already
+lists scopes and takes grants per action; approval still refuses grants the app did not ask for, reserved subjects and more
+than 32 grants. The MCP apps page lists the tools and what each needs.
+
+**Context limits.** Pages are at most 50 events of at most 1 KiB of payload; one event is at most 64 KiB; list_states 200;
+list_alerts 100 rules; alert_history 50. Cursors and `next` values are opaque; anything beyond the limits is a 422 naming it.
+
+**Follow-ups to ADR-0049 (security review of PR 50).**
+
+1. *Ban feed.* An OAuth access token that no row matches (malformed, never issued, purged) still feeds the ban detector like
+   any bad bearer token. A token that is known but expired, replaced by a refresh or revoked answers 401 `invalid_token`
+   without a feed: a well-behaved app meets that every hour. (`oauth.ErrUnknownToken` vs `ErrInvalidToken`.) A refresh keeps the
+   previous access token valid for 60 seconds (`oauth.RefreshGrace`) or until its own expiry, so calls in flight do not fail. Reuse
+   of a spent refresh token still ends the connection and every token at once.
+2. *Limiters.* The token, authorize, register and revoke limiters key IPv6 callers by /64, since one subscriber holds the whole
+   prefix; each caller's bucket is checked before the shared ceiling, so a refused request never spends the ceiling and one
+   prefix can use at most its own burst of it (30, then 1 a second against the ceiling's 10 a second).
+3. *Pending requests.* Each app has at most 20 open authorization requests (429 `temporarily_unavailable` beyond), and expired
+   undecided requests are deleted on every insert, not only by the hourly purge.
+4. *Registration switch.* `PULSE_MCP_OAUTH_REGISTRATION=false` stops new registrations and removes the registration endpoint
+   from the metadata; apps that registered earlier keep their connections, refresh, and can ask for approval again. To cut an
+   app off, disconnect or delete it. This replaces the sentence in ADR-0049 that said it also stops existing apps' tokens.
+5. *Refresh details.* A refresh needs `client_id` (every client is public), and its `scope`, when sent, must equal the
+   connection's scope (order does not matter): this server does not narrow a connection's scope, and a request for anything else
+   is `invalid_scope` rather than an answer that claims more than was asked.
+
+**Resources.** The sibling projects (go-playhead, go-orbit) serve read-only MCP resources and no prompts; Pulse follows: `pulse://whoami`,
+`pulse://states` (what `list_states` returns) and `pulse://guide` (static text). A read takes the same identity, per-identity rate
+limit and audit record (`mcp.call`, tool `resource:<name>`) as a tool call and returns only what the matching tool would.
+
+**Deferred.** Prompts, per-app tool allowlists, client ID metadata documents, and a `system`-style grant action that would let
+an operator hand out stream or settings access to an app.
 
 ## 2. Open review items
 

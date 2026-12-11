@@ -34,12 +34,12 @@ export function grantsToApprove(grants: Grant[]): Grant[] {
 
 /** Words for a grant action on the consent page. */
 export function grantVerb(action: Grant['action']): string {
-  return action === 'state' ? 'Read states' : action === 'subscribe' ? 'Read events' : action
+  return action === 'state' ? 'Read states' : action === 'subscribe' ? 'Read events' : action === 'publish' ? 'Publish events' : action
 }
 
 /** Short grant list for tables: "events evt.home.>, states car.*". */
 export function grantSummary(grants: Grant[] | null | undefined): string {
-  return (grants ?? []).map((g) => `${g.action === 'state' ? 'states' : g.action === 'subscribe' ? 'events' : g.action} ${g.subject ?? ''}`.trim()).join(', ')
+  return (grants ?? []).map((g) => `${g.action === 'state' ? 'states' : g.action === 'subscribe' ? 'read events' : g.action === 'publish' ? 'publish' : g.action} ${g.subject ?? ''}`.trim()).join(', ')
 }
 
 /** Connection snippets for MCP clients that take a bearer token (an HTTP token with state or subscribe grants). */
@@ -51,3 +51,25 @@ export function mcpSnippets(url: string): Record<string, string> {
     curl: `curl -s ${u} \\\n  -H "Authorization: Bearer pulse_<prefix>_<secret>" \\\n  -H "Accept: application/json, text/event-stream" \\\n  -H "Content-Type: application/json" \\\n  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'`,
   }
 }
+
+/** The tools the MCP endpoint offers and the grant each needs (ADR-0050); the server enforces them, this is a reference. */
+export interface MCPTool {
+  name: string
+  does: string
+  needs: string
+}
+
+export const mcpTools: MCPTool[] = [
+  { name: 'whoami', does: 'The connection and its grants', needs: 'nothing' },
+  { name: 'system_info', does: 'Version, readiness and uptime', needs: 'nothing' },
+  { name: 'search_events', does: 'Events in a time range, with filters', needs: 'subscribe grant covering the subject' },
+  { name: 'get_event', does: 'One event with its payload', needs: 'subscribe grant covering its subject' },
+  { name: 'read_events', does: 'Replay events from a time or sequence', needs: 'subscribe grant covering the subject' },
+  { name: 'publish_event', does: 'Publish one event', needs: 'publish grant covering the subject' },
+  { name: 'list_states', does: 'States and their values', needs: 'state grants (or public states)' },
+  { name: 'read_state', does: 'One state, optionally with its signed change', needs: 'state grant; subscribe grant for the signed change' },
+  { name: 'list_streams', does: 'Streams you may read, with totals', needs: 'any subscribe grant' },
+  { name: 'stream_stats', does: 'Overview of a stream and disk outlook', needs: 'subscribe grant on the stream' },
+  { name: 'list_alerts', does: 'Alert rules and what fires', needs: 'subscribe grant on _sys.alert.>' },
+  { name: 'alert_history', does: 'Firing and resolved transitions', needs: 'subscribe grant on _sys.alert.>' },
+]

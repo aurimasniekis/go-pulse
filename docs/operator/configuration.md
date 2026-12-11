@@ -88,7 +88,7 @@ states with every expression at the node cap; raise it together with the memory 
 | --- | --- | --- |
 | `PULSE_MCP` | `false` | Serve the MCP endpoint `/api/v1/mcp` on the public listener (needs `PULSE_PUBLIC_ADDR`). HTTP tokens authenticate as bearer tokens. |
 | `PULSE_MCP_OAUTH` | `false` | Let remote MCP apps connect with OAuth 2.1 (metadata, dynamic registration, PKCE, consent in the dashboard). Needs `PULSE_MCP` and an origin `PULSE_PUBLIC_URL` (or `PULSE_PUBLIC_HOST`) over https; `http` only on a loopback host in the dev profile. The consent page is `PULSE_ADMIN_URL` + `/connect`. |
-| `PULSE_MCP_OAUTH_REGISTRATION` | `true` | Accept new app registrations. `false` refuses registration and also stops the tokens of apps connected with OAuth until it is turned on again. |
+| `PULSE_MCP_OAUTH_REGISTRATION` | `true` | Accept new app registrations. `false` refuses new registrations only: apps that are already connected keep working, refresh and can ask for approval again. To cut an app off, disconnect or delete it on the MCP apps page. |
 
 ## Listeners
 

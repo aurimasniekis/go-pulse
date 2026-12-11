@@ -9,7 +9,7 @@ import { allowedActions, consentProblem, grantsToApprove, initialGrants, type MC
 
 /**
  * The operator's decision on an app's request to connect (ADR-0049). Nothing is pre-granted: the operator types the
- * subjects and state names the app may read, within the scopes it asked for.
+ * subjects and state names the app may read, within the scopes it asked for (reading, and publishing when it asks to).
  */
 export function ConsentView({
   request,
@@ -66,7 +66,7 @@ export function ConsentView({
       />
       <div>
         <Text size="sm" fw={500}>
-          What it may read
+          What it may access
         </Text>
         <Text size="xs" c="dimmed" mb={6}>
           {request.scopes.map((s) => s.description).join('. ')}. The app gets exactly these grants; you can disconnect it at any time under MCP.

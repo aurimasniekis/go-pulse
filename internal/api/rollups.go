@@ -56,42 +56,51 @@ type streamQuery struct {
 	Stream string `query:"stream" default:"EVENTS" pattern:"^[A-Za-z0-9_-]{1,64}$"`
 }
 
+// overview reads a stream's KPIs, rollup counts and disk forecast: the dashboard Overview and the stream_stats MCP tool.
+func (d *Deps) overview(ctx context.Context, stream string) (Overview, error) {
+	s, err := d.JS.Stream(ctx, stream)
+	if err != nil {
+		return Overview{}, mapQueryErr(d, "overview", err)
+	}
+	info := s.CachedInfo()
+	o := Overview{Stream: stream, Msgs: info.State.Msgs, Bytes: info.State.Bytes, NumSubjects: info.State.NumSubjects,
+		FirstTime: info.State.FirstTime, LastTime: info.State.LastTime}
+	r := d.Rollup
+	now := time.Now()
+	f1, t1 := rollup.Ranges["1h"].Bounds(now)
+	f24, t24 := rollup.Ranges["24h"].Bounds(now)
+	f7, t7 := rollup.Ranges["7d"].Bounds(now)
+	var errs []error
+	var e error
+	o.Last1h, e = r.Sum(ctx, stream, rollup.Minute, rollup.DimTotal, "", f1, t1)
+	errs = append(errs, e)
+	o.Last24h, e = r.Sum(ctx, stream, rollup.Minute, rollup.DimTotal, "", f24, t24)
+	errs = append(errs, e)
+	o.TopTypes24h, e = r.Top(ctx, stream, rollup.Minute, rollup.DimType, f24, t24, 8)
+	errs = append(errs, e)
+	o.TopPrefixes24h, e = r.Top(ctx, stream, rollup.Minute, rollup.PrefixDim(2), f24, t24, 10)
+	errs = append(errs, e)
+	d7 := rollup.Day
+	o.TopSubjects7d, e = r.Top(ctx, stream, d7, rollup.PrefixDim(4), f7-f7%d7.Step, t7, 10)
+	errs = append(errs, e)
+	avg, days, e := r.AverageDaily(ctx, stream)
+	errs = append(errs, e)
+	o.Forecast = rollup.ComputeForecast(int64(info.State.Bytes), info.Config.MaxBytes, avg, days, now) //nolint:gosec // stream bytes fit int64
+	o.Index.Indexed, o.Index.Dropped, e = r.IndexStats(ctx, stream)
+	errs = append(errs, e)
+	o.Index.Cap = r.SubjectCap()
+	if err := errors.Join(errs...); err != nil {
+		return Overview{}, d.internalErr("overview", err)
+	}
+	return o, nil
+}
+
 func registerRollups(api huma.API, d *Deps) {
 	huma.Register(api, huma.Operation{OperationID: "get-overview", Method: http.MethodGet, Path: "/overview", Summary: "Overview KPIs and forecast", Tags: []string{"rollups"}},
 		func(ctx context.Context, in *streamQuery) (*struct{ Body Overview }, error) {
-			s, err := d.JS.Stream(ctx, in.Stream)
+			o, err := d.overview(ctx, in.Stream)
 			if err != nil {
-				return nil, mapQueryErr(d, "overview", err)
-			}
-			info := s.CachedInfo()
-			o := Overview{Stream: in.Stream, Msgs: info.State.Msgs, Bytes: info.State.Bytes, NumSubjects: info.State.NumSubjects,
-				FirstTime: info.State.FirstTime, LastTime: info.State.LastTime}
-			r := d.Rollup
-			now := time.Now()
-			f1, t1 := rollup.Ranges["1h"].Bounds(now)
-			f24, t24 := rollup.Ranges["24h"].Bounds(now)
-			f7, t7 := rollup.Ranges["7d"].Bounds(now)
-			var errs []error
-			var e error
-			o.Last1h, e = r.Sum(ctx, in.Stream, rollup.Minute, rollup.DimTotal, "", f1, t1)
-			errs = append(errs, e)
-			o.Last24h, e = r.Sum(ctx, in.Stream, rollup.Minute, rollup.DimTotal, "", f24, t24)
-			errs = append(errs, e)
-			o.TopTypes24h, e = r.Top(ctx, in.Stream, rollup.Minute, rollup.DimType, f24, t24, 8)
-			errs = append(errs, e)
-			o.TopPrefixes24h, e = r.Top(ctx, in.Stream, rollup.Minute, rollup.PrefixDim(2), f24, t24, 10)
-			errs = append(errs, e)
-			d7 := rollup.Day
-			o.TopSubjects7d, e = r.Top(ctx, in.Stream, d7, rollup.PrefixDim(4), f7-f7%d7.Step, t7, 10)
-			errs = append(errs, e)
-			avg, days, e := r.AverageDaily(ctx, in.Stream)
-			errs = append(errs, e)
-			o.Forecast = rollup.ComputeForecast(int64(info.State.Bytes), info.Config.MaxBytes, avg, days, now) //nolint:gosec // stream bytes fit int64
-			o.Index.Indexed, o.Index.Dropped, e = r.IndexStats(ctx, in.Stream)
-			errs = append(errs, e)
-			o.Index.Cap = r.SubjectCap()
-			if err := errors.Join(errs...); err != nil {
-				return nil, d.internalErr("overview", err)
+				return nil, err
 			}
 			return &struct{ Body Overview }{o}, nil
 		})

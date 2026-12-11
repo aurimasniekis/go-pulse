@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -160,7 +161,7 @@ func TestMCPWithHTTPToken(t *testing.T) {
 	for _, x := range r.body["result"].(map[string]any)["tools"].([]any) {
 		names = append(names, x.(map[string]any)["name"].(string))
 	}
-	if strings.Join(names, ",") != "list_states,read_events,read_state,whoami" {
+	if len(names) != 12 || names[len(names)-1] != "whoami" {
 		t.Fatalf("tools: %v", names)
 	}
 	who, _ := callTool(t, pub.URL, secret, "whoami", nil)
@@ -397,8 +398,30 @@ func TestMCPOAuthFlow(t *testing.T) {
 	if st != http.StatusOK || tok2.AccessToken == tok.AccessToken {
 		t.Fatalf("refresh: %d", st)
 	}
-	if r := mcpRPC(t, pub.URL, tok.AccessToken, "tools/list", nil); r.status != http.StatusUnauthorized {
-		t.Fatalf("old access token after refresh: %d", r.status)
+	// The previous access token survives the refresh for a short grace period (calls in flight must not fail) ...
+	if r := mcpRPC(t, pub.URL, tok.AccessToken, "tools/list", nil); r.status != http.StatusOK {
+		t.Fatalf("old access token inside the grace period: %d", r.status)
+	}
+	// ... and when it has ended, the token is known and expired: 401 invalid_token without feeding the ban detector, which
+	// is for values that are no credential at all.
+	if err := h.db.Write(context.Background(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(context.Background(), "UPDATE oauth_tokens SET expires_at = 1 WHERE kind = 'access'")
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	failsBefore := authFailures.Load()
+	if r := mcpRPC(t, pub.URL, tok.AccessToken, "tools/list", nil); r.status != http.StatusUnauthorized || !strings.Contains(r.header.Get("WWW-Authenticate"), `error="invalid_token"`) {
+		t.Fatalf("expired access token: %d %v", r.status, r.header)
+	}
+	if r := mcpRPC(t, pub.URL, tok2.AccessToken, "tools/list", nil); r.status != http.StatusUnauthorized {
+		t.Fatalf("expired new access token: %d", r.status)
+	}
+	if authFailures.Load() != failsBefore {
+		t.Fatal("routine expiry of known OAuth tokens fed the ban detector")
+	}
+	if r := mcpRPC(t, pub.URL, oauth.AccessPrefix+strings.Repeat("b", 43), "tools/list", nil); r.status != http.StatusUnauthorized || authFailures.Load() != failsBefore+1 {
+		t.Fatalf("an unknown token must still feed the ban detector: %d %d", r.status, authFailures.Load()-failsBefore)
 	}
 	resp, _ = do(t, http.MethodPost, pub.URL+oauth.PathRevoke, url.Values{"token": {tok2.RefreshToken}}.Encode(),
 		map[string]string{"Content-Type": "application/x-www-form-urlencoded"})
@@ -439,8 +462,17 @@ func TestMCPOAuthFlow(t *testing.T) {
 // oauthConnect runs authorize, approve and the code exchange for a registered client and returns the access token.
 func (h *harness) oauthConnect(t *testing.T, pub, adminBase, clientID, redirect string) string {
 	t.Helper()
+	return h.oauthConnectWith(t, pub, adminBase, clientID, redirect, "", `[{"action":"state","subject":"car.driving"}]`)
+}
+
+// oauthAuthorize starts an authorization request and returns its handle and the PKCE verifier.
+func oauthAuthorize(t *testing.T, pub, clientID, redirect, scope string) (handle, verifier string) {
+	t.Helper()
 	verifier, challenge := pkce()
 	q := url.Values{"response_type": {"code"}, "client_id": {clientID}, "redirect_uri": {redirect}, "code_challenge": {challenge}, "code_challenge_method": {"S256"}}
+	if scope != "" {
+		q.Set("scope", scope)
+	}
 	c := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, pub+oauth.PathAuthorize+"?"+q.Encode(), nil)
 	resp, err := c.Do(req)
@@ -449,7 +481,21 @@ func (h *harness) oauthConnect(t *testing.T, pub, adminBase, clientID, redirect 
 	}
 	resp.Body.Close()
 	loc, _ := url.Parse(resp.Header.Get("Location"))
-	r, body := do(t, http.MethodPost, adminBase+"/mcp/requests/approve", `{"req":"`+loc.Query().Get("req")+`","grants":[{"action":"state","subject":"car.driving"}]}`, nil)
+	return loc.Query().Get("req"), verifier
+}
+
+// oauthPending starts an authorization request for the scopes of events:read and returns its handle.
+func oauthPending(t *testing.T, pub, clientID, redirect string) string {
+	t.Helper()
+	h, _ := oauthAuthorize(t, pub, clientID, redirect, "events:read")
+	return h
+}
+
+// oauthConnectWith runs authorize (asking for scope), approve (with the grants JSON) and the code exchange.
+func (h *harness) oauthConnectWith(t *testing.T, pub, adminBase, clientID, redirect, scope, grants string) string {
+	t.Helper()
+	handle, verifier := oauthAuthorize(t, pub, clientID, redirect, scope)
+	r, body := do(t, http.MethodPost, adminBase+"/mcp/requests/approve", `{"req":"`+handle+`","grants":`+grants+`}`, nil)
 	if r.StatusCode != http.StatusOK {
 		t.Fatalf("approve: %d %s", r.StatusCode, body)
 	}
