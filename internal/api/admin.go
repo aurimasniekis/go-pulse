@@ -185,6 +185,8 @@ func NewAdminAPI(mux *http.ServeMux, d *Deps) huma.API {
 	registerCertificates(api, d)
 	registerStreams(api, d)
 	registerEvents(api, d)
+	registerViews(api, d)
+	registerExport(api, d)
 	registerRollups(api, d)
 	registerClients(api, d)
 	registerTokens(api, d)
