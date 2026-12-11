@@ -543,6 +543,7 @@ func (s *Service) Retry(ctx context.Context, deliveryID int64, actor audit.Actor
 		return nil, fmt.Errorf("event %d is no longer stored: %w", seq, err)
 	}
 	subject := query.StoredSubject(m.Subject, m.Header)
+	query.StripReadHeaders(m.Header)
 	if statesig.Covered(subject) && statesig.Verify(subject, m.Header, m.Data, s.keys) != nil {
 		return nil, fmt.Errorf("%w: event %d is a state change event that failed verification", ErrInvalid, seq)
 	}

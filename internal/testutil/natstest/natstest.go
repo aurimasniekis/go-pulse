@@ -2,9 +2,12 @@
 package natstest
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
@@ -20,6 +23,7 @@ import (
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
+	"github.com/nats-io/nkeys"
 
 	"github.com/aurimasniekis/go-pulse/internal/bootstrap"
 	"github.com/aurimasniekis/go-pulse/internal/certs"
@@ -340,4 +344,57 @@ func (e *Env) ConnectCreds(creds []byte, opts ...nats.Option) (*nats.Conn, error
 func IsAuthErr(err error) bool {
 	return err != nil && (strings.Contains(strings.ToLower(err.Error()), "authorization") ||
 		strings.Contains(strings.ToLower(err.Error()), "authentication"))
+}
+
+// PublishMalformedHeaders stores a message whose header block is malformed (a line without a colon). The NATS client refuses to
+// build such a block, so this speaks the protocol directly, as a publisher with a raw connection could.
+func PublishMalformedHeaders(t testing.TB, env *Env, subject, payload string) {
+	t.Helper()
+	tok, seed, err := env.Keys.AppUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(context.Background(), "tcp", strings.TrimPrefix(env.ClientURL, "tls://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer raw.Close()
+	_ = raw.SetDeadline(time.Now().Add(10 * time.Second))
+	line, err := bufio.NewReader(raw).ReadString('\n') // the INFO line is the first thing the server sends
+	if err != nil || !strings.HasPrefix(line, "INFO ") {
+		t.Fatalf("info: %q %v", line, err)
+	}
+	conn := tls.Client(raw, env.ClientTLS())
+	if err := conn.HandshakeContext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	rd := bufio.NewReader(conn)
+	var info struct {
+		Nonce string `json:"nonce"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "INFO ")), &info); err != nil {
+		t.Fatal(err)
+	}
+	kp, err := nkeys.FromSeed(seed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig, _ := kp.Sign([]byte(info.Nonce))
+	pub, _ := kp.PublicKey()
+	cn, _ := json.Marshal(map[string]any{"jwt": tok, "nkey": pub, "sig": base64.RawURLEncoding.EncodeToString(sig),
+		"verbose": false, "pedantic": false, "headers": true, "protocol": 1, "tls_required": true})
+	hdr := "NATS/1.0\r\nthis line has no colon\r\n\r\n"
+	fmt.Fprintf(conn, "CONNECT %s\r\nHPUB %s %d %d\r\n%s%s\r\nPING\r\n", cn, subject, len(hdr), len(hdr)+len(payload), hdr, payload)
+	for {
+		line, err := rd.ReadString('\n')
+		if err != nil {
+			t.Fatalf("publish: %v", err)
+		}
+		if strings.HasPrefix(line, "PONG") {
+			return
+		}
+		if strings.HasPrefix(line, "-ERR") {
+			t.Fatalf("publish refused: %s", line)
+		}
+	}
 }

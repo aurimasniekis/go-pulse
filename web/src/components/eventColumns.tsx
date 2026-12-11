@@ -41,7 +41,11 @@ export const eventColumns: Column<EventDTO>[] = [
     header: 'Type',
     width: 'minmax(120px, 0.8fr)',
     render: (e) =>
-      e.untyped ? (
+      e.undecodable ? (
+        <Badge color="warn" variant="light">
+          undecodable
+        </Badge>
+      ) : e.untyped ? (
         <Badge color="gray" variant="outline">
           untyped
         </Badge>
@@ -57,8 +61,8 @@ export const eventColumns: Column<EventDTO>[] = [
     header: 'Payload',
     width: 'minmax(200px, 2fr)',
     render: (e) => (
-      <Text size="sm" ff="monospace" c="dimmed" truncate>
-        {preview(e.data, e.encoding)}
+      <Text size="sm" ff="monospace" c="dimmed" truncate fs={e.undecodable ? 'italic' : undefined}>
+        {e.undecodable ? `unreadable: ${e.reason ?? 'malformed header block'}` : preview(e.data, e.encoding)}
       </Text>
     ),
   },

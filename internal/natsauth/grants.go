@@ -397,6 +397,9 @@ func Permissions(clientID string, grants []Grant, replyTargets []string) (jwt.Pe
 				"$JS.API.CONSUMER.CREATE."+obj+".*.$O."+BlobsBucket+".>",
 				"$JS.API.CONSUMER.INFO."+obj+".*",
 				"$JS.API.CONSUMER.MSG.NEXT."+obj+".*",
+				// An object-store read removes the ephemeral consumer it created (the TypeScript client does it
+				// when a get finishes). Scoped to the blobs stream: no other stream's consumers are reachable.
+				"$JS.API.CONSUMER.DELETE."+obj+".*",
 				"$JS.API.DIRECT.GET."+obj+".$O."+BlobsBucket+".>",
 				"$JS.ACK."+obj+".>",
 				"$JS.FC."+obj+".>",

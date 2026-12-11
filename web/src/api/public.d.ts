@@ -130,7 +130,7 @@ export interface paths {
         };
         /**
          * Read a state
-         * @description Without a token, only a public state is readable, and only when the server allows public states. With a token, a state is readable when one of the token's state grants matches its name; public states need no grant. A missing state, a protected state without a matching grant and a public state on a server that does not serve public states all return the same 404. An invalid token gets 401. Requests without a token are rate limited per address (2 per second, burst 10). Responses are never cached (no-store) and carry an ETag; send If-None-Match to get 304 while the state is unchanged.
+         * @description Without a token, only a public state is readable, and only when the server allows public states. With a token, a state is readable when one of the token's state grants matches its name; public states need no grant. A missing state, a protected state without a matching grant and a public state on a server that does not serve public states all return the same 404. An invalid token gets 401. Requests without a token are rate limited per address (2 per second, burst 10). Responses are never cached (no-store) and carry an ETag; send If-None-Match to get 304 while the state is unchanged. The 200 document carries a `$schema` link like every other JSON response; it names the request's host and is not a resource Pulse serves, so ignore it (the ETag does not depend on it).
          */
         get: operations["read-state"];
         put?: never;
@@ -150,7 +150,7 @@ export interface paths {
         };
         /**
          * Read a state's value
-         * @description Returns only the value as JSON (true, 3, {"driving":true}). Without a token, only a public state is readable, and only when the server allows public states. With a token, a state is readable when one of the token's state grants matches its name; public states need no grant. A missing state, a protected state without a matching grant and a public state on a server that does not serve public states all return the same 404. An invalid token gets 401. Requests without a token are rate limited per address (2 per second, burst 10). Responses are never cached (no-store) and carry an ETag; send If-None-Match to get 304 while the state is unchanged.
+         * @description Returns only the value as JSON (true, 3, {"driving":true}). Without a token, only a public state is readable, and only when the server allows public states. With a token, a state is readable when one of the token's state grants matches its name; public states need no grant. A missing state, a protected state without a matching grant and a public state on a server that does not serve public states all return the same 404. An invalid token gets 401. Requests without a token are rate limited per address (2 per second, burst 10). Responses are never cached (no-store) and carry an ETag; send If-None-Match to get 304 while the state is unchanged. The 200 document carries a `$schema` link like every other JSON response; it names the request's host and is not a resource Pulse serves, so ignore it (the ETag does not depend on it).
          */
         get: operations["read-state-value"];
         put?: never;
@@ -266,6 +266,8 @@ export interface components {
                 [key: string]: string[];
             };
             id?: string;
+            /** @description Why the event is a placeholder (only with undecodable) */
+            reason?: string;
             /** Format: int64 */
             seq: number;
             /** Format: int64 */
@@ -281,6 +283,8 @@ export interface components {
             /** @description Subject follows evt.<domain>.<entity>.<action>[.<key>] */
             subject_valid: boolean;
             type?: string;
+            /** @description Placeholder for an event whose stored header block is malformed: only seq, subject, stream_time and size are known; headers and data are empty */
+            undecodable?: boolean;
             untyped: boolean;
             /** @description Only for state change subjects (evt.pulse.state.>): whether pulsed's signature verified. Do not rely on an unverified one. */
             verified?: boolean;

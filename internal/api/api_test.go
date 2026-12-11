@@ -357,6 +357,51 @@ func TestStreamsCRUD(t *testing.T) {
 	}
 }
 
+// An event with an unparsable header block does not fail the page: the Explorer lists it as a marked placeholder,
+// the client replay does too, and reading that one event answers a clear error.
+func TestUndecodableEventPlaceholder(t *testing.T) {
+	h := newHarness(t)
+	h.publish(t, 3)
+	natstest.PublishMalformedHeaders(t, h.env, "evt.d.bad.created", "secret-payload")
+	h.publish(t, 2)
+	var seq uint64 = 4
+	for range 100 {
+		if info, err := h.deps.JS.Stream(context.Background(), "EVENTS"); err == nil {
+			if i, _ := info.Info(context.Background()); i.State.Msgs >= 6 {
+				break
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	base := h.admin.URL + AdminPrefix
+	resp, body := do(t, "GET", base+"/events?limit=10", "", nil)
+	var page EventsPage
+	if err := json.Unmarshal([]byte(body), &page); err != nil || resp.StatusCode != 200 || len(page.Events) != 6 {
+		t.Fatalf("page: %d %s", resp.StatusCode, body)
+	}
+	for _, e := range page.Events {
+		if e.Seq != seq {
+			if e.Undecodable {
+				t.Fatalf("event %d marked undecodable", e.Seq)
+			}
+			continue
+		}
+		if !e.Undecodable || e.Reason == "" || e.Subject != "evt.d.bad.created" || e.Data != "" || len(e.Headers) != 0 || e.StreamTime.IsZero() {
+			t.Fatalf("placeholder %+v", e)
+		}
+	}
+	if strings.Contains(body, "secret-payload") {
+		t.Fatal("placeholder leaked the payload")
+	}
+	resp, body = do(t, "GET", base+fmt.Sprintf("/events/EVENTS/%d", seq), "", nil)
+	if resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(body, "malformed") {
+		t.Fatalf("get undecodable: %d %s", resp.StatusCode, body)
+	}
+	if resp, _ := do(t, "GET", base+fmt.Sprintf("/events/EVENTS/%d", seq+1), "", nil); resp.StatusCode != 200 {
+		t.Fatalf("get neighbour: %d", resp.StatusCode)
+	}
+}
+
 func TestEventsEndpoints(t *testing.T) {
 	h := newHarness(t)
 	h.publish(t, 30)

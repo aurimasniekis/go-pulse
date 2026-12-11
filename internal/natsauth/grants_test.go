@@ -98,6 +98,7 @@ func TestPermissionsByAction(t *testing.T) {
 		"$JS.API.CONSUMER.CREATE.EVENTS." + cid + "_idx.evt.c.>",
 		"$JS.API.CONSUMER.DELETE.EVENTS." + cid + "_idx",
 		"$O.blobs.>",
+		"$JS.API.CONSUMER.DELETE.OBJ_blobs.*",
 	}
 	for _, w := range wantPub {
 		if !has(p.Pub.Allow, w) {
@@ -114,6 +115,16 @@ func TestPermissionsByAction(t *testing.T) {
 	}
 	if has(p.Pub.Allow, "$JS.API.CONSUMER.DELETE.EVENTS.*") {
 		t.Error("ephemeral grants must not delete arbitrary consumers")
+	}
+	// The only consumer deletes allowed: the durable's own, and the object-store read consumers on the blobs stream.
+	for _, a := range p.Pub.Allow {
+		if strings.HasPrefix(a, "$JS.API.CONSUMER.DELETE.") && a != "$JS.API.CONSUMER.DELETE.EVENTS."+cid+"_idx" && a != "$JS.API.CONSUMER.DELETE.OBJ_blobs.*" {
+			t.Errorf("unexpected consumer delete allow %s", a)
+		}
+	}
+	// Without a blobs grant there is no delete on the blobs stream.
+	if np, err := Permissions(cid, []Grant{{Action: ActSubscribe, Subject: "evt.b.>"}}, nil); err != nil || has(np.Pub.Allow, "$JS.API.CONSUMER.DELETE.OBJ_blobs.*") {
+		t.Errorf("consumer delete on the blobs stream without a blobs grant: %v", err)
 	}
 	if p.Resp != nil {
 		t.Error("reply grant set response permissions")

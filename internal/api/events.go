@@ -206,7 +206,7 @@ func registerEvents(api huma.API, d *Deps) {
 			}
 			m, err := s.GetMsg(ctx, in.Seq)
 			if err != nil {
-				return nil, mapQueryErr(d, "get-event", err)
+				return nil, mapQueryErr(d, "get-event", query.WrapReadErr(err))
 			}
 			subject, seq, ts := query.StoredMeta(m)
 			query.StripReadHeaders(m.Header)

@@ -97,7 +97,8 @@ func (d *Deps) replay(ctx context.Context, p replayParams) (EventsPage, error) {
 }
 
 // reservedSubject refuses publishing and requests under the state change events', alert and state notification subjects whatever the token's grants:
-// pulsed is their only publisher (docs/design/states.md §5.6). The request bridge sends on pulsed's own connection,
+// pulsed is their only publisher (state change events: docs/design/states.md §5.6; alert events: PL-OBS-005 and the
+// alerts section of docs/API.md; the fixed client denies: PL-AUTH-006). The request bridge sends on pulsed's own connection,
 // which the client publish deny does not cover, so it needs this check too.
 func reservedSubject(subject string) error {
 	if natsauth.InsideReserved(subject) {

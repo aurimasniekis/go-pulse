@@ -29,6 +29,8 @@ type EventDTO struct {
 	Untyped      bool                `json:"untyped"`
 	SubjectValid bool                `json:"subject_valid" doc:"Subject follows evt.<domain>.<entity>.<action>[.<key>]"`
 	Blob         *envelope.BlobRef   `json:"blob,omitempty"`
+	Undecodable  bool                `json:"undecodable,omitempty" doc:"Placeholder for an event whose stored header block is malformed: only seq, subject, stream_time and size are known; headers and data are empty"`
+	Reason       string              `json:"reason,omitempty" doc:"Why the event is a placeholder (only with undecodable)"`
 	Verified     *bool               `json:"verified,omitempty" doc:"Only for state change subjects (evt.pulse.state.>): whether pulsed's signature verified. Do not rely on an unverified one."`
 }
 
@@ -38,7 +40,7 @@ func toDTO(m query.Message) EventDTO {
 	d := EventDTO{
 		Stream: m.Stream, Seq: m.Seq, Subject: m.Subject, StreamTime: m.Time, Size: m.Size, Headers: m.Headers,
 		ID: e.ID, Type: e.Type, Source: e.Source, ContentType: e.ContentType, Untyped: e.Untyped(), Blob: e.Blob,
-		SubjectValid: envelope.ValidateSubject(m.Subject) == nil,
+		SubjectValid: envelope.ValidateSubject(m.Subject) == nil, Undecodable: m.Undecodable, Reason: m.Reason,
 	}
 	if d.Headers == nil {
 		d.Headers = map[string][]string{}

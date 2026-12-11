@@ -89,7 +89,7 @@ func TestReservedAlertSubjects(t *testing.T) {
 	pub := h.public.URL + PublicPrefix
 	for _, a := range []string{"publish", "request", "reply"} {
 		g := `{"action":"` + a + `","subject":"_sys.alert.>"}`
-		if a != "reply" {
+		if a != "reply" { // tokens have no reply grant (only clients do), so the token half skips it
 			if resp, out := do(t, "POST", h.admin.URL+AdminPrefix+"/tokens", `{"name":"bad","grants":[`+g+`]}`, csrfH); resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(out, "subscribe-only") {
 				t.Errorf("token %s grant: %d %s", a, resp.StatusCode, out)
 			}
