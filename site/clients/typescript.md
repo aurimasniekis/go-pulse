@@ -100,15 +100,36 @@ Breaking out of the `for await` loop stops the consumer.
 
 Times are `bigint` nanoseconds because `ce-time` carries nanoseconds that `Date` would round.
 
+## State change events
+
+Events under `evt.pulse.state.>` are signed by pulsed (`Pulse-State-Signature`, see [States](/operators/states#verifying-the-signature)). A subscription verifies them before yielding, as the [Go SDK](/clients/go) does. Give it the public keys:
+
+```ts
+import { fetchStateKeys } from '@pulse/sdk'
+
+const keys = await fetchStateKeys('https://events.example.com')      // GET /api/v1/state-keys, no token
+for await (const e of c.subscribe('evt.pulse.state.>', { stateKeys: keys, onError: console.error })) { /* ... */ }
+// or let the subscription fetch them, and re-fetch (at most once a minute) for a key it does not know:
+c.subscribe('evt.pulse.state.>', { stateKeysFunc: () => fetchStateKeys('https://events.example.com') })
+```
+
+An event that fails is not yielded: `onError(err)` gets a `StateUnverifiedError` (`StateKeysMissingError` once when no keys are configured, so those events are dropped; `unverifiedStateChanges: true` opts out). A durable subscription whose key lookup fails nak's the event with a growing delay and terms it after `stateMaxDeliveries` (default 10), reporting `StateDroppedError`. To check a message yourself, `await verifyStateChange(subject, headers, body, keys)` rejects with a `StateSignatureError` whose `reason` is `unsigned`, `malformed`, `unknown_key` or `bad_signature`; `parseStateKeys` reads the keys endpoint's JSON. It uses WebCrypto Ed25519 (node 22, current browsers).
+
+The vectors in `sdk/conformance/statesig.json` are shared with the Go and Python SDKs.
+
 ## Request/reply and blobs
 
 ```ts
 const reply = await c.request('svc.weather.now', '{"city":"Vilnius"}', 5000)   // needs a request grant
 
+const sub = await c.respond('svc.weather.now', () => '{"temp":7}')            // needs a reply grant; sub.unsubscribe() stops it
+
 const ref = await c.putBlob(bytes, '.jpg')                                    // needs a blobs grant
 await c.publish('evt.home.camera.snapshot', 'home.camera.snapshot.v1', { camera: 'porch' }, { blob: ref })
 const data = await c.getBlob(e.blob!)                                         // checks the SHA-256
 ```
+
+`respond` serves requests: the handler gets the payload and returns bytes or a string (or a promise of one); one that throws sends no reply and the requester times out. A responder answers only clients that hold a matching `request` or `publish` grant (ADR-0044); the interop test checks TypeScript against Go in both directions.
 
 ## Tests
 

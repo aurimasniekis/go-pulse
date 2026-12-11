@@ -19,6 +19,16 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   at consent. See the "AI apps (MCP)" guide and ADR-0049 and ADR-0050.
 - Dashboard: an MCP apps page (connection snippets, the tools and the grant each needs, OAuth status, connected apps with
   disconnect and delete) and the consent page for apps connecting with OAuth.
+- Python and TypeScript SDKs verify state change signatures, as the Go SDK does: subscriptions on `evt.pulse.state.>` drop and
+  report events that fail (`state_keys`/`stateKeys`, `state_keys_func`/`stateKeysFunc`, opt-out `unverified_state_changes`/
+  `unverifiedStateChanges`), with `verify_state_change`/`verifyStateChange` and `fetch_state_keys`/`fetchStateKeys` for direct use.
+  The Python package now depends on PyNaCl.
+- Conformance vectors for the state signature (`sdk/conformance/statesig.json`): fixed test keys, valid messages and negative
+  cases (wrong subject, ID or body, unknown key, malformed or duplicate headers, mismatched `Nats-Subject`). The Go, Python and
+  TypeScript tests all read them, so a plain NATS client can check its own verifier against them.
+- Python and TypeScript SDKs: `respond` serves request/reply (needs a `reply` grant). `make test-sdk-interop` now covers
+  request/reply and state change verification from Python and TypeScript, against a Go requester and responder, under the
+  ADR-0044 reply grants.
 - Admin API: `/mcp/apps`, `/mcp/requests` (get, approve, deny), `/mcp/connections/{id}/revoke`, `DELETE /mcp/apps/{id}`.
 - Admin API: `GET /states/engine` reports the States engine's health (lag, progress, evaluation, error and abort counters
   since start, memory) from what the `pulse_state_*` metrics already measure.
@@ -33,6 +43,11 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ### Changed
 
+- Python and TypeScript SDKs: a subscription to events under `evt.pulse.state.>` (or `evt.>`) now verifies each state change
+  signature before yielding it. An existing subscriber that has no state keys stops receiving those events (a single
+  `StateKeysMissing` error is reported through `on_error`/`onError`) until it passes `state_keys`/`stateKeys` or
+  `state_keys_func`/`stateKeysFunc`, or opts out with `unverified_state_changes`/`unverifiedStateChanges`. Python now depends on
+  `pynacl>=1.5,<2`.
 - MCP OAuth (security review of the first release, ADR-0050): a known OAuth token that has expired or been replaced by a
   refresh answers 401 without feeding the ban detector (only values that are no token do), and the previous access token
   works for 60 seconds after a refresh; the registration, authorization, token and revoke limits count IPv6 callers by /64

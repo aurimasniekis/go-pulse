@@ -8,7 +8,7 @@ import dataclasses
 import hashlib
 import json
 
-from pulse import connect, format_time
+from pulse import connect, format_time, parse_state_key
 
 
 def ev_json(e):
@@ -39,6 +39,9 @@ async def main():
     p.add_argument("--ca")
     p.add_argument("--since", required=True)
     p.add_argument("--count", type=int, required=True)
+    p.add_argument("--state-key", required=True, help="pulsed's public state signing key (base64url)")
+    p.add_argument("--ready", required=True, help="file to create once the responder is subscribed")
+    p.add_argument("--serve", required=True, help="subject to serve (one request) for the Go caller")
     a = p.parse_args()
     c = await connect(a.url, creds=a.creds, ca=a.ca, source="py-interop")
     out = {}
@@ -53,6 +56,31 @@ async def main():
     ref = await c.put_blob(b"python blob " * 20000, ".bin")
     ack = await c.publish("evt.interop.python.said", "interop.said.v1", {"lang": "python"}, blob=ref, headers={"x-lang": "py"})
     out["published"] = {"seq": ack.sequence, "id": ack.id, "blob": dataclasses.asdict(ref)}
+    # State change events: genuine ones are delivered, tampered, forged and unsigned ones are dropped and reported.
+    keys, errs = [parse_state_key(a.state_key)], []
+    state = await asyncio.wait_for(take(c.subscribe("evt.pulse.state.>", since=a.since, state_keys=keys, on_error=errs.append), 2), 30)
+
+    async def fetch_keys():
+        return keys
+
+    errs2 = []
+    state2 = await asyncio.wait_for(take(c.subscribe("evt.pulse.state.>", since=a.since, state_keys_func=fetch_keys, on_error=errs2.append), 2), 30)
+    skipped = await asyncio.wait_for(take(c.subscribe("evt.pulse.state.>", since=a.since, unverified_state_changes=True), 5), 30)
+    out["state"] = {"ids": [e.id for e in state], "errors": len(errs), "func_ids": [e.id for e in state2], "func_errors": len(errs2),
+                    "unverified_ids": [e.id for e in skipped]}
+    # Request/reply (ADR-0044): request from a Go responder, then serve one request for a Go caller.
+    out["go_reply_b64"] = base64.b64encode(await c.request("svc.interop.go.echo", b"from python", timeout=5)).decode()
+    served = asyncio.get_running_loop().create_future()
+
+    def handler(data):
+        if not served.done():
+            served.set_result(data)
+        return b"py:" + data
+
+    sub = await c.respond(a.serve, handler)
+    open(a.ready, "w").close()
+    out["served_b64"] = base64.b64encode(await asyncio.wait_for(served, 30)).decode()
+    await sub.drain()
     await c.close()
     print(json.dumps(out))
 
