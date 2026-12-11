@@ -57,7 +57,7 @@ test('range: an end alone and a start alone select the right events, newest and 
 
 test('range: the filter bar writes start and end to the URL and refuses an end before the start', async ({ page }) => {
   await page.goto(`/explorer?subject=${subject}`)
-  await page.getByLabel('Start').fill('2026-03-01T10:00')
+  await page.getByLabel('Start', { exact: true }).fill('2026-03-01T10:00')
   await page.getByLabel('End').fill('2026-03-01T09:00')
   await expect(page.getByText('The end is before the start.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Apply' })).toBeDisabled()
