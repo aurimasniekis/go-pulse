@@ -162,15 +162,19 @@ payload. A `subscribe` grant on `_sys.state.>` (or one name) reads it; `_sys.sta
 
 Both are signed so a reader can tell they came from pulsed. The signature covers the subject, the `Nats-Msg-Id` and
 the body. The public keys are at `GET /api/v1/state-keys` (no token) and `GET /api/admin/v1/states/keys`; earlier keys
-stay listed after a rotation. The Go SDK verifies by default (`pulse.StateKeys`, `pulse.StateKeysFunc`,
-`pulse.FetchStateKeys`, `pulse.VerifyStateChange`); the [Go SDK page](/clients/go) has the details. pulsed's outbound
+stay listed after a rotation. The Go, Python and TypeScript SDKs verify by default (Go: `pulse.StateKeys`, `pulse.StateKeysFunc`,
+`pulse.FetchStateKeys`, `pulse.VerifyStateChange`); the [Go](/clients/go), [Python](/clients/python#state-change-events) and
+[TypeScript](/clients/typescript#state-change-events) SDK pages have the details. A plain NATS client can verify with the
+conformance vectors in [`sdk/conformance/statesig.json`](https://github.com/aurimasniekis/go-pulse/blob/main/sdk/conformance/statesig.json):
+fixed test keys, signed messages that must verify, and tampered, forged, unsigned and malformed ones that must not (with the
+error each gives). pulsed's outbound
 webhooks skip state change messages that fail verification, the explorer and the live tail show `verified`, and
 `pulse_state_events_unverified_total` with the `state_unverified` [alert](/operators/monitoring) report failures.
 
 ### Upgrading
 
 Every existing subscriber, durable consumer or outbound webhook whose filter covers `evt.pulse.state.changed.*`
-(for example `evt.>`) starts receiving these events once a state publishes them. A Go SDK subscriber receives them only
+(for example `evt.>`) starts receiving these events once a state publishes them. A Go, Python or TypeScript SDK subscriber receives them only
 once it is given the signing keys. To exclude them use a narrower filter, or set `change_events` to `false`.
 
 ## Limits and sizing

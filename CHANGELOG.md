@@ -19,6 +19,16 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   at consent. See the "AI apps (MCP)" guide and ADR-0049 and ADR-0050.
 - Dashboard: an MCP apps page (connection snippets, the tools and the grant each needs, OAuth status, connected apps with
   disconnect and delete) and the consent page for apps connecting with OAuth.
+- Python and TypeScript SDKs verify state change signatures, as the Go SDK does: subscriptions on `evt.pulse.state.>` drop and
+  report events that fail (`state_keys`/`stateKeys`, `state_keys_func`/`stateKeysFunc`, opt-out `unverified_state_changes`/
+  `unverifiedStateChanges`), with `verify_state_change`/`verifyStateChange` and `fetch_state_keys`/`fetchStateKeys` for direct use.
+  The Python package now depends on PyNaCl.
+- Conformance vectors for the state signature (`sdk/conformance/statesig.json`): fixed test keys, valid messages and negative
+  cases (wrong subject, ID or body, unknown key, malformed or duplicate headers, mismatched `Nats-Subject`). The Go, Python and
+  TypeScript tests all read them, so a plain NATS client can check its own verifier against them.
+- Python and TypeScript SDKs: `respond` serves request/reply (needs a `reply` grant). `make test-sdk-interop` now covers
+  request/reply and state change verification from Python and TypeScript, against a Go requester and responder, under the
+  ADR-0044 reply grants.
 - Admin API: `/mcp/apps`, `/mcp/requests` (get, approve, deny), `/mcp/connections/{id}/revoke`, `DELETE /mcp/apps/{id}`.
 - Admin API: `GET /states/engine` reports the States engine's health (lag, progress, evaluation, error and abort counters
   since start, memory) from what the `pulse_state_*` metrics already measure.

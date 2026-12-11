@@ -1,0 +1,363 @@
+{
+  "version": 1,
+  "description": "Pulse-State-Signature conformance vectors shared by the Go, Python and TypeScript SDKs. The signature covers 'pulse.state.changed.v1' LF subject LF Nats-Msg-Id LF hex(sha256(body)). 'seed' is the public test seed of the signing key; 'keys' are the public keys a verifier trusts (public_key is base64url without padding, key_id is base32 of the first 10 bytes of its SHA-256). headers hold every value of each header, in order. A case lists 'keys' (public keys) to override the trusted set. Errors: unsigned (no signature header), malformed (header or message ID shape), unknown_key (kid not trusted), bad_signature.",
+  "seed": "cHVsc2Ugc3RhdGVzaWcgY29uZm9ybWFuY2UgY3VycmVudA",
+  "keys": [
+    {
+      "key_id": "5X5FKTHKD7VWOAYD",
+      "public_key": "4A0HFWNb70BG3TMaPkj34D3ImEbs00XifGJYUV3j9Q0"
+    },
+    {
+      "key_id": "35JO32HCFMOLT4LF",
+      "public_key": "U3QZ11LP26u-2cuEMG2qPxS_BAKNIvnURYuYBanuhnY"
+    }
+  ],
+  "invalid_public_keys": [
+    "",
+    "AAAA",
+    "!!",
+    "4A0HFWNb70BG3TMaPkj34D3ImEbs00XifGJYUV3j9Q0AA",
+    "4A0HFWNb70BG3TMaPkj34D3ImEbs00XifGJYUV3j"
+  ],
+  "valid": [
+    {
+      "name": "change event",
+      "subject": "evt.pulse.state.changed.car.driving",
+      "headers": {
+        "Nats-Msg-Id": [
+          "state-01example-3"
+        ],
+        "Pulse-State-Signature": [
+          "v1;kid=5X5FKTHKD7VWOAYD;sig=LFSVpDpcn3Gdw5muTbBBFuiAm4sQi7kkOQ8g4iAqkzMc68RBFeqZvmEyuV6Sb8tn5ybEaewcOyv-jhhVo28HAA"
+        ]
+      },
+      "body": "{\"name\":\"car.driving\",\"revision\":3,\"value\":true}"
+    },
+    {
+      "name": "core notification",
+      "subject": "_sys.state.car.driving",
+      "headers": {
+        "Nats-Msg-Id": [
+          "state-01example-3"
+        ],
+        "Pulse-State-Signature": [
+          "v1;kid=5X5FKTHKD7VWOAYD;sig=_Nryhejg37m1-bkCg5nn1RX5YJj6_QzkcxN4Bw1HK-CrWIOK8ZrAJrKv0Yke2qsMW_vmkafREsDzYCxXbD0eDw"
+        ]
+      },
+      "body": "{\"name\":\"car.driving\",\"revision\":3,\"value\":true}"
+    },
+    {
+      "name": "retired key still listed",
+      "subject": "evt.pulse.state.changed.car.driving",
+      "headers": {
+        "Nats-Msg-Id": [
+          "state-01example-2"
+        ],
+        "Pulse-State-Signature": [
+          "v1;kid=35JO32HCFMOLT4LF;sig=cjLWJca9MFlyZNB-x0pw4RT1yab6qV_n7f1M8ItQQjAnsZCs0XqjuGrxXWEENO5GTq4-J62IR9qROCy4XeKpDw"
+        ]
+      },
+      "body": "{\"name\":\"car.driving\",\"revision\":3,\"value\":true}"
+    },
+    {
+      "name": "empty body",
+      "subject": "evt.pulse.state.changed.car.driving",
+      "headers": {
+        "Nats-Msg-Id": [
+          "state-01example-4"
+        ],
+        "Pulse-State-Signature": [
+          "v1;kid=5X5FKTHKD7VWOAYD;sig=d0p8hhgf-z6G4Xxyt8Iz4bGYQzJHyRxslClirhiGOofW1pkop5Y1nish2D6t_SJu9ZZl4sZt4tVmKTamCI9GAQ"
+        ]
+      },
+      "body": ""
+    },
+    {
+      "name": "non-ASCII body",
+      "subject": "evt.pulse.state.changed.car.driving",
+      "headers": {
+        "Nats-Msg-Id": [
+          "state-01example-5"
+        ],
+        "Pulse-State-Signature": [
+          "v1;kid=5X5FKTHKD7VWOAYD;sig=MkkjVhyI33QecXH1zs3sh-MADPSgmvDz2lz8o1H4zirLcM1h5AxRajQTikcW9tpDiT_IMrsLOEuS4vaN_NFVDw"
+        ]
+      },
+      "body": "{\"value\":\"é✓\"}"
+    },
+    {
+      "name": "matching Nats-Subject header",
+      "subject": "evt.pulse.state.changed.car.driving",
+      "headers": {
+        "Nats-Msg-Id": [
+          "state-01example-3"
+        ],
+        "Nats-Subject": [
+          "evt.pulse.state.changed.car.driving"
+        ],
+        "Pulse-State-Signature": [
+          "v1;kid=5X5FKTHKD7VWOAYD;sig=LFSVpDpcn3Gdw5muTbBBFuiAm4sQi7kkOQ8g4iAqkzMc68RBFeqZvmEyuV6Sb8tn5ybEaewcOyv-jhhVo28HAA"
+        ]
+      },
+      "body": "{\"name\":\"car.driving\",\"revision\":3,\"value\":true}"
+    }
+  ],
+  "invalid": [
+    {
+      "name": "wrong subject kind",
+      "subject": "_sys.state.car.driving",
+      "headers": {
+        "Nats-Msg-Id": [
+          "state-01example-3"
+        ],
+        "Pulse-State-Signature": [
+          "v1;kid=5X5FKTHKD7VWOAYD;sig=LFSVpDpcn3Gdw5muTbBBFuiAm4sQi7kkOQ8g4iAqkzMc68RBFeqZvmEyuV6Sb8tn5ybEaewcOyv-jhhVo28HAA"
+        ]
+      },
+      "body": "{\"name\":\"car.driving\",\"revision\":3,\"value\":true}",
+      "error": "bad_signature"
+    },
+    {
+      "name": "wrong state",
+      "subject": "evt.pulse.state.changed.car.parked",
+      "headers": {
+        "Nats-Msg-Id": [
+          "state-01example-3"
+        ],
+        "Pulse-State-Signature": [
+          "v1;kid=5X5FKTHKD7VWOAYD;sig=LFSVpDpcn3Gdw5muTbBBFuiAm4sQi7kkOQ8g4iAqkzMc68RBFeqZvmEyuV6Sb8tn5ybEaewcOyv-jhhVo28HAA"
+        ]
+      },
+      "body": "{\"name\":\"car.driving\",\"revision\":3,\"value\":true}",
+      "error": "bad_signature"
+    },
+    {
+      "name": "wrong message id",
+      "subject": "evt.pulse.state.changed.car.driving",
+      "headers": {
+        "Nats-Msg-Id": [
+          "state-01example-4"
+        ],
+        "Pulse-State-Signature": [
+          "v1;kid=5X5FKTHKD7VWOAYD;sig=LFSVpDpcn3Gdw5muTbBBFuiAm4sQi7kkOQ8g4iAqkzMc68RBFeqZvmEyuV6Sb8tn5ybEaewcOyv-jhhVo28HAA"
+        ]
+      },
+      "body": "{\"name\":\"car.driving\",\"revision\":3,\"value\":true}",
+      "error": "bad_signature"
+    },
+    {
+      "name": "wrong body",
+      "subject": "evt.pulse.state.changed.car.driving",
+      "headers": {
+        "Nats-Msg-Id": [
+          "state-01example-3"
+        ],
+        "Pulse-State-Signature": [
+          "v1;kid=5X5FKTHKD7VWOAYD;sig=LFSVpDpcn3Gdw5muTbBBFuiAm4sQi7kkOQ8g4iAqkzMc68RBFeqZvmEyuV6Sb8tn5ybEaewcOyv-jhhVo28HAA"
+        ]
+      },
+      "body": "{\"name\":\"car.driving\",\"revision\":4,\"value\":true}",
+      "error": "bad_signature"
+    },
+    {
+      "name": "no message id",
+      "subject": "evt.pulse.state.changed.car.driving",
+      "headers": {
+        "Pulse-State-Signature": [
+          "v1;kid=5X5FKTHKD7VWOAYD;sig=LFSVpDpcn3Gdw5muTbBBFuiAm4sQi7kkOQ8g4iAqkzMc68RBFeqZvmEyuV6Sb8tn5ybEaewcOyv-jhhVo28HAA"
+        ]
+      },
+      "body": "{\"name\":\"car.driving\",\"revision\":3,\"value\":true}",
+      "error": "malformed"
+    },
+    {
+      "name": "two message ids",
+      "subject": "evt.pulse.state.changed.car.driving",
+      "headers": {
+        "Nats-Msg-Id": [
+          "state-01example-3",
+          "state-01example-3"
+        ],
+        "Pulse-State-Signature": [
+          "v1;kid=5X5FKTHKD7VWOAYD;sig=LFSVpDpcn3Gdw5muTbBBFuiAm4sQi7kkOQ8g4iAqkzMc68RBFeqZvmEyuV6Sb8tn5ybEaewcOyv-jhhVo28HAA"
+        ]
+      },
+      "body": "{\"name\":\"car.driving\",\"revision\":3,\"value\":true}",
+      "error": "malformed"
+    },
+    {
+      "name": "unsigned",
+      "subject": "evt.pulse.state.changed.car.driving",
+      "headers": {
+        "Nats-Msg-Id": [
+          "state-01example-3"
+        ]
+      },
+      "body": "{\"name\":\"car.driving\",\"revision\":3,\"value\":true}",
+      "error": "unsigned"
+    },
+    {
+      "name": "duplicate signature headers",
+      "subject": "evt.pulse.state.changed.car.driving",
+      "headers": {
+        "Nats-Msg-Id": [
+          "state-01example-3"
+        ],
+        "Pulse-State-Signature": [
+          "v1;kid=5X5FKTHKD7VWOAYD;sig=LFSVpDpcn3Gdw5muTbBBFuiAm4sQi7kkOQ8g4iAqkzMc68RBFeqZvmEyuV6Sb8tn5ybEaewcOyv-jhhVo28HAA",
+          "v1;kid=5X5FKTHKD7VWOAYD;sig=LFSVpDpcn3Gdw5muTbBBFuiAm4sQi7kkOQ8g4iAqkzMc68RBFeqZvmEyuV6Sb8tn5ybEaewcOyv-jhhVo28HAA"
+        ]
+      },
+      "body": "{\"name\":\"car.driving\",\"revision\":3,\"value\":true}",
+      "error": "malformed"
+    },
+    {
+      "name": "mismatched Nats-Subject",
+      "subject": "evt.pulse.state.changed.car.driving",
+      "headers": {
+        "Nats-Msg-Id": [
+          "state-01example-3"
+        ],
+        "Nats-Subject": [
+          "evt.other.state.x"
+        ],
+        "Pulse-State-Signature": [
+          "v1;kid=5X5FKTHKD7VWOAYD;sig=LFSVpDpcn3Gdw5muTbBBFuiAm4sQi7kkOQ8g4iAqkzMc68RBFeqZvmEyuV6Sb8tn5ybEaewcOyv-jhhVo28HAA"
+        ]
+      },
+      "body": "{\"name\":\"car.driving\",\"revision\":3,\"value\":true}",
+      "error": "malformed"
+    },
+    {
+      "name": "duplicate Nats-Subject",
+      "subject": "evt.pulse.state.changed.car.driving",
+      "headers": {
+        "Nats-Msg-Id": [
+          "state-01example-3"
+        ],
+        "Nats-Subject": [
+          "evt.pulse.state.changed.car.driving",
+          "evt.pulse.state.changed.car.driving"
+        ],
+        "Pulse-State-Signature": [
+          "v1;kid=5X5FKTHKD7VWOAYD;sig=LFSVpDpcn3Gdw5muTbBBFuiAm4sQi7kkOQ8g4iAqkzMc68RBFeqZvmEyuV6Sb8tn5ybEaewcOyv-jhhVo28HAA"
+        ]
+      },
+      "body": "{\"name\":\"car.driving\",\"revision\":3,\"value\":true}",
+      "error": "malformed"
+    },
+    {
+      "name": "unknown key id",
+      "subject": "evt.pulse.state.changed.car.driving",
+      "headers": {
+        "Nats-Msg-Id": [
+          "state-01example-3"
+        ],
+        "Pulse-State-Signature": [
+          "v1;kid=PUE63P57NHOOE2PR;sig=cH_tpu8jGhMSPOnY-xXit262EZpvgNp2vXF7v43py7JCOMv5ifjsqyNDvFSpB6Cc41CYG4qcHMntsWGBwcObDQ"
+        ]
+      },
+      "body": "{\"name\":\"car.driving\",\"revision\":3,\"value\":true}",
+      "error": "unknown_key"
+    },
+    {
+      "name": "no trusted keys",
+      "subject": "evt.pulse.state.changed.car.driving",
+      "headers": {
+        "Nats-Msg-Id": [
+          "state-01example-3"
+        ],
+        "Pulse-State-Signature": [
+          "v1;kid=5X5FKTHKD7VWOAYD;sig=LFSVpDpcn3Gdw5muTbBBFuiAm4sQi7kkOQ8g4iAqkzMc68RBFeqZvmEyuV6Sb8tn5ybEaewcOyv-jhhVo28HAA"
+        ]
+      },
+      "body": "{\"name\":\"car.driving\",\"revision\":3,\"value\":true}",
+      "keys": [],
+      "error": "unknown_key"
+    },
+    {
+      "name": "forged key id",
+      "subject": "evt.pulse.state.changed.car.driving",
+      "headers": {
+        "Nats-Msg-Id": [
+          "state-01example-3"
+        ],
+        "Pulse-State-Signature": [
+          "v1;kid=5X5FKTHKD7VWOAYD;sig=cH_tpu8jGhMSPOnY-xXit262EZpvgNp2vXF7v43py7JCOMv5ifjsqyNDvFSpB6Cc41CYG4qcHMntsWGBwcObDQ"
+        ]
+      },
+      "body": "{\"name\":\"car.driving\",\"revision\":3,\"value\":true}",
+      "error": "bad_signature"
+    },
+    {
+      "name": "unknown version",
+      "subject": "evt.pulse.state.changed.car.driving",
+      "headers": {
+        "Nats-Msg-Id": [
+          "state-01example-3"
+        ],
+        "Pulse-State-Signature": [
+          "v2;kid=5X5FKTHKD7VWOAYD;sig=LFSVpDpcn3Gdw5muTbBBFuiAm4sQi7kkOQ8g4iAqkzMc68RBFeqZvmEyuV6Sb8tn5ybEaewcOyv-jhhVo28HAA"
+        ]
+      },
+      "body": "{\"name\":\"car.driving\",\"revision\":3,\"value\":true}",
+      "error": "malformed"
+    },
+    {
+      "name": "garbage signature",
+      "subject": "evt.pulse.state.changed.car.driving",
+      "headers": {
+        "Nats-Msg-Id": [
+          "state-01example-3"
+        ],
+        "Pulse-State-Signature": [
+          "v1;kid=x;sig=!!"
+        ]
+      },
+      "body": "{\"name\":\"car.driving\",\"revision\":3,\"value\":true}",
+      "error": "malformed"
+    },
+    {
+      "name": "short signature",
+      "subject": "evt.pulse.state.changed.car.driving",
+      "headers": {
+        "Nats-Msg-Id": [
+          "state-01example-3"
+        ],
+        "Pulse-State-Signature": [
+          "v1;kid=5X5FKTHKD7VWOAYD;sig=AAAA"
+        ]
+      },
+      "body": "{\"name\":\"car.driving\",\"revision\":3,\"value\":true}",
+      "error": "malformed"
+    },
+    {
+      "name": "empty header",
+      "subject": "evt.pulse.state.changed.car.driving",
+      "headers": {
+        "Nats-Msg-Id": [
+          "state-01example-3"
+        ],
+        "Pulse-State-Signature": [
+          ""
+        ]
+      },
+      "body": "{\"name\":\"car.driving\",\"revision\":3,\"value\":true}",
+      "error": "malformed"
+    },
+    {
+      "name": "extra field",
+      "subject": "evt.pulse.state.changed.car.driving",
+      "headers": {
+        "Nats-Msg-Id": [
+          "state-01example-3"
+        ],
+        "Pulse-State-Signature": [
+          "v1;kid=5X5FKTHKD7VWOAYD;sig=LFSVpDpcn3Gdw5muTbBBFuiAm4sQi7kkOQ8g4iAqkzMc68RBFeqZvmEyuV6Sb8tn5ybEaewcOyv-jhhVo28HAA;x=1"
+        ]
+      },
+      "body": "{\"name\":\"car.driving\",\"revision\":3,\"value\":true}",
+      "error": "malformed"
+    }
+  ]
+}

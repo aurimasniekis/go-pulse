@@ -5,13 +5,14 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import inspect
 import json
 import re
 import ssl
 import time as _time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, AsyncIterator, Dict, Optional, Union
+from typing import Any, AsyncIterator, Callable, Dict, Optional, Sequence, Union
 
 import nats
 from nats.aio.client import Client as NATS
@@ -22,6 +23,7 @@ from nats.errors import TimeoutError as NatsTimeout
 
 from . import envelope
 from .envelope import BlobRef, Event
+from .statesig import DELIVER, DROP, RETRY, KeysFunc, StateDropped, StateKey, StateVerifier
 
 DEFAULT_STREAM = "EVENTS"
 BLOBS_BUCKET = "blobs"
@@ -136,19 +138,52 @@ class Client:
         msg = await self.nc.request(subject, data, timeout=timeout)
         return msg.data
 
+    async def respond(self, subject: str, handler: Callable[[bytes], Any], *, queue: str = "") -> Any:
+        """Serves requests on subject (needs a reply grant): handler(payload) returns the reply, bytes or str, or an
+        awaitable of one. Requests from clients holding no matching request grant never reach it (ADR-0044). A handler that
+        raises sends no reply, and the requester times out. Returns the nats-py subscription (unsubscribe() stops it)."""
+
+        async def cb(msg: Any) -> None:
+            if not msg.reply:
+                return
+            try:
+                out = handler(msg.data)
+                if inspect.isawaitable(out):
+                    out = await out
+            except Exception:  # noqa: BLE001 (no reply: the requester times out)
+                return
+            await msg.respond(out.encode() if isinstance(out, str) else bytes(out or b""))
+
+        sub = await self.nc.subscribe(subject, queue=queue, cb=cb)
+        await self.nc.flush()
+        return sub
+
     # --- subscribe
 
     async def subscribe(self, filter: str, *, since: Union[str, datetime, int, None] = None, seq: Optional[int] = None,
                         new: bool = False, durable: Optional[str] = None, stream: Optional[str] = None,
-                        batch: int = 100, ack_wait: float = 30.0, max_deliver: int = -1) -> AsyncIterator[Any]:
+                        batch: int = 100, ack_wait: float = 30.0, max_deliver: int = -1,
+                        state_keys: Sequence[StateKey] = (), state_keys_func: Optional[KeysFunc] = None,
+                        unverified_state_changes: bool = False, state_max_deliveries: int = 0,
+                        on_error: Optional[Callable[[Exception], Any]] = None) -> AsyncIterator[Any]:
         """Yields events matching filter, in order. Without durable: an ordered, ack-less consumer that resumes after
         reconnects (yields Event). With durable: the consumer "<client-id>_<durable>" keeps its position on the server
         and yields Delivery objects (ack/nak/term). A delivery still unsettled when the loop moves to the next one is
         acked; one unsettled when you leave the loop, and messages fetched but not yet yielded, are redelivered after
-        ack_wait (at-least-once, as with the Go SDK's Stop)."""
+        ack_wait (at-least-once, as with the Go SDK's Stop).
+
+        Events under evt.pulse.state.> are state change events: pulsed signs them, and the subscription verifies the
+        Pulse-State-Signature before yielding (see pulse.statesig). Give it the public keys (state_keys, or
+        state_keys_func, an async function such as `lambda: fetch_state_keys(base_url)`, called at the start and again,
+        at most once a minute, for an unknown key). An event that fails is not yielded: on_error(exc) gets a
+        StateUnverified (StateKeysMissing once, when no keys are configured at all). A durable retries an event whose key
+        could not be obtained (nak with a growing delay) up to state_max_deliveries (default 10), then terms it and
+        reports StateDropped. unverified_state_changes=True opts out, for tools that only inspect them."""
         stream = stream or self.stream
         if stream == DEFAULT_STREAM:
             envelope.validate_filter(filter)
+        sv = StateVerifier(state_keys, state_keys_func, unverified_state_changes, state_max_deliveries)
+        await sv.prefetch()
         policy, opt_time, opt_seq = api.DeliverPolicy.ALL, None, None
         since_ns = parse_since(since)
         if since_ns is not None:
@@ -158,10 +193,10 @@ class Client:
         elif new:
             policy = api.DeliverPolicy.NEW
         if durable:
-            async for d in self._durable(stream, filter, durable, policy, opt_time, opt_seq, batch, ack_wait, max_deliver):
+            async for d in self._durable(stream, filter, durable, policy, opt_time, opt_seq, batch, ack_wait, max_deliver, sv, on_error):
                 yield d
         else:
-            async for e in self._ordered(stream, filter, policy, opt_time, opt_seq, batch):
+            async for e in self._ordered(stream, filter, policy, opt_time, opt_seq, batch, sv, on_error):
                 yield e
 
     @staticmethod
@@ -177,8 +212,15 @@ class Client:
             e.stream_time_ns = int(toks[idx])
         return e
 
+    @staticmethod
+    async def _report(on_error: Optional[Callable[[Exception], Any]], err: Optional[Exception]) -> None:
+        if err is not None and on_error is not None:
+            r = on_error(err)
+            if inspect.isawaitable(r):
+                await r
+
     async def _ordered(self, stream: str, filter: str, policy: Any, opt_time: Optional[str], opt_seq: Optional[int],
-                       batch: int) -> AsyncIterator[Event]:
+                       batch: int, sv: StateVerifier, on_error: Optional[Callable[[Exception], Any]]) -> AsyncIterator[Event]:
         last_seq: Optional[int] = None
         n = 0
         while True:
@@ -204,14 +246,18 @@ class Client:
                             raise _Reset()
                         expected += 1
                         last_seq = md.sequence.stream
-                        yield self._event(m)
+                        action, err = await sv.check(m.subject, m.headers, m.data)
+                        await self._report(on_error, err)  # an ack-less consumer has no retry: RETRY is a drop here
+                        if action == DELIVER:
+                            yield self._event(m)
             except (_Reset, NotFoundError):
                 pass
             finally:
                 await psub.unsubscribe()
 
     async def _durable(self, stream: str, filter: str, durable: str, policy: Any, opt_time: Optional[str],
-                       opt_seq: Optional[int], batch: int, ack_wait: float, max_deliver: int) -> AsyncIterator[Delivery]:
+                       opt_seq: Optional[int], batch: int, ack_wait: float, max_deliver: int, sv: StateVerifier,
+                       on_error: Optional[Callable[[Exception], Any]]) -> AsyncIterator[Delivery]:
         name = f"{self.client_id}_{durable}"
         cfg = api.ConsumerConfig(name=name, durable_name=name, filter_subject=filter, ack_policy=api.AckPolicy.EXPLICIT,
                                  deliver_policy=policy, opt_start_time=opt_time, opt_start_seq=opt_seq, ack_wait=ack_wait,
@@ -229,6 +275,20 @@ class Client:
                 except NatsTimeout:
                     continue
                 for m in msgs:
+                    action, err = await sv.check(m.subject, m.headers, m.data)
+                    if action == RETRY:
+                        n = m.metadata.num_delivered
+                        if sv.give_up(n, max_deliver if max_deliver > 0 else 0):
+                            await self._report(on_error, StateDropped(f"pulse: state change event dropped, keys unavailable: {err}"))
+                            await m.term()
+                        else:
+                            await self._report(on_error, err)
+                            await m.nak(delay=min(2.0 ** (n - 1), 60.0))
+                        continue
+                    await self._report(on_error, err)
+                    if action == DROP:
+                        await m.term()
+                        continue
                     d = Delivery(self._event(m), m)
                     yield d
                     if not d.settled:

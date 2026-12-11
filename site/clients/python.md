@@ -91,15 +91,37 @@ microseconds), `content_type`, `data` (bytes), `blob`, `extra` (other headers), 
 Times are integers in nanoseconds because `ce-time` and stream timestamps carry nanoseconds that `datetime` would
 round.
 
+## State change events
+
+Events under `evt.pulse.state.>` are signed by pulsed (`Pulse-State-Signature`, see [States](/operators/states#verifying-the-signature)). A subscription verifies them before yielding, as the [Go SDK](/clients/go) does. Give it the public keys:
+
+```python
+from pulse import fetch_state_keys
+
+keys = await fetch_state_keys("https://events.example.com")        # GET /api/v1/state-keys, no token
+async for e in c.subscribe("evt.pulse.state.>", state_keys=keys, on_error=print):
+    ...
+# or let the subscription fetch them, and re-fetch (at most once a minute) for a key it does not know:
+c.subscribe("evt.pulse.state.>", state_keys_func=lambda: fetch_state_keys("https://events.example.com"))
+```
+
+An event that fails is not yielded: `on_error(exc)` gets a `StateUnverified` (`StateKeysMissing` once when no keys are configured, so those events are dropped; `unverified_state_changes=True` opts out). A durable subscription whose key lookup fails nak's the event with a growing delay and terms it after `state_max_deliveries` (default 10), reporting `StateDropped`. To check a message yourself, use `verify_state_change(subject, headers, body, keys)`, which raises `Unsigned`, `Malformed`, `UnknownKey` or `BadSignature`; `parse_state_keys` reads the keys endpoint's JSON. nats-py keeps one value per header name, so a message with a repeated signature or `Nats-Subject` header is not told apart from one without when it comes from a subscription; pass lists to `verify_state_change` if you read headers another way. Verification needs PyNaCl (installed with the SDK).
+
+The vectors in `sdk/conformance/statesig.json` are shared with the Go and TypeScript SDKs.
+
 ## Request/reply and blobs
 
 ```python
 reply = await c.request("svc.weather.now", b'{"city":"Vilnius"}', timeout=5.0)   # needs a request grant
 
+sub = await c.respond("svc.weather.now", lambda data: b'{"temp":7}')               # needs a reply grant; await sub.drain() stops it
+
 ref = await c.put_blob(jpeg_bytes, ".jpg")                                          # needs a blobs grant
 await c.publish("evt.home.camera.snapshot", "home.camera.snapshot.v1", {"camera": "porch"}, blob=ref)
 data = await c.get_blob(e.blob)                                                     # checks the SHA-256
 ```
+
+`respond` serves requests: the handler gets the payload and returns bytes or a str (or an awaitable of one); one that raises sends no reply and the requester times out. A responder answers only clients that hold a matching `request` or `publish` grant ([ADR-0044](https://github.com/aurimasniekis/go-pulse/blob/main/docs/DECISIONS.md)); the interop test checks Python against Go in both directions.
 
 Blobs use the NATS object store protocol over the granted subjects and are interchangeable with the Go and TypeScript
 SDKs.
