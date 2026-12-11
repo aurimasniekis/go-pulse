@@ -5,6 +5,18 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-11
+
+### Fixed
+
+- Dashboard: added a favicon (SVG, PNG fallbacks and apple-touch-icon) from the Pulse logo.
+- Dashboard: roomier table rows, so tag chips and badges no longer touch the row borders (dense tables are unchanged).
+- Dashboard: Clients page columns rebalanced; grants show as wrapped chips with "+N more" and the full list on hover.
+
+### Upgrading
+
+No migrations and no configuration changes: see [Upgrading to 0.2.1](https://aurimasniekis.github.io/go-pulse/operators/upgrades#upgrading-to-0-2-1).
+
 ## [0.2.0] - 2026-12-11
 
 ### Known limitations
@@ -560,7 +572,8 @@ clients, webhooks, bans, alerts and backups. The image is `docker.io/aurimasniek
   throttled, audited and, on the public listener, count toward bans (`dashboard` source).
 - Outbound webhook delivery errors never include the destination URL, which can carry a secret.
 
-[Unreleased]: https://github.com/aurimasniekis/go-pulse/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/aurimasniekis/go-pulse/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/aurimasniekis/go-pulse/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/aurimasniekis/go-pulse/compare/v0.1.9...v0.2.0
 [0.1.9]: https://github.com/aurimasniekis/go-pulse/compare/v0.1.8...v0.1.9
 [0.1.8]: https://github.com/aurimasniekis/go-pulse/compare/v0.1.7...v0.1.8

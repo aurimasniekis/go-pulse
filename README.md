@@ -144,7 +144,7 @@ Images are on Docker Hub as [`aurimasniekis/pulsed`](https://hub.docker.com/r/au
 digest and verify it first:
 
 ```sh
-gh attestation verify oci://docker.io/aurimasniekis/pulsed:0.2.0 --repo aurimasniekis/go-pulse
+gh attestation verify oci://docker.io/aurimasniekis/pulsed:0.2.1 --repo aurimasniekis/go-pulse
 ```
 
 Every release is listed in [CHANGELOG.md](CHANGELOG.md); [What's new in 0.2.0](https://aurimasniekis.github.io/go-pulse/releases/v0.2.0) shows the changes with screenshots.
