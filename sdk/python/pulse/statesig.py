@@ -15,6 +15,7 @@ import asyncio
 import base64
 import hashlib
 import json
+import re
 import time as _time
 import urllib.request
 from dataclasses import dataclass
@@ -134,9 +135,11 @@ def _parse(v: str) -> Tuple[str, bytes]:
         raise Malformed("pulse: malformed state signature header")
     kid, s = parts[1][4:], parts[2][4:]
     try:
-        if not kid or "=" in s:
+        if not kid or not re.fullmatch(r"[A-Za-z0-9_-]*", s):
             raise ValueError
         sig = base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+        if base64.urlsafe_b64encode(sig).decode().rstrip("=") != s:
+            raise ValueError
     except ValueError:
         raise Malformed("pulse: malformed state signature header") from None
     if len(sig) != 64:

@@ -1,7 +1,6 @@
 {
   "version": 1,
-  "description": "Pulse-State-Signature conformance vectors shared by the Go, Python and TypeScript SDKs. The signature covers 'pulse.state.changed.v1' LF subject LF Nats-Msg-Id LF hex(sha256(body)). 'seed' is the public test seed of the signing key; 'keys' are the public keys a verifier trusts (public_key is base64url without padding, key_id is base32 of the first 10 bytes of its SHA-256). headers hold every value of each header, in order. A case lists 'keys' (public keys) to override the trusted set. Errors: unsigned (no signature header), malformed (header or message ID shape), unknown_key (kid not trusted), bad_signature.",
-  "seed": "cHVsc2Ugc3RhdGVzaWcgY29uZm9ybWFuY2UgY3VycmVudA",
+  "description": "Pulse-State-Signature conformance vectors shared by the Go, Python and TypeScript SDKs. The signature covers 'pulse.state.changed.v1' LF subject LF Nats-Msg-Id LF hex(sha256(body)). 'keys' are the public keys a verifier trusts (public_key is base64url without padding, key_id is base32 of the first 10 bytes of its SHA-256). headers hold every value of each header, in order. A case lists 'keys' (public keys) to override the trusted set. Errors: unsigned (no signature header), malformed (header or message ID shape), unknown_key (kid not trusted), bad_signature.",
   "keys": [
     {
       "key_id": "5X5FKTHKD7VWOAYD",
@@ -326,6 +325,20 @@
         ],
         "Pulse-State-Signature": [
           "v1;kid=5X5FKTHKD7VWOAYD;sig=AAAA"
+        ]
+      },
+      "body": "{\"name\":\"car.driving\",\"revision\":3,\"value\":true}",
+      "error": "malformed"
+    },
+    {
+      "name": "standard base64 alphabet signature",
+      "subject": "evt.pulse.state.changed.car.driving",
+      "headers": {
+        "Nats-Msg-Id": [
+          "state-01example-3"
+        ],
+        "Pulse-State-Signature": [
+          "v1;kid=5X5FKTHKD7VWOAYD;sig=LFSVpDpcn3Gdw5muTbBBFuiAm4sQi7kkOQ8g4iAqkzMc68RBFeqZvmEyuV6Sb8tn5ybEaewcOyv+jhhVo28HAA"
         ]
       },
       "body": "{\"name\":\"car.driving\",\"revision\":3,\"value\":true}",

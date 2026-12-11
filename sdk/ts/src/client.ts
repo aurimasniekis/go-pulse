@@ -237,8 +237,9 @@ export class Client {
     if (o.durable) {
       const name = `${this.clientId}_${o.durable}`
       const jsm = await jetstreamManager(this.nc)
+      let info: { config: { max_deliver?: number } } | undefined
       try {
-        await jsm.consumers.add(stream, {
+        info = await jsm.consumers.add(stream, {
           name,
           durable_name: name,
           filter_subject: filter,
@@ -251,12 +252,15 @@ export class Client {
       } catch (err) {
         if (!/already (exists|in use)/i.test(String(err))) throw err // keep the server's position
       }
-      msgs = await (await this.js.consumers.get(stream, name)).consume()
+      const cons = await this.js.consumers.get(stream, name)
+      // The give-up bound uses the durable's real MaxDeliver (an existing one keeps its own), as the Go SDK does.
+      const serverMaxDeliver = (info ?? (await cons.info())).config.max_deliver ?? 0
+      msgs = await cons.consume()
       try {
         for await (const m of msgs) {
           const { action, err } = await sv.check(m.subject, m.headers, m.data)
           if (action === 'retry') {
-            if (sv.giveUp(m.info.deliveryCount)) {
+            if (sv.giveUp(m.info.deliveryCount, serverMaxDeliver)) {
               report(new StateDroppedError(`pulse: state change event dropped, keys unavailable: ${err?.message ?? ''}`, { cause: err }))
               m.term()
             } else {

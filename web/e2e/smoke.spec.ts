@@ -30,13 +30,7 @@ test('streams: EVENTS is managed; create, inspect and delete a user stream', asy
 
   await table.getByRole('link', { name }).click()
   await expect(page.getByRole('heading', { name })).toBeVisible()
-  // A new stream has no consumers of its own. The rollup engine reads every stream with an ordered consumer (name: a 22
-  // character id and a counter), which can show up here; anything else is unexpected.
-  const consumers = page.getByTestId('consumers-table')
-  await expect(consumers).toBeVisible()
-  await expect
-    .poll(async () => (await consumers.locator('tbody tr td:first-child').allTextContents()).filter((n) => n !== 'No consumers' && !/^[A-Za-z0-9]{22}_\d+$/.test(n)))
-    .toEqual([])
+  await expect(page.getByTestId('consumers-table')).toContainText('No consumers')
 
   await page.getByRole('button', { name: 'Delete' }).click()
   const confirm = page.getByRole('dialog', { name: `Delete stream ${name}` })

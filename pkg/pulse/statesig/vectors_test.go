@@ -2,7 +2,6 @@ package statesig
 
 import (
 	"crypto/ed25519"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"os"
@@ -32,7 +31,6 @@ type vecCase struct {
 type vecFile struct {
 	Version     int       `json:"version"`
 	Description string    `json:"description"`
-	Seed        string    `json:"seed"`
 	Keys        []vecKey  `json:"keys"`
 	BadKeys     []string  `json:"invalid_public_keys"`
 	Valid       []vecCase `json:"valid"`
@@ -144,11 +142,10 @@ func TestGenerateVectors(t *testing.T) {
 	f := vecFile{
 		Version: 1,
 		Description: "Pulse-State-Signature conformance vectors shared by the Go, Python and TypeScript SDKs. The signature covers " +
-			"'pulse.state.changed.v1' LF subject LF Nats-Msg-Id LF hex(sha256(body)). 'seed' is the public test seed of the signing key; " +
+			"'pulse.state.changed.v1' LF subject LF Nats-Msg-Id LF hex(sha256(body)). " +
 			"'keys' are the public keys a verifier trusts (public_key is base64url without padding, key_id is base32 of the first 10 bytes of its SHA-256). " +
 			"headers hold every value of each header, in order. A case lists 'keys' (public keys) to override the trusted set. " +
 			"Errors: unsigned (no signature header), malformed (header or message ID shape), unknown_key (kid not trusted), bad_signature.",
-		Seed:    base64.RawURLEncoding.EncodeToString([]byte("pulse statesig conformance current")),
 		Keys:    []vecKey{{cur.Key().ID, cur.Key().String()}, {old.Key().ID, old.Key().String()}},
 		BadKeys: []string{"", "AAAA", "!!", cur.Key().String() + "AA", cur.Key().String()[:40]},
 	}
@@ -193,6 +190,14 @@ func TestGenerateVectors(t *testing.T) {
 			Headers: clone(good, func(h map[string][]string) { h[Header] = []string{"v1;kid=x;sig=!!"} })},
 		{Name: "short signature", Subject: event, Body: body, Error: "malformed",
 			Headers: clone(good, func(h map[string][]string) { h[Header] = []string{"v1;kid=" + cur.Key().ID + ";sig=AAAA"} })},
+		{Name: "standard base64 alphabet signature", Subject: event, Body: body, Error: "malformed",
+			Headers: clone(good, func(h map[string][]string) {
+				s := strings.NewReplacer("-", "+", "_", "/").Replace(sigOf(good))
+				if s == sigOf(good) {
+					t.Fatal("vector signature has no URL-safe characters to swap")
+				}
+				h[Header] = []string{s}
+			})},
 		{Name: "empty header", Subject: event, Body: body, Error: "malformed",
 			Headers: clone(good, func(h map[string][]string) { h[Header] = []string{""} })},
 		{Name: "extra field", Subject: event, Body: body, Error: "malformed",

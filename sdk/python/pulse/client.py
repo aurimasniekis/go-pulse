@@ -263,10 +263,12 @@ class Client:
                                  deliver_policy=policy, opt_start_time=opt_time, opt_start_seq=opt_seq, ack_wait=ack_wait,
                                  max_deliver=max_deliver)
         # An existing durable keeps its server-side position: bind to it (updating it would fail for start changes).
+        # The give-up bound uses the durable's real MaxDeliver (an existing one keeps its own), as the Go SDK does.
         try:
-            await self.js.consumer_info(stream, name)
+            info = await self.js.consumer_info(stream, name)
         except NotFoundError:
-            await self.js.add_consumer(stream, cfg)
+            info = await self.js.add_consumer(stream, cfg)
+        server_max_deliver = int(getattr(info.config, "max_deliver", None) or 0)
         psub = await self.js.pull_subscribe_bind(consumer=name, stream=stream)
         try:
             while True:
@@ -278,7 +280,7 @@ class Client:
                     action, err = await sv.check(m.subject, m.headers, m.data)
                     if action == RETRY:
                         n = m.metadata.num_delivered
-                        if sv.give_up(n, max_deliver if max_deliver > 0 else 0):
+                        if sv.give_up(n, server_max_deliver):
                             await self._report(on_error, StateDropped(f"pulse: state change event dropped, keys unavailable: {err}"))
                             await m.term()
                         else:

@@ -43,6 +43,11 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ### Changed
 
+- Python and TypeScript SDKs: a subscription to events under `evt.pulse.state.>` (or `evt.>`) now verifies each state change
+  signature before yielding it. An existing subscriber that has no state keys stops receiving those events (a single
+  `StateKeysMissing` error is reported through `on_error`/`onError`) until it passes `state_keys`/`stateKeys` or
+  `state_keys_func`/`stateKeysFunc`, or opts out with `unverified_state_changes`/`unverifiedStateChanges`. Python now depends on
+  `pynacl>=1.5,<2`.
 - MCP OAuth (security review of the first release, ADR-0050): a known OAuth token that has expired or been replaced by a
   refresh answers 401 without feeding the ban detector (only values that are no token do), and the previous access token
   works for 60 seconds after a refresh; the registration, authorization, token and revoke limits count IPv6 callers by /64
