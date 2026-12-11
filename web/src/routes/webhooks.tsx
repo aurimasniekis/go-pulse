@@ -10,6 +10,7 @@ import {
   IconPlayerPlay,
   IconPlus,
   IconRefresh,
+  IconRepeat,
   IconSend,
   IconTrash,
 } from '@tabler/icons-react'
@@ -23,6 +24,7 @@ import { ConfirmModal } from '@/components/ConfirmModal'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { PageHeader } from '@/components/PageHeader'
 import { Can } from '@/components/Can'
+import { ReplayModal } from '@/components/ReplayModal'
 import { SecretModal } from '@/components/SecretModal'
 import { formatNumber, formatTime, timeAgo } from '@/lib/format'
 import { notifyErr, notifyOk } from '@/lib/notify'
@@ -433,9 +435,18 @@ function DeliveryLog({ hook, onClose }: { hook: OutboundHook | null; onClose: ()
               <Table.Td>{d.seq || '—'}</Table.Td>
               <Table.Td>{d.attempt}</Table.Td>
               <Table.Td>
-                <Badge size="sm" variant="light" color={outcomeColor[d.outcome]}>
-                  {d.outcome}
-                </Badge>
+                <Group gap={4} wrap="nowrap">
+                  <Badge size="sm" variant="light" color={outcomeColor[d.outcome]}>
+                    {d.outcome}
+                  </Badge>
+                  {d.replay_job && (
+                    <Tooltip label={`Sent by replay job ${d.replay_job}`}>
+                      <Badge size="sm" variant="outline" color="grape" data-testid="replay-badge">
+                        replay
+                      </Badge>
+                    </Tooltip>
+                  )}
+                </Group>
               </Table.Td>
               <Table.Td>
                 <Tooltip label={d.error || d.response_excerpt || '—'} multiline maw={420}>
@@ -471,6 +482,7 @@ function Outbound() {
   const [secret, setSecret] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<OutboundHook | null>(null)
   const [log, setLog] = useState<OutboundHook | null>(null)
+  const [replay, setReplay] = useState<OutboundHook | null>(null)
   const refresh = () => qc.invalidateQueries({ queryKey: ['hooks', 'out'] })
   const action = useMutation({
     mutationFn: async ({ h, op }: { h: OutboundHook; op: 'pause' | 'resume' | 'test' }) => {
@@ -566,6 +578,13 @@ function Outbound() {
                         <IconHistory size={14} />
                       </ActionIcon>
                     </Tooltip>
+                    <Can perm="webhooks.replay">
+                      <Tooltip label="Replay stored events to this hook">
+                        <ActionIcon aria-label={`Replay to ${h.name}`} onClick={() => setReplay(h)}>
+                          <IconRepeat size={14} />
+                        </ActionIcon>
+                      </Tooltip>
+                    </Can>
                     <Can perm="webhooks.write">
                     <Tooltip label="Send a test event">
                       <ActionIcon aria-label={`Test ${h.name}`} onClick={() => action.mutate({ h, op: 'test' })}>
@@ -602,6 +621,9 @@ function Outbound() {
         </Text>
       </SecretModal>
       <DeliveryLog hook={log} onClose={() => setLog(null)} />
+      <Can perm="webhooks.replay">
+        <ReplayModal opened={replay !== null} onClose={() => setReplay(null)} hookId={replay?.id} />
+      </Can>
       <ConfirmModal
         opened={deleting !== null}
         onClose={() => setDeleting(null)}

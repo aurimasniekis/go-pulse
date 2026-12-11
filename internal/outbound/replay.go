@@ -140,7 +140,7 @@ func (f ReplayFilter) audited() map[string]any {
 
 // StartReplay validates the request and starts a job that re-sends matching stored events to the hook, oldest first.
 // It returns at once; progress is read with ReplayJob and the job is stopped with CancelReplay.
-func (s *Service) StartReplay(ctx context.Context, hookID string, in ReplayInput, actor audit.Actor) (*ReplayJob, error) {
+func (s *Service) StartReplay(ctx context.Context, hookID string, in ReplayInput, actor audit.Actor) (*ReplayJob, error) { //nolint:contextcheck // the job runs on the service context, not the request's
 	if in.MaxEvents == 0 {
 		in.MaxEvents = ReplayDefaultMax
 	}
