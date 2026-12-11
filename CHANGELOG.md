@@ -12,7 +12,7 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   transaction as the change, so a crash or restart neither loses nor repeats one; backfills, and changes more than 5 minutes
   old when processed, never fire. Webhook actions use the hook's signing, destination checks, retries and delivery log
   (`Pulse-Event-Id` for de-duplication); alert actions use the alert history and notifiers, and resolve when the state next
-  changes. Admin API `/states/{id}/actions`, metric `pulse_state_actions_total`, database migration 0016. See ADR-0052.
+  changes. Admin API `/states/{id}/actions`, metric `pulse_state_actions_total`, database migration 0016. See ADR-0054.
 - State history: `GET /states/{id}/history` and a timeline on the state's page list its past values from its change events,
   with a time range and paging.
 - Dashboard: the state drawer has Overview, History and Actions tabs.

@@ -980,7 +980,7 @@ Test: `TestBackfillHandOverRederivedValueAtEngineTime` moves the test clock 25 s
 the old behaviour fails on every run (revision 2 or `[10,true]`); `TestBackfillEnableRebuildsWindows` asserts
 `[n,false]` at once again.
 
-### ADR-0052 — State actions: webhooks and alerts on state changes through a transactional outbox; state history from change events — **security-relevant change**
+### ADR-0054 — State actions: webhooks and alerts on state changes through a transactional outbox; state history from change events — **security-relevant change**
 
 - **Status:** accepted (operator decision, 2026-12-11: ideas 2 and 4 for v0.2.0; the design below is the recommended one).
   Adds a new way for state values to leave pulsed: to an outbound webhook endpoint and to the alert notifiers

@@ -27,7 +27,7 @@ func (e *Evaluator) Bool(p *Program, env *Env) (bool, error) {
 	return b, nil
 }
 
-// Condition evaluates an action's condition program (ADR-0052).
+// Condition evaluates an action's condition program (ADR-0054).
 func (e *Evaluator) Condition(p *Program, env *ActionEnv) (bool, error) {
 	if p != nil && p.kind != KindCondition {
 		return false, fmt.Errorf("%s program used as condition", p.kind)

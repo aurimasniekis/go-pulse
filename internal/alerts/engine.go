@@ -622,7 +622,7 @@ const (
 	TypeResolved = "pulse.alert.resolved.v1"
 )
 
-// StateAlert is a state action's alert (ADR-0052).
+// StateAlert is a state action's alert (ADR-0054).
 type StateAlert struct {
 	RuleID   string // states.AlertRulePrefix + the action's ID
 	Name     string

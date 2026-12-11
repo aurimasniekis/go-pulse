@@ -80,7 +80,7 @@ type outboxItem struct {
 	nextAt                                  int64
 }
 
-// RunActions delivers the action outbox until ctx ends (ADR-0052): oldest first, keeping the order per target (a
+// RunActions delivers the action outbox until ctx ends (ADR-0054): oldest first, keeping the order per target (a
 // hook, or the alert notifiers), deleting a row once it was delivered or gave up. A crash between a delivery and the
 // delete delivers it again (at least once): receivers de-duplicate on the event ID.
 func (s *Service) RunActions(ctx context.Context, sinks ActionSinks) {

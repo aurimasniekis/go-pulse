@@ -193,7 +193,7 @@ const (
 	KindWhere                       // window: bool over Event
 	KindWindowValue                 // window: finite number over Event
 	KindKey                         // window: string ≤ MaxKeyBytes over Event
-	KindCondition                   // action condition: bool over ActionEnv (ADR-0052)
+	KindCondition                   // action condition: bool over ActionEnv (ADR-0054)
 )
 
 func (k Kind) String() string {

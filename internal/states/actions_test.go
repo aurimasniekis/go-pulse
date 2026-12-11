@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-// State actions (ADR-0052): which changes fire, exactly once over restarts and crashes, never for backfills or a
+// State actions (ADR-0054): which changes fire, exactly once over restarts and crashes, never for backfills or a
 // backlog, held timers from the sweep, cooldown and conditions.
 
 func frontDoorDef() Input {

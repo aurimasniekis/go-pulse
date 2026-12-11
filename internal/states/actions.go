@@ -18,7 +18,7 @@ import (
 	"github.com/aurimasniekis/go-pulse/internal/store"
 )
 
-// State actions (ADR-0052): a webhook delivery or an alert when a state is set, cleared, changes or has held its value
+// State actions (ADR-0054): a webhook delivery or an alert when a state is set, cleared, changes or has held its value
 // for a while. Actions are stored apart from the definition (state_actions); the engine fires them in its commit
 // transaction into state_action_outbox, and the dispatcher (RunActions) delivers the outbox.
 
@@ -36,7 +36,7 @@ const (
 	TargetAlert   = "alert"
 )
 
-// Action bounds and constants (ADR-0052).
+// Action bounds and constants (ADR-0054).
 const (
 	MaxActionsPerState = 16
 	MinHeldSeconds     = 10
@@ -387,7 +387,7 @@ func (s *Service) actionsChanged() {
 	s.wakeActions()
 }
 
-// ActionDoc is the document of an action delivery (type pulse.state.action.v1, ADR-0052). Value fields are left out
+// ActionDoc is the document of an action delivery (type pulse.state.action.v1, ADR-0054). Value fields are left out
 // when the action's include_value is off.
 type ActionDoc struct {
 	Action      ActionRef   `json:"action"`

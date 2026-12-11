@@ -13,7 +13,7 @@ import (
 	"github.com/aurimasniekis/go-pulse/internal/store"
 )
 
-// The engine's side of state actions (ADR-0052): matching triggers at each transition, held checks in the TTL sweep,
+// The engine's side of state actions (ADR-0054): matching triggers at each transition, held checks in the TTL sweep,
 // and the outbox rows and runtime fields written in the commit transaction.
 
 // actionRule is a loaded action. The runtime fields are the engine's: they change only on its loop and are written
@@ -156,7 +156,7 @@ func (e *Engine) onTransition(id string, v *val, prev prevValue, cause string, a
 			e.resolveAlert(d, v, r, at)
 		}
 		if cause == CauseBackfill {
-			continue // a backfill, catch-up or re-derivation never fires (ADR-0052)
+			continue // a backfill, catch-up or re-derivation never fires (ADR-0054)
 		}
 		match := false
 		switch r.trigger {

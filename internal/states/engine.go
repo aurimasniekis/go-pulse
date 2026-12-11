@@ -139,7 +139,7 @@ type Engine struct {
 	waiting    []*request
 	running    *request
 
-	// State actions (ADR-0052): the loaded actions by state ID, the firings and runtime changes the next commit writes.
+	// State actions (ADR-0054): the loaded actions by state ID, the firings and runtime changes the next commit writes.
 	actions   map[string][]*actionRule
 	actQ      []outboxRow
 	actDirty  map[string]bool

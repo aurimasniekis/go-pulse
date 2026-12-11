@@ -14,7 +14,7 @@ import (
 	"github.com/aurimasniekis/go-pulse/internal/store"
 )
 
-// The dispatcher (ADR-0052): oldest first, order kept per target, retries with the sink's delay, paused hooks hold,
+// The dispatcher (ADR-0054): oldest first, order kept per target, retries with the sink's delay, paused hooks hold,
 // gone and dead rows are dropped, alert rows commit with their history.
 
 func dispatchFixture(t *testing.T) (*store.DB, *Service, map[string]*Action) {

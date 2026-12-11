@@ -20,7 +20,7 @@ import (
 	"github.com/aurimasniekis/go-pulse/pkg/pulse/envelope"
 )
 
-// State actions and history over the admin API (ADR-0052).
+// State actions and history over the admin API (ADR-0054).
 
 func (h *harness) signedStateAdmin(t *testing.T) string {
 	t.Helper()

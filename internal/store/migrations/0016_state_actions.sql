@@ -1,4 +1,4 @@
--- State actions (ADR-0052): webhook and alert actions on state changes, and their transactional outbox. An outbox row
+-- State actions (ADR-0054): webhook and alert actions on state changes, and their transactional outbox. An outbox row
 -- is written in the engine's commit transaction (exactly-once enqueue) and deleted by the dispatcher after its delivery
 -- succeeded or gave up (at-least-once delivery). Deleting a state deletes its actions and their queued deliveries.
 CREATE TABLE state_actions (

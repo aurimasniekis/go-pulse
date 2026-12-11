@@ -12,7 +12,7 @@ import (
 	"github.com/aurimasniekis/go-pulse/internal/audit"
 )
 
-// State action deliveries (ADR-0052) go through the hook's guarded client, signature, backoff and delivery log.
+// State action deliveries (ADR-0054) go through the hook's guarded client, signature, backoff and delivery log.
 
 func action(attempt int) ActionDelivery {
 	return ActionDelivery{EventID: "act-a1-3", Subject: "evt.pulse.state.action.home.door.front", Type: "pulse.state.action.v1",

@@ -17,7 +17,7 @@ import (
 	"github.com/aurimasniekis/go-pulse/pkg/pulse/statesig"
 )
 
-// State actions and the state history (ADR-0052).
+// State actions and the state history (ADR-0054).
 
 // StateActionBody creates or replaces a state action.
 type StateActionBody struct {

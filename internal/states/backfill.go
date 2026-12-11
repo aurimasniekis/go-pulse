@@ -456,7 +456,7 @@ func (e *Engine) install(ctx context.Context, j *bfJob, stg *Engine, note string
 	e.markDirty(id)
 	if changed {
 		e.changed[id] = true
-		e.onInstall(id, nv) // a backfill fires nothing; it ends a firing alert (ADR-0052)
+		e.onInstall(id, nv) // a backfill fires nothing; it ends a firing alert (ADR-0054)
 	}
 	at := store.Ms(e.o.Now())
 	err := e.commit(ctx, "commit:backfill", func(tx *sql.Tx) error {

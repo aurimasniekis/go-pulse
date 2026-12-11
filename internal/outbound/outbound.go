@@ -475,7 +475,7 @@ func (s *Service) attempt(ctx context.Context, r *row, e envelope.Event, attempt
 	req.Header.Set("User-Agent", s.ua)
 	req.Header.Set("Pulse-Signature", Sign(r.secret, e.Data, s.now()))
 	req.Header.Set("Pulse-Subject", e.Subject)
-	if e.Sequence > 0 { // 0: a state action delivery, not a stored event (ADR-0052)
+	if e.Sequence > 0 { // 0: a state action delivery, not a stored event (ADR-0054)
 		req.Header.Set("Pulse-Stream-Seq", strconv.FormatUint(e.Sequence, 10))
 	}
 	req.Header.Set("Pulse-Delivery-Attempt", strconv.Itoa(attempt))
@@ -561,7 +561,7 @@ func (s *Service) Retry(ctx context.Context, deliveryID int64, actor audit.Actor
 	return &d, nil
 }
 
-// DeliverAction makes one delivery attempt of a state action document (ADR-0052) to a hook, through the same guarded
+// DeliverAction makes one delivery attempt of a state action document (ADR-0054) to a hook, through the same guarded
 // client, signature and headers as event deliveries, and records it in the hook's delivery log with sequence 0. It
 // returns the outcome (states.Delivery*) and, for a retry, the hook's backoff before the next attempt.
 func (s *Service) DeliverAction(ctx context.Context, hookID string, a ActionDelivery) (string, time.Duration) {

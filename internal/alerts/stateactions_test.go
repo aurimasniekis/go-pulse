@@ -8,7 +8,7 @@ import (
 	"github.com/aurimasniekis/go-pulse/internal/notify"
 )
 
-// A state action's alert (ADR-0052) is written into the history inside the caller's transaction and notified after it.
+// A state action's alert (ADR-0054) is written into the history inside the caller's transaction and notified after it.
 func TestRecordStateAlert(t *testing.T) {
 	r := newRig(t, Options{})
 	ctx := context.Background()

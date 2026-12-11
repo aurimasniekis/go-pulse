@@ -11,7 +11,7 @@ import (
 	"github.com/aurimasniekis/go-pulse/internal/states"
 )
 
-// stateActionSinks connects the state action dispatcher to the outbound webhooks and the alert engine (ADR-0052).
+// stateActionSinks connects the state action dispatcher to the outbound webhooks and the alert engine (ADR-0054).
 func stateActionSinks(out *outbound.Service, al *alerts.Engine, log *slog.Logger) states.ActionSinks {
 	s := states.ActionSinks{Log: log}
 	if out != nil {
