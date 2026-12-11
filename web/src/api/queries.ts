@@ -1,5 +1,6 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { admin, unwrap, type EventsPage, type Schemas } from './client'
+import { statesRefetchInterval } from '@/lib/states'
 
 /** Query parameters of GET /events, as kept in the explorer URL. */
 export interface EventsQuery {
@@ -304,7 +305,7 @@ export function useStates(enabled = true) {
     initialPageParam: undefined as string | undefined,
     queryFn: async ({ pageParam }) => unwrap(await admin.GET('/states', { params: { query: { cursor: pageParam, limit: 100 } } })),
     getNextPageParam: (last) => last.next || undefined,
-    refetchInterval: 10_000,
+    refetchInterval: (q) => statesRefetchInterval(q.state.data?.pages.length ?? 0),
   })
 }
 

@@ -1,7 +1,7 @@
 package states
 
-import "time"
-
-// PaceBackfill makes every message a backfill's catch-up applies take at least d longer, so that callers' tests (the
-// admin API's) can observe a state while it is being backfilled. It has no use in production.
-func (o *EngineOptions) PaceBackfill(d time.Duration) { o.backfillMsg = func() { time.Sleep(d) } }
+// HoldBackfill makes a backfill's catch-up wait before it applies its first message until release is closed, so that
+// callers' tests (the admin API's) can observe a state while it is being backfilled, however slow the machine. The
+// catch-up never reaches its hand-over while held. Close release before stopping the engine: a held catch-up does
+// not see the engine's cancel. It has no use in production.
+func (o *EngineOptions) HoldBackfill(release <-chan struct{}) { o.backfillMsg = func() { <-release } }

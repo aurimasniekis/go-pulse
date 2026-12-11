@@ -66,6 +66,34 @@ run (with a 40 ms backstop), a value of at most 4 KiB as JSON, only literal regu
 allowlist of builtins. Runs that hit a limit count in `pulse_state_eval_aborted_total` and `pulse_state_eval_slow_total`
 counts those over 25 ms.
 
+#### Builtins
+
+Only the builtins below can be called. Most behave as in [expr-lang](https://expr-lang.org/docs/language-definition);
+the ones marked *changed* are bounded or deterministic replacements, *Pulse* ones exist only here, and *disabled* ones
+are refused when the definition is saved (`unknown name`). Every call is charged against the cost budget by the size
+of its input. Operators such as `matches`, `contains`, `in` and `..` are not builtins; `matches` takes only a
+literal pattern.
+
+<!-- builtins:start (checked against internal/states/expr by TestSiteBuiltinsTable) -->
+| Builtins | Status | Notes |
+|---|---|---|
+| `all` `any` `none` `one` `filter` `map` `find` `findIndex` `findLast` `findLastIndex` `count` `sum` `groupBy` `sortBy` `reduce` | allowed | Iteration over arrays. |
+| `len` `abs` `log2` `ceil` `floor` `round` `int` `float` `string` `max` `min` `mean` `median` | allowed | Size, conversion and numbers. |
+| `trimPrefix` `trimSuffix` `upper` `lower` `split` `splitAfter` `join` `indexOf` `lastIndexOf` `hasPrefix` `hasSuffix` `toBase64` `fromBase64` | allowed | Strings. |
+| `first` `last` `get` `take` `reverse` `concat` `flatten` `sort` `fromPairs` | allowed | Arrays and maps. |
+| `duration` | allowed | Parses a Go duration string (`duration("5m")`). |
+| `bitand` `bitor` `bitxor` `bitnand` `bitshl` `bitshr` `bitushr` `bitnot` | allowed | Bit operations on integers. |
+| `trim` | changed | The cutset (second argument) must be a string literal. |
+| `replace` | changed | The result is at most 256 KiB, else an evaluation error. |
+| `toJSON` | changed | Compact JSON (expr-lang indents it), map keys sorted, at most 64 KiB. |
+| `fromJSON` | changed | At most 64 KiB and depth 32, like payloads; larger or deeper input is an evaluation error. |
+| `keys` `values` `toPairs` | changed | Ordered by sorted key, so the result is the same on every run. |
+| `uniq` | changed | Linear time; scalar elements only (arrays and maps are refused); numbers compare by value. |
+| `merge` | Pulse | `merge(map, map)`: a copy of the first map with the second's entries added (the second wins); at most 1 024 keys. Replaces expr-lang's `merge`. |
+| `omit` | Pulse | `omit(map, key)`: a copy of the map without `key`. |
+| `now` `date` `timezone` `repeat` `type` | disabled | `now` would break replays (use `time`, the event's stream time); `date` and `timezone` depend on the host's time zone database; `repeat` amplifies input; `type` is the event's `type` field, not a function. |
+<!-- builtins:end -->
+
 ### Windows
 
 A window is a sliding aggregate over the matching events of the last 1 minute to 7 days (a multiple of 60 s), kept as 60
@@ -113,7 +141,8 @@ hold any pattern.
 
 ## Change events
 
-Every committed change of a state's `active` or `value` is announced twice.
+Each commit that changes a state's `active` or `value` announces it twice, once per commit batch with the state's
+latest value: several changes committed together give one announcement, not one each.
 
 **A stored event in `EVENTS`** (for states with `change_events` on, the default): an ordinary event that normal
 `subscribe` grants, outbound webhooks, the explorer, HTTP replay and backups see.

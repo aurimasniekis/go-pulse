@@ -16,7 +16,7 @@ import { PageHeader } from '@/components/PageHeader'
 import { formatDuration, formatNumber, formatTime, timeAgo } from '@/lib/format'
 import { notifyErr, notifyOk } from '@/lib/notify'
 import {
-  bodyFromForm, emptyStateForm, engineStrip, formFromState, stateStatus, visibilityTone, maxFilters, maxWindowsPerState, readCurl, stateWarnings, validateStateForm, valueText,
+  bodyFromForm, broadFilter, definitionKey, emptyStateForm, engineStrip, formFromState, stateStatus, visibilityTone, maxFilters, maxWindowsPerState, readCurl, stateWarnings, validateStateForm, valueText,
   type AdminState, type StateFormValues,
 } from '@/lib/states'
 
@@ -41,23 +41,31 @@ function Warnings({ values }: { values: Pick<StateFormValues, 'visibility' | 'ch
 }
 
 function TestPanel({ values }: { values: StateFormValues }) {
+  const key = definitionKey(values)
+  // The run's variable is the definition it evaluated, so an edit after it marks the result stale.
   const run = useMutation({
-    mutationFn: async () => unwrap(await admin.POST('/states/test', { body: { definition: bodyFromForm({ ...values, name: values.name || 'test' }), limit: 20 } })),
+    mutationFn: async (_ranFor: string) => unwrap(await admin.POST('/states/test', { body: { definition: bodyFromForm({ ...values, name: values.name || 'test' }), limit: 20 } })),
     onError: notifyErr,
   })
   const r = run.data
+  const stale = !!r && run.variables !== key
   return (
     <Stack gap={6} data-testid="state-test-panel">
       <Group justify="space-between">
         <Text size="sm" fw={500}>
           Test against the latest matching events
         </Text>
-        <Button size="xs" variant="light" leftSection={<IconFlask size={14} />} loading={run.isPending} onClick={() => run.mutate()}>
-          Test
+        <Button size="xs" variant="light" leftSection={<IconFlask size={14} />} loading={run.isPending} onClick={() => run.mutate(key)}>
+          {stale ? 'Test again' : 'Test'}
         </Button>
       </Group>
+      {stale && (
+        <Text size="xs" c="warn" data-testid="state-test-stale">
+          The definition changed since this test ran: the results below are for the earlier version.
+        </Text>
+      )}
       {r && (
-        <>
+        <Stack gap={6} style={stale ? { opacity: 0.55 } : undefined}>
           {r.steps.length === 0 && (
             <Text size="sm" c="dimmed" data-testid="state-test-empty">
               No matching events yet.
@@ -101,7 +109,7 @@ function TestPanel({ values }: { values: StateFormValues }) {
               Simulated window ticks: {r.ticks.map((t) => `${t.window} → ${t.error ? 'error' : valueText(t.value, 40)}`).join(', ')}
             </Text>
           )}
-        </>
+        </Stack>
       )}
     </Stack>
   )
@@ -526,8 +534,8 @@ function States() {
                       <Text component="a" role="button" tabIndex={0} size="sm" fw={500} className="mono" onKeyDown={(e) => e.key === 'Enter' && setDetailId(s.id)} aria-label={`Open ${s.name}`}>
                         {s.name}
                       </Text>
-                      {s.filters.includes('evt.>') && (
-                        <Tooltip label="Matches every event">
+                      {s.filters.some(broadFilter) && (
+                        <Tooltip label={s.filters.includes('evt.>') ? 'Matches every event' : 'Matches events of every domain'}>
                           <Badge size="xs" color="warn" ml={6} variant="light">
                             wide
                           </Badge>

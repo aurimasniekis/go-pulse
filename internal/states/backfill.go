@@ -410,14 +410,23 @@ func lastHeaderUint(h nats.Header, key string) uint64 {
 // retick re-evaluates the value once, as a decay tick at engine time (§4.1: set, clear and the window expressions do
 // not run), when windows were rebuilt but the value was not re-derived: the value then reads the rebuilt windows
 // instead of waiting for the next event.
+//
+// When windows were rebuilt and the value was re-derived, the value was last evaluated at the newest replayed event's
+// stream time. A rebuilt window there can still reach back before its complete_from (the start of the read, anchored
+// to engine time when the catch-up started), so the value reads partial although the window at engine time does not.
+// The decay tick the live engine would run for that boundary is already due: run it here, at the latest boundary
+// passed (as ticks does), so the hand-over neither commits nor announces the stale flag (ADR-0051).
 func (e *Engine) install(ctx context.Context, j *bfJob, stg *Engine, note string, started time.Time, retick bool) error {
 	id := j.id
 	d, old, oldWins := e.defs[id], e.vals[id], e.wins[id]
 	nv := stg.vals[id]
-	if retick {
-		t := max(e.nowMs(), stg.newestMs)
+	if t := max(e.nowMs(), stg.newestMs); retick {
 		stg.pruneState(id, t)
 		stg.tick(id, t)
+	} else if slices.ContainsFunc(stg.wins[id], func(w *window) bool { return w.rebuilt }) {
+		if at := stg.pruneState(id, t); at > 0 {
+			stg.tick(id, at)
+		}
 	}
 	// TTL: a set state whose expiry precedes the newest processed event is cleared at its expiry, as the sweeper
 	// would have done (later events cannot renew it: their stream times are later). A later expiry is the sweeper's.
@@ -536,6 +545,9 @@ func (e *Engine) startCatchup(ctx context.Context, j *bfJob, p bfPlan) {
 	ev := expr.NewEvaluator()
 	ev.Log = e.log
 	sd := (&Engine{ev: ev, log: e.log}).compileCtx(ctx, d.st)
+	if isCtxErr(sd.compileErr) {
+		return // stopping: not a compile error of the definition; the request stays for the next start
+	}
 	wins := make([]*window, 0, len(e.wins[j.id]))
 	for _, w := range e.wins[j.id] {
 		if p.rebuild[w.def.name] {

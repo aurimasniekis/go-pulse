@@ -88,8 +88,8 @@ const (
 	MaxOnePassWork     = 1 << 20
 
 	// MaxDefinitionWork and MaxDefinitionRunes bound the same two costs summed over every expression of one
-	// definition (a state has up to 15), so the compile cost of a whole definition stays near 50 MB of transient
-	// allocation and well under a second of CPU, however the patterns are spread over its expressions. Ordinary definitions
+	// definition (a state has up to 15), so the compile cost of a whole definition stays around 110 MB of transient
+	// allocation (measured) and well under a second of CPU, however the patterns are spread over its expressions. Ordinary definitions
 	// use a few thousand runes and under 250 000 units of work in total.
 	MaxDefinitionWork  = 1 << 21
 	MaxDefinitionRunes = 1 << 20

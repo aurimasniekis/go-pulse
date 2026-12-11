@@ -1,6 +1,7 @@
 import { ActionIcon, Button, Group, Select, Stack, Text, TextInput, Tooltip } from '@mantine/core'
 import { IconPlus, IconTrash } from '@tabler/icons-react'
 import type { Grant } from '@/api/client'
+import { statePatternError } from '@/lib/states'
 
 type Action = Grant['action']
 
@@ -44,7 +45,7 @@ export function GrantsEditor({ value, onChange, actions = allActions }: { value:
               disabled={g.action === 'blobs'}
               value={g.subject ?? ''}
               onChange={(e) => set(i, { subject: e.currentTarget.value })}
-              error={g.action !== 'blobs' && g.subject && (g.action === 'state' ? /^[$]/.test(g.subject) : /^[$>*]|^_INBOX/.test(g.subject)) ? 'Not grantable' : undefined}
+              error={grantSubjectError(g)}
               className="mono"
             />
           </Tooltip>
@@ -63,6 +64,14 @@ export function GrantsEditor({ value, onChange, actions = allActions }: { value:
       </Group>
     </Stack>
   )
+}
+
+/** The inline error of a grant's subject: a state grant is checked against the state name grammar, other subjects
+ * only for obvious mistakes (the server stays the authority). */
+export function grantSubjectError(g: Grant): string | undefined {
+  if (g.action === 'blobs' || !g.subject) return undefined
+  if (g.action === 'state') return statePatternError(g.subject) ?? undefined
+  return /^[$>*]|^_INBOX/.test(g.subject) ? 'Not grantable' : undefined
 }
 
 /** Drops empty optional fields before sending grants to the API. */

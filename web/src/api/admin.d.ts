@@ -1495,7 +1495,7 @@ export interface paths {
         put?: never;
         /**
          * Create a state
-         * @description Creates a state, cleared at its initial value, and backfills it from history (unless backfill is none). Making it public needs recent authentication. 422 carries the compiler's message for an invalid expression or limit; 409 means the name is taken.
+         * @description Creates a state, cleared at its initial value, and backfills it from history (unless backfill is none). Creating a public state needs recent authentication. 422 carries the compiler's message for an invalid expression or limit; 409 means the name is taken.
          */
         post: operations["create-state"];
         delete?: never;
@@ -1578,7 +1578,7 @@ export interface paths {
         get: operations["get-state"];
         /**
          * Replace a state's definition
-         * @description Replaces the definition if version is the stored one (412 otherwise). A change to what the value derives from re-derives it from history per the backfill mode. Making a state public, or changing its visibility, needs recent authentication.
+         * @description Replaces the definition if version is the stored one (412 otherwise). A change to what the value derives from re-derives it from history per the backfill mode. Recent authentication is needed when the state is public after the edit (made public, or edited while it stays public) and when its visibility changes.
          */
         put: operations["update-state"];
         post?: never;

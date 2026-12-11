@@ -147,6 +147,47 @@ export function validateStateForm(v: StateFormValues, isNew: boolean): Record<st
   return e
 }
 
+/** Server limits of a state name or `state` grant pattern. */
+export const maxStatePatternBytes = 128
+export const maxStatePatternTokens = 4
+const stateTokenRe = /^[a-z0-9_-]+$/
+
+/**
+ * Checks a `state` grant's name or pattern against the server's grammar: up to 4 dot-separated tokens of [a-z0-9_-],
+ * '*' for one token and '>' only as the last. Null when valid or empty (the server reports a missing one).
+ */
+export function statePatternError(s: string): string | null {
+  if (s === '') return null
+  if (new TextEncoder().encode(s).length > maxStatePatternBytes) return `At most ${maxStatePatternBytes} bytes`
+  const toks = s.split('.')
+  if (toks.length > maxStatePatternTokens) return `At most ${maxStatePatternTokens} dot-separated tokens`
+  for (const [i, t] of toks.entries()) {
+    if (t === '>') {
+      if (i !== toks.length - 1) return "'>' must be the last token"
+    } else if (t !== '*' && !stateTokenRe.test(t)) {
+      return t === '' ? 'Empty token (two dots or a dot at an end)' : `Invalid token "${t}": use a-z, 0-9, _ and -, '*' or a final '>'`
+    }
+  }
+  return null
+}
+
+/** A filter that matches events of every domain (`evt.>`, `evt.*.…`): the engine reads far more than one area. */
+export function broadFilter(f: string): boolean {
+  const toks = f.split('.')
+  return toks[0] === 'evt' && (toks.length < 2 || toks[1] === '*' || toks[1] === '>')
+}
+
+/** Refetch cadence of the states list: each refetch re-reads every loaded page, so once a search has loaded more
+ * than the first page it slows from every 10 s to once a minute. */
+export function statesRefetchInterval(pages: number): number {
+  return pages > 1 ? 60_000 : 10_000
+}
+
+/** What a dry run evaluates for these form values: a run is stale once this differs from the run's. */
+export function definitionKey(v: StateFormValues): string {
+  return JSON.stringify(bodyFromForm({ ...v, name: v.name || 'test' }))
+}
+
 /** JSON text of a value for the table: compact and truncated. */
 export function valueText(v: unknown, max = 60): string {
   const t = JSON.stringify(v ?? null) ?? 'null'
