@@ -660,7 +660,7 @@
             "type": "array"
           },
           "tools": {
-            "description": "The only MCP tools the app may list and call; absent means every tool",
+            "description": "The only MCP tools the app may list and call; absent means every tool, an empty list no tool",
             "items": {
               "type": "string"
             },
@@ -4111,7 +4111,7 @@
             "type": "array"
           },
           "tools": {
-            "description": "The MCP tools the app is limited to now, if an operator limited it; absent means every tool",
+            "description": "The MCP tools the app is limited to now, if an operator limited it; absent means every tool, an empty list no tool",
             "items": {
               "type": "string"
             },
@@ -4147,7 +4147,7 @@
             "type": "string"
           },
           "tools": {
-            "description": "The only MCP tools the token may list and call; absent means every tool",
+            "description": "The only MCP tools the token may list and call; absent means every tool, an empty list no tool",
             "items": {
               "type": "string"
             },
@@ -7555,7 +7555,7 @@
             "type": "string"
           },
           "mcp_tools": {
-            "description": "The only MCP tools this token may list and call; absent means every tool",
+            "description": "The only MCP tools this token may list and call; absent means every tool, an empty list no tool",
             "items": {
               "type": "string"
             },

@@ -402,8 +402,8 @@ type App struct {
 	CreatedAt    time.Time `json:"created_at"`
 	CreatedIP    string    `json:"created_ip,omitempty"`
 	LastUsedAt   time.Time `json:"last_used_at,omitzero"`
-	// Tools is the MCP tool allowlist; nil (absent) is every tool.
-	Tools       []string     `json:"tools,omitempty" doc:"The only MCP tools the app may list and call; absent means every tool"`
+	// Tools is the MCP tool allowlist; nil (absent) is every tool and an empty list no tool; omitzero keeps the two apart in JSON.
+	Tools       []string     `json:"tools,omitzero" doc:"The only MCP tools the app may list and call; absent means every tool, an empty list no tool"`
 	Connections []Connection `json:"connections"`
 }
 
