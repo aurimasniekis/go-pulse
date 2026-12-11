@@ -86,16 +86,6 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ### Fixed
 
-- States: a value that a backfill re-derived while rebuilding windows could be committed and announced with
-  `window.<name>.partial == true` until the next decay tick when a bucket boundary fell between
-  the newest replayed event and the time the backfill started. The hand-over now runs the decay tick that is already due,
-  so the first committed value reads the windows at engine time (ADR-0051). Complete history is still claimed only from
-  where the backfill started reading.
-- States: a definition compile stopped because pulsed was shutting down is no longer kept as the definition's compile
-  error.
-
-### Fixed
-
 - Client account updates that shrink the account (for example after a revocation) are always applied, even when the
   account is over the size limit, so the sync no longer fails on the size guard in that state.
 - The Explorer, the replay API and the dashboard no longer fail a whole page because one stored event has an unreadable
@@ -110,6 +100,13 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 - A state read checks the token's grants whether or not the state exists, so a missing state and an ungranted one do the
   same work. The public state document's `$schema` link is documented, and tests pin the ETag's visibility prefix and
   that publishing to the reserved state and alert subjects stays denied for a broad publish grant.
+- States: a value that a backfill re-derived while rebuilding windows could be committed and announced with
+  `window.<name>.partial == true` until the next decay tick when a bucket boundary fell between
+  the newest replayed event and the time the backfill started. The hand-over now runs the decay tick that is already due,
+  so the first committed value reads the windows at engine time (ADR-0051). Complete history is still claimed only from
+  where the backfill started reading.
+- States: a definition compile stopped because pulsed was shutting down is no longer kept as the definition's compile
+  error.
 
 ## [0.1.9] - 2026-12-01
 
