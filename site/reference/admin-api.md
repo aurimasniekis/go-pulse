@@ -136,6 +136,17 @@ bound by sequence, in either direction. A start after the end answers 422. A cur
 | DELETE | `/tokens/{id}` | Delete a revoked or expired token so its name can be reused |
 | GET | `/audit` | Audit log, newest first: `action` (exact, or a prefix ending in `.`), `actor`, `target`, `result`, `since`, `until`, `before_id`, `limit` |
 
+### MCP apps
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/mcp/apps` | Whether MCP and OAuth are on, the MCP URL, the scopes apps can ask for, and the registered apps with their active connections (`clients.read`) |
+| GET | `/mcp/requests?req=` | An app's pending authorization request for the consent page: app name and URI (self-asserted), redirect host, requested scopes, expiry, `can_approve` (any signed-in user; 404 when unknown or expired) |
+| POST | `/mcp/requests/approve` | `{req, grants}`: approve with grants within the requested scopes; returns `redirect_to` with the code (`clients.write` and recent authentication; 422 for grants beyond the scopes) |
+| POST | `/mcp/requests/deny` | `{req}`: deny; returns `redirect_to` with `error=access_denied` |
+| POST | `/mcp/connections/{id}/revoke` | Disconnect one connection; its tokens stop at once (`clients.write`) |
+| DELETE | `/mcp/apps/{id}` | Delete an app and end all its connections (`clients.write`) |
+
 ### Webhooks
 
 | Method | Path | Purpose |

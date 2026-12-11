@@ -7,6 +7,16 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ### Added
 
+- MCP server (`PULSE_MCP`, off by default): AI apps read events and states over the Model Context Protocol at
+  `/api/v1/mcp` on the public listener, with the same grant checks as the HTTP API. HTTP tokens work as bearer tokens;
+  with `PULSE_MCP_OAUTH`, remote apps such as Claude and ChatGPT connect with OAuth 2.1 (metadata, dynamic registration,
+  PKCE, refresh rotation, revocation) after an operator approves them on a consent page with the grants they may use.
+  Read-only tools `whoami`, `list_states`, `read_state` and `read_events`; every call is audited (`mcp.call`) and
+  counted (`pulse_mcp_tool_calls_total`). See the "AI apps (MCP)" guide.
+- Dashboard: an MCP apps page (connection snippets, OAuth status, connected apps with disconnect and delete) and the
+  consent page for apps connecting with OAuth.
+- Admin API: `/mcp/apps`, `/mcp/requests` (get, approve, deny), `/mcp/connections/{id}/revoke`, `DELETE /mcp/apps/{id}`.
+
 - Admin API: `GET /states/engine` reports the States engine's health (lag, progress, evaluation, error and abort counters
   since start, memory) from what the `pulse_state_*` metrics already measure.
 - Admin API: `GET /system/info` `server` also reports TLS settings, the connection limit, routes, leaf nodes, the cluster and

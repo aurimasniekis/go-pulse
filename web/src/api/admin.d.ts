@@ -1041,6 +1041,126 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/mcp/apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * MCP settings and connected apps
+         * @description Whether the MCP endpoint and OAuth are on, the URL to give an app, and the apps that registered with their active connections.
+         */
+        get: operations["list-mcp-apps"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mcp/apps/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a registered app
+         * @description Ends every connection of the app and removes its registration.
+         */
+        delete: operations["delete-mcp-app"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mcp/connections/{id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Disconnect an app
+         * @description Ends the connection and its tokens at once. The app can ask to connect again.
+         */
+        post: operations["revoke-mcp-connection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mcp/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Show an app's request to connect
+         * @description What the consent page shows: which app asks, where the browser returns to, and what it asks for.
+         */
+        get: operations["get-mcp-request"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mcp/requests/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve an app
+         * @description Connects the app with exactly these grants, within the scopes it asked for. Needs a recent sign-in.
+         */
+        post: operations["approve-mcp-request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mcp/requests/deny": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Deny an app
+         * @description The app is told the request was denied. Nothing is shared.
+         */
+        post: operations["deny-mcp-request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/objects": {
         parameters: {
             query?: never;
@@ -2112,6 +2232,32 @@ export interface components {
             network: string;
             note: string;
         };
+        App: {
+            client_uri?: string;
+            connections: components["schemas"]["Connection"][];
+            /** Format: date-time */
+            created_at: string;
+            created_ip?: string;
+            /** @description The client_id */
+            id: string;
+            /** Format: date-time */
+            last_used_at?: string;
+            /** @description The name the app gave itself (not verified) */
+            name: string;
+            redirect_uris: string[];
+        };
+        "Approve-mcp-requestRequest": {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/Approve-mcp-requestRequest.json
+             */
+            readonly $schema?: string;
+            /** @description subscribe grants (events:read) and state grants (states:read) */
+            grants: components["schemas"]["Grant"][];
+            /** @description The req parameter of the consent page */
+            req: string;
+        };
         AuditPage: {
             /**
              * Format: uri
@@ -2479,6 +2625,23 @@ export interface components {
             subscriptions: number;
             uptime: string;
             version: string;
+        };
+        Connection: {
+            /** @description The operator who approved it */
+            approved_by: string;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When the operator must approve the app again
+             */
+            expires_at: string;
+            grants: components["schemas"]["Grant"][];
+            id: string;
+            /** Format: date-time */
+            last_used_at?: string;
+            last_used_ip?: string;
+            scope: string;
         };
         Connections: {
             /**
@@ -3278,6 +3441,57 @@ export interface components {
             /** @description Optional RP-initiated logout at the identity provider */
             provider_logout_url?: string;
         };
+        MCPApps: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/MCPApps.json
+             */
+            readonly $schema?: string;
+            apps: components["schemas"]["App"][];
+            /** @description The MCP endpoint is served */
+            mcp_enabled: boolean;
+            /** @description The URL to give an MCP app; empty without a public URL */
+            mcp_url: string;
+            /** @description Remote apps can connect with OAuth */
+            oauth_enabled: boolean;
+            /** @description Apps can register themselves (dynamic client registration) */
+            registration_enabled: boolean;
+            /** @description What an app can ask for */
+            scopes: components["schemas"]["Scope"][];
+        };
+        MCPDecision: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/MCPDecision.json
+             */
+            readonly $schema?: string;
+            /** @description Send the browser here to return to the app */
+            redirect_to: string;
+        };
+        MCPRequest: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/MCPRequest.json
+             */
+            readonly $schema?: string;
+            /** @description Whether you may approve it (approving needs clients.write) */
+            can_approve: boolean;
+            client_id: string;
+            /** @description The name the app gave itself when it registered. Anyone can register an app under any name. */
+            client_name: string;
+            /** @description The home page the app gave itself (not verified) */
+            client_uri?: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** @description Where the browser is sent after the decision */
+            redirect_host: string;
+            redirect_uri: string;
+            /** @description What the app asks for; the operator chooses the grants within these */
+            scopes: components["schemas"]["Scope"][];
+        };
         Mapping: {
             /**
              * Format: uri
@@ -3291,6 +3505,16 @@ export interface components {
             id: string;
             provider_id: string;
             role: string;
+        };
+        McpRequestRef: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/McpRequestRef.json
+             */
+            readonly $schema?: string;
+            /** @description The req parameter of the consent page */
+            req: string;
         };
         Me: {
             /**
@@ -3828,6 +4052,12 @@ export interface components {
             updated_at: string;
             /** Format: int64 */
             version: number;
+        };
+        Scope: {
+            /** @description The grant action the scope allows */
+            action: string;
+            description: string;
+            scope: string;
         };
         SecretOutHookBody: {
             /**
@@ -7030,6 +7260,191 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KVKeys"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-mcp-apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MCPApps"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "delete-mcp-app": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "revoke-mcp-connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-mcp-request": {
+        parameters: {
+            query: {
+                /** @description The req parameter of the consent page */
+                req: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MCPRequest"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "approve-mcp-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Approve-mcp-requestRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MCPDecision"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "deny-mcp-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["McpRequestRef"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MCPDecision"];
                 };
             };
             /** @description Error */

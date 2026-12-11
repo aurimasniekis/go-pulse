@@ -71,8 +71,15 @@ func NewPublic(d *Deps) http.Handler {
 	if d.WSTarget != nil {
 		mux.Handle("GET /ws", edge.WSProxy(d.WSTarget, d.clientIP))
 	}
+	if d.MCP {
+		mux.Handle(MCPPath, d.mcpHandler())
+		if d.OAuth != nil {
+			d.OAuth.Mount(mux, d.clientIP)
+		}
+	}
 	allowed := func(p string) bool {
-		return p == "/healthz" || p == "/ws" || strings.HasPrefix(p, PublicPrefix+"/") || strings.HasPrefix(p, "/hooks/")
+		return p == "/healthz" || p == "/ws" || strings.HasPrefix(p, PublicPrefix+"/") || strings.HasPrefix(p, "/hooks/") ||
+			(d.OAuth != nil && d.MCP && (strings.HasPrefix(p, "/oauth/") || strings.HasPrefix(p, "/.well-known/oauth-")))
 	}
 	limiter := newIPLimiter(20, 40)
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

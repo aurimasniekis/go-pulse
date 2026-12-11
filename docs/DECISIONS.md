@@ -811,6 +811,76 @@ the commit, the reference median and the ratio, so CI shows them on green runs t
 revisit it if CI ratios turn out to differ from the reference node's. Cost: about 9 s per attempt on the reference node
 (it was 12–28 s on disk).
 
+### ADR-0049 — MCP server: streamable HTTP on the public listener, bearer tokens and OAuth for remote apps
+
+Status: accepted (operator request for v0.2.0, 2026-12-10). **Security-relevant change**: it adds a new credential type
+(OAuth access and refresh tokens for MCP apps), a new unauthenticated surface on the public listener (OAuth metadata,
+registration, authorization and token endpoints) and an operator consent flow. It does not relax any existing
+requirement: every MCP read passes the same grant checks as the token API. New requirements PL-MCP-001..008.
+
+**Transport.** pulsed serves the Model Context Protocol (go-sdk, the library the sibling projects use) at
+`/api/v1/mcp` on the public listener, as stateless streamable HTTP with JSON responses: every POST carries its own
+credential, so there is no session to steal or pin to a replica. Off by default (`PULSE_MCP`), it needs the public
+listener. The SDK's localhost DNS-rebinding guard is disabled because it rejects non-loopback Host headers behind the
+edge; it is redundant here because every request needs a bearer credential in a header (a browser page cannot attach
+one cross-origin without the token) and CORS answers `*` without credentials. The listener's route allowlist, per-IP
+limit (20 req/s), AOP and ban feed apply unchanged.
+
+**Identities and grants (least privilege).** An MCP caller is one of:
+
+- an existing HTTP token (`Authorization: Bearer pulse_<prefix>_<secret>`), authenticated by the same code as the token
+  API (hash lookup, expiry, revocation, source networks), with that token's grants;
+- an OAuth connection: a registered app that an operator approved. The connection carries the natsauth grants the
+  operator typed on the consent page, nothing else. Scopes are coarse requests (`events:read` → `subscribe` grants,
+  `states:read` → `state` grants); a grant whose action no requested scope covers is refused, as are durable names,
+  streams other than `EVENTS` and reserved subjects (the same validation as client grants), at most 32 grants. The scope
+  table is the extension point for MCP 2/2; a new scope must map to an existing grant action and its checks.
+
+Personal access tokens (dashboard credentials) are refused, so an MCP app never acts with an operator's dashboard rights.
+Tools call the same functions as the HTTP API: `checkGrant` for `subscribe` on reads of events (403 text "no subscribe
+grant") and `stateReads.resolve` for states (the same "not found" for missing and ungranted states). MCP 1/2 ships four
+read-only tools: `whoami`, `list_states`, `read_state`, `read_events` (at most 50 events a call, cursor paging).
+
+**OAuth 2.1 (authorization server inside pulsed).** Ported from go-playhead's design and kept to what remote MCP apps use:
+
+- metadata: RFC 9728 protected-resource metadata at `/.well-known/oauth-protected-resource/api/v1/mcp` (and without the
+  path), RFC 8414 server metadata; a 401 from the MCP endpoint names the resource metadata in `WWW-Authenticate`;
+- RFC 7591 dynamic registration of public clients only (`token_endpoint_auth_method=none`, no secrets); redirect URIs
+  must be `https`, or `http` on a loopback address; no custom schemes, fragments, credentials or non-ASCII; at most 5.
+  Client ID metadata documents are not supported (deferred). `PULSE_MCP_OAUTH_REGISTRATION=false` closes registration
+  and also stops existing apps' tokens from working;
+- authorization code with PKCE `S256` only (no `plain`), exact string match of the redirect URI against the registered
+  list, RFC 8707 `resource` (must be the MCP endpoint, else `invalid_target`), RFC 9207 `iss` on the redirect.
+  Errors before the redirect URI is validated render a page on pulsed and never redirect;
+- consent in the dashboard (`PULSE_ADMIN_URL` + `/connect`): the operator must be signed in (password or SSO, sign-in
+  returns to the page), mutations carry the session's CSRF token and pass the same-origin check, approving needs
+  `clients.write` and recent authentication; denying needs only a session. The page shows the app's self-asserted name
+  as unverified and where it returns to;
+- tokens: opaque 256-bit values (`pulse_oat_` access, `pulse_ort_` refresh), stored as SHA-256 only. The access token is
+  bound to the MCP resource: the token API and the admin API do not accept it.
+
+**Lifetimes.** Authorization request 10 min; code 1 min, single use (a second use revokes the connection, RFC 9700);
+access token 1 h; refresh token 30 d, rotated on every use (reuse of a spent refresh token revokes the connection);
+connection 90 d, after which the operator approves again. No token outlives its connection. Unused registrations beyond
+100 make room by dropping the oldest unconnected ones; an hourly purge deletes expired rows.
+
+**Revocation.** The app can revoke (RFC 7009, any token of the connection ends the connection). The operator can
+disconnect a connection or delete an app on the MCP apps page (`clients.write`); both take effect on the next request.
+A connection also stops working when the approving user is disabled or loses `clients.write`.
+
+**Audit.** Every tool call writes `mcp.call` (target: tool; actor `token:<name>` or `app:<connection>`; result
+`ok`/`denied`/`error`; details: via, tool, token or app, the subject or state asked for, the error), including
+rate-limited and refused calls. OAuth writes `oauth.register`, `oauth.approve`, `oauth.deny`, `oauth.connect`,
+`oauth.revoke` and `oauth.client.delete`. No token, code or verifier is ever logged.
+
+**Rate limits.** Registration 10/h per address and 100/h overall; authorize 30/min per address; token 1/s (burst 30) per
+address; revoke 30/min; tool calls 2/s (burst 60) per identity; plus the listener's 20 req/s per address. Invalid MCP
+bearer tokens answer 401 `invalid_token` and feed the ban detector like the token API (`http_token`); a request with no token gets a 401
+challenge without a ban feed, which MCP clients need for discovery.
+
+**Deferred to MCP 2/2:** the full tool set (and write tools, which will need new scopes and their own review), client ID
+metadata documents, per-app tool allowlists.
+
 ## 2. Open review items
 
 | ID | Item | Default until decided |

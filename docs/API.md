@@ -84,6 +84,17 @@ Administration: `/users`, `/users/{id}` (+ `/reset-link`, `/sessions`, `/identit
 | POST | `/states/test` | Dry-run an unsaved definition (`states.read`): against a sample `event`, or the newest events matching its filters (at most 20, read under the explorer's budgets, needs `events.read`). Returns per event the `clear`/`set` results, the outcome, the value and the windows after it, and a simulated tick when the newest event leaves each window. Nothing is stored, published or audited, and no metric counts it. Its compile is bounded: the regular expressions of a definition share one budget (also enforced on create and update), at most two dry runs run at once (429 with `Retry-After` otherwise) and the 3 s deadline covers the compile |
 | GET | `/audit` | Audit log, newest first; filters `action` (exact or `prefix.`), `actor`, `target`, `result`, `since`, `until`, `before_id` |
 
+### MCP apps (ADR-0049)
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/mcp/apps` | Whether MCP and OAuth are on, the MCP URL, the scopes apps can ask for, and the registered apps with their active connections (`clients.read`) |
+| GET | `/mcp/requests?req=` | An app's pending authorization request for the consent page: app name and URI (self-asserted), redirect host, requested scopes, expiry, `can_approve` (any signed-in user; 404 when unknown or expired) |
+| POST | `/mcp/requests/approve` | `{req, grants}`: approve with grants within the requested scopes; returns `redirect_to` with the code (`clients.write` and recent authentication; 422 for grants beyond the scopes) |
+| POST | `/mcp/requests/deny` | `{req}`: deny; returns `redirect_to` with `error=access_denied` |
+| POST | `/mcp/connections/{id}/revoke` | Disconnect one connection; its tokens stop at once (`clients.write`) |
+| DELETE | `/mcp/apps/{id}` | Delete an app and end all its connections (`clients.write`) |
+
 ### Explorer (`GET /events`)
 
 Query: `stream` (default EVENTS), `subject` (repeatable, wildcards), `dir` (`backward` = newest first, default;
@@ -192,6 +203,28 @@ switch off it is served as protected.
 - Reads come from the engine's committed in-memory values; a state being backfilled reads its previous value until the
   backfill hands over.
 
+### MCP (ADR-0049)
+
+With `PULSE_MCP=true`, `POST /api/v1/mcp` serves the Model Context Protocol (stateless streamable HTTP, JSON responses;
+clients send `Accept: application/json, text/event-stream`). Credentials: an HTTP token (its grants apply; personal
+access tokens are refused) or, with `PULSE_MCP_OAUTH=true`, an OAuth access token issued to an approved app. No token:
+401 with `WWW-Authenticate: Bearer realm="pulse"` (plus `resource_metadata` when OAuth is on), not a ban offence. An
+invalid, expired or revoked token: 401 `error="invalid_token"`, a ban offence. Tools (read-only): `whoami`,
+`list_states` and `read_state` (`state` grants, ungranted states read as not found), `read_events` (`subscribe` grant
+on the subject, 1–50 events a call, cursor paging). Each call is audited as `mcp.call` and limited to 2/s (burst 60) per
+identity.
+
+OAuth endpoints (only with `PULSE_MCP_OAUTH=true`):
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/.well-known/oauth-protected-resource/api/v1/mcp` (and without the path) | RFC 9728 resource metadata |
+| GET | `/.well-known/oauth-authorization-server` | RFC 8414 server metadata |
+| POST | `/oauth/register` | RFC 7591 registration of a public client (`redirect_uris`: https, or http on loopback; at most 5). 10/h per address, 100/h overall |
+| GET | `/oauth/authorize` | Code flow: `response_type=code`, `client_id`, exact `redirect_uri`, `code_challenge` with `S256`, optional `scope` (`events:read`, `states:read`), `state`, `resource`. Redirects to the dashboard's consent page |
+| POST | `/oauth/token` | `authorization_code` (with `code_verifier`) or `refresh_token`; form-encoded; no client secrets. Access 1 h, refresh 30 d rotating |
+| POST | `/oauth/revoke` | RFC 7009; ends the connection |
+
 ## Webhooks
 
 ### Inbound: `POST /hooks/{name}` (public listener)
@@ -274,6 +307,7 @@ Tools subscribe with a `subscribe` grant on `_sys.alert.>` (one of two grantable
 | `pulse_certificate_not_after_timestamp_seconds` | gauge | `certificate` |
 | `pulse_state_eval_slow_total`, `pulse_state_eval_aborted_total` | counter, counter | — / `reason` (`cost`, `deadline`) |
 | `pulse_state_events_unverified_total` | counter | `via` = monitor, hook (state change messages whose signature did not verify) |
+| `pulse_mcp_tool_calls_total` | counter | `tool`, `outcome` = ok, denied, error |
 | `pulse_state_reads_total` | counter | `result` = ok, not_modified, not_found, unauthorized, rate_limited (public state reads; no state names) |
 | `pulse_acme_attempts_total`, `pulse_tail_sessions`, `pulse_nats_connected` | counter, gauge, gauge | `result` |
 | `pulse_stream_{bytes,max_bytes,messages,consumers,first_timestamp_seconds}` | gauge | `stream` |

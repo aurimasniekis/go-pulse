@@ -156,6 +156,7 @@ Status values: `planned`, `in-progress`, `implemented`, `tested`, `externally-ve
 | M15 | Terraform + deploy (events-wan-lt) | module tested with mocks; deploy prepared, waits for a release and the VPS | n/a |
 | M16 | Dashboard users and SSO | tested (live IdP and Cloudflare-fronted dashboard pending) | see git log |
 | M17 | States (v0.1.9; `docs/design/states.md`, ADR-0043, tasks S1–S12) | shipped in v0.1.9: design, ADR and contract (S1); expression sandbox (S2), store (S3), engine with windows and decay ticks (S4, S4W), backfill (S5), read API with `state` grants (S6), admin API and dashboard; tested in CI, not yet verified on a live deployment | — |
+| M18 | MCP server 1/2 (v0.2.0; ADR-0049): transport, bearer and OAuth auth, consent, apps page, four read tools | implemented and tested (internal/oauth, internal/api TestMCP*, web vitest); live ChatGPT/Claude connection pending | see git log |
 
 ## 6. Acceptance checklist (mapped to requirement IDs)
 
@@ -341,6 +342,17 @@ E browser E2E · C CI/static check · S spike/perf · R restore drill · X exter
 - [ ] `PL-STATE-016` Window rebuild — M17 — ◐ implemented and tested (S5): internal/states TestBackfillWindowChangeRebuildsOnlyThatWindow, TestBackfillWindowOnlyChangeExactlyOnce (incl. a crash mid-catch-up), TestBackfillDiscardedHistory, TestBackfillMessageCap, TestBackfillTimeCapFallback, TestBackfillResaveCancels, TestBackfillOneCatchUpAtATime
 - [ ] `PL-STATE-017` Change events in EVENTS — M17 — ◐ implemented and tested (S4): internal/states TestEngineNotificationsAfterCommit, TestEngineChangeEventsCoalesced, TestEngineSkipsOwnChangeEvents, TestEngineChangeEventsAfterCrash ; signatures (ADR-0043 amendment): pkg/pulse/statesig TestChangeEventSignature/TestChangeEventSignatureRotation, internal/states TestEngineChangeEventsSignedAcrossKeyRotation, internal/api TestUnverifiedChangeEventsIgnored, internal/bootstrap TestStateSigningKeyUpgrade, internal/app TestStartAddsStateSigningKey, internal/alerts TestStateUnverifiedRule ; reserved subject: internal/natsauth TestReservedStateEvents, internal/clients TestReservedStateEventsDenied/TestReservedStateGrantsRefused/TestReservedLegacyGrantStillPushes, internal/api TestReservedStateSubjects, state filters internal/states TestValidation
 - [ ] `PL-STATE-018` Limits — M17 — ◐ window memory at the default limit measured (S4W): internal/states TestWindowMemoryAtDefaultLimits (26.7 MiB at 1 024 windows), estimates in `pulse_state_memory_bytes` and `pulse_state_window_memory_bytes` ; the per-state worst case with expressions at the node cap is open (DECISIONS R-07)
+
+#### PL-MCP — MCP server (ADR-0049)
+
+- [ ] `PL-MCP-001` Transport — M18 — ◐ implemented and tested: internal/api TestMCPOffByDefault, TestMCPWithHTTPToken (U/I); live apps pending (X)
+- [ ] `PL-MCP-002` Bearer identities — M18 — ◐ tested: TestMCPWithHTTPToken (no token, invalid, PAT, revoked; ban feed)
+- [ ] `PL-MCP-003` Same grant checks — M18 — ◐ tested: TestMCPWithHTTPToken, TestMCPOAuthFlow (events and states beyond grants, token API agrees)
+- [ ] `PL-MCP-004` OAuth for remote apps — M18 — ◐ tested: internal/oauth TestMetadata, TestRegisterValidation, TestAuthorizeValidation, TestPKCEAndCodeChecks, TestWrongAudience; internal/api TestMCPOAuthFlow; live ChatGPT/Claude pending (X)
+- [ ] `PL-MCP-005` Consent and grants per app — M18 — ◐ tested: internal/oauth TestConsentRequest, TestDeny; internal/api TestMCPOAuthFlow (CSRF, viewer, scope), TestMCPDeny; web ConsentView.test.tsx, mcp.test.ts
+- [ ] `PL-MCP-006` Tokens and revocation — M18 — ◐ tested: internal/oauth TestFlowAndRefreshRotation, TestCodeSingleUseAndReplay, TestExpiry, TestRevocation, TestOperatorLosesPermission, TestPurge
+- [ ] `PL-MCP-007` Audit — M18 — ◐ tested: TestMCPWithHTTPToken, TestMCPOAuthFlow, TestMCPRateLimit (mcp.call and oauth.* rows)
+- [ ] `PL-MCP-008` Limits and metrics — M18 — ◐ tested: internal/oauth TestRegisterLimits, internal/api TestMCPRateLimit
 
 #### PL-BAK — Backups
 

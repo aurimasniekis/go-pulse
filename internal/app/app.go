@@ -30,6 +30,7 @@ import (
 	"github.com/aurimasniekis/go-pulse/internal/metrics"
 	"github.com/aurimasniekis/go-pulse/internal/natsauth"
 	"github.com/aurimasniekis/go-pulse/internal/natsconn"
+	"github.com/aurimasniekis/go-pulse/internal/oauth"
 	"github.com/aurimasniekis/go-pulse/internal/outbound"
 	"github.com/aurimasniekis/go-pulse/internal/query"
 	"github.com/aurimasniekis/go-pulse/internal/rollup"
@@ -228,6 +229,16 @@ func Start(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 		PublicAPIHost: strings.ToLower(cfg.PublicHost), PublicTLS: cfg.OriginCertFile != ""}
 	if cfg.AdminPublic {
 		deps.AdminPublicHost, deps.AdminPublicPATs = cfg.AdminPublicHost, cfg.AdminPublicPATs
+	}
+	deps.MCP = cfg.MCP
+	if cfg.MCP && cfg.MCPOAuth {
+		deps.OAuth = oauth.New(a.DB, oauth.Options{Issuer: strings.TrimRight(cfg.PublicURL, "/"), ResourcePath: api.MCPPath,
+			ConsentURL: cfg.AdminURL + "/connect", Registration: cfg.MCPOAuthRegistration, Log: log})
+		a.goLoop(a.loopCtx, "oauth-purge", time.Hour, func(ctx context.Context) { //nolint:contextcheck // loops outlive startup
+			if err := deps.OAuth.Purge(ctx); err != nil {
+				log.Warn("purge expired OAuth requests, tokens and apps", "err", err)
+			}
+		})
 	}
 	ep, err := a.setupEdge(ctx, cfg, deps, hookSvc)
 	if err != nil {

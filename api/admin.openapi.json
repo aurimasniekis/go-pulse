@@ -475,6 +475,87 @@
         ],
         "type": "object"
       },
+      "App": {
+        "additionalProperties": false,
+        "properties": {
+          "client_uri": {
+            "type": "string"
+          },
+          "connections": {
+            "items": {
+              "$ref": "#/components/schemas/Connection"
+            },
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_ip": {
+            "type": "string"
+          },
+          "id": {
+            "description": "The client_id",
+            "type": "string"
+          },
+          "last_used_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name the app gave itself (not verified)",
+            "type": "string"
+          },
+          "redirect_uris": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "redirect_uris",
+          "created_at",
+          "connections"
+        ],
+        "type": "object"
+      },
+      "Approve-mcp-requestRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/admin/v1/schemas/Approve-mcp-requestRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "grants": {
+            "description": "subscribe grants (events:read) and state grants (states:read)",
+            "items": {
+              "$ref": "#/components/schemas/Grant"
+            },
+            "maxItems": 32,
+            "minItems": 1,
+            "type": "array"
+          },
+          "req": {
+            "description": "The req parameter of the consent page",
+            "maxLength": 100,
+            "minLength": 20,
+            "type": "string"
+          }
+        },
+        "required": [
+          "req",
+          "grants"
+        ],
+        "type": "object"
+      },
       "AuditPage": {
         "additionalProperties": false,
         "properties": {
@@ -1499,6 +1580,52 @@
           "version",
           "kind",
           "pending_bytes"
+        ],
+        "type": "object"
+      },
+      "Connection": {
+        "additionalProperties": false,
+        "properties": {
+          "approved_by": {
+            "description": "The operator who approved it",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "expires_at": {
+            "description": "When the operator must approve the app again",
+            "format": "date-time",
+            "type": "string"
+          },
+          "grants": {
+            "items": {
+              "$ref": "#/components/schemas/Grant"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "last_used_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "last_used_ip": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "approved_by",
+          "grants",
+          "scope",
+          "created_at",
+          "expires_at"
         ],
         "type": "object"
       },
@@ -3568,6 +3695,137 @@
         },
         "type": "object"
       },
+      "MCPApps": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/admin/v1/schemas/MCPApps.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "apps": {
+            "items": {
+              "$ref": "#/components/schemas/App"
+            },
+            "type": "array"
+          },
+          "mcp_enabled": {
+            "description": "The MCP endpoint is served",
+            "type": "boolean"
+          },
+          "mcp_url": {
+            "description": "The URL to give an MCP app; empty without a public URL",
+            "type": "string"
+          },
+          "oauth_enabled": {
+            "description": "Remote apps can connect with OAuth",
+            "type": "boolean"
+          },
+          "registration_enabled": {
+            "description": "Apps can register themselves (dynamic client registration)",
+            "type": "boolean"
+          },
+          "scopes": {
+            "description": "What an app can ask for",
+            "items": {
+              "$ref": "#/components/schemas/Scope"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "mcp_enabled",
+          "oauth_enabled",
+          "registration_enabled",
+          "mcp_url",
+          "scopes",
+          "apps"
+        ],
+        "type": "object"
+      },
+      "MCPDecision": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/admin/v1/schemas/MCPDecision.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "redirect_to": {
+            "description": "Send the browser here to return to the app",
+            "type": "string"
+          }
+        },
+        "required": [
+          "redirect_to"
+        ],
+        "type": "object"
+      },
+      "MCPRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/admin/v1/schemas/MCPRequest.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "can_approve": {
+            "description": "Whether you may approve it (approving needs clients.write)",
+            "type": "boolean"
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "client_name": {
+            "description": "The name the app gave itself when it registered. Anyone can register an app under any name.",
+            "type": "string"
+          },
+          "client_uri": {
+            "description": "The home page the app gave itself (not verified)",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "redirect_host": {
+            "description": "Where the browser is sent after the decision",
+            "type": "string"
+          },
+          "redirect_uri": {
+            "type": "string"
+          },
+          "scopes": {
+            "description": "What the app asks for; the operator chooses the grants within these",
+            "items": {
+              "$ref": "#/components/schemas/Scope"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "can_approve",
+          "client_id",
+          "client_name",
+          "redirect_uri",
+          "redirect_host",
+          "scopes",
+          "expires_at"
+        ],
+        "type": "object"
+      },
       "Mapping": {
         "additionalProperties": false,
         "properties": {
@@ -3603,6 +3861,30 @@
           "group_value",
           "role",
           "created_at"
+        ],
+        "type": "object"
+      },
+      "McpRequestRef": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/admin/v1/schemas/McpRequestRef.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "req": {
+            "description": "The req parameter of the consent page",
+            "maxLength": 100,
+            "minLength": 20,
+            "type": "string"
+          }
+        },
+        "required": [
+          "req"
         ],
         "type": "object"
       },
@@ -4985,6 +5267,27 @@
           "version",
           "created_at",
           "updated_at"
+        ],
+        "type": "object"
+      },
+      "Scope": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "description": "The grant action the scope allows",
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope",
+          "action",
+          "description"
         ],
         "type": "object"
       },
@@ -10338,6 +10641,241 @@
         "summary": "Keys with their latest revision",
         "tags": [
           "kv"
+        ]
+      }
+    },
+    "/mcp/apps": {
+      "get": {
+        "description": "Whether the MCP endpoint and OAuth are on, the URL to give an app, and the apps that registered with their active connections.",
+        "operationId": "list-mcp-apps",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MCPApps"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "MCP settings and connected apps",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/mcp/apps/{id}": {
+      "delete": {
+        "description": "Ends every connection of the app and removes its registration.",
+        "operationId": "delete-mcp-app",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]{26}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Delete a registered app",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/mcp/connections/{id}/revoke": {
+      "post": {
+        "description": "Ends the connection and its tokens at once. The app can ask to connect again.",
+        "operationId": "revoke-mcp-connection",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]{26}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Disconnect an app",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/mcp/requests": {
+      "get": {
+        "description": "What the consent page shows: which app asks, where the browser returns to, and what it asks for.",
+        "operationId": "get-mcp-request",
+        "parameters": [
+          {
+            "description": "The req parameter of the consent page",
+            "explode": false,
+            "in": "query",
+            "name": "req",
+            "required": true,
+            "schema": {
+              "description": "The req parameter of the consent page",
+              "maxLength": 100,
+              "minLength": 20,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MCPRequest"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Show an app's request to connect",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/mcp/requests/approve": {
+      "post": {
+        "description": "Connects the app with exactly these grants, within the scopes it asked for. Needs a recent sign-in.",
+        "operationId": "approve-mcp-request",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Approve-mcp-requestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MCPDecision"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Approve an app",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/mcp/requests/deny": {
+      "post": {
+        "description": "The app is told the request was denied. Nothing is shared.",
+        "operationId": "deny-mcp-request",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/McpRequestRef"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MCPDecision"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Deny an app",
+        "tags": [
+          "mcp"
         ]
       }
     },
