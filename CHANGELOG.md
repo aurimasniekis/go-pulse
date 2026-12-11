@@ -9,7 +9,7 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 - `pulse sub --until <time|duration>`: stop the subscription (exit 0) once events pass that stored time, inclusive, for replay
   windows. It takes the same forms as `--since` (a duration counts back from now) and works with `--since`, `--seq` and `--new`;
-  once the time has passed, a quiet subscription ends after 2 s. `--since` after `--until` is an error.
+  once the local clock is past the time, it ends when the server has nothing left to deliver (not on a quiet period), and fails after 2 minutes without progress. A date-only value is local midnight. `--since` after `--until`, `--new` with a past `--until`, and `--durable` are errors. SDK: `pulse.Event.Pending` (JetStream NumPending) and `Subscription.Pending(ctx)`.
 
 - State actions: call an outbound webhook or send an alert when a state is set, cleared or changes, or has held its value
   for a while, with an optional condition, a cooldown and a switch to leave the value out. Firings are queued in the same

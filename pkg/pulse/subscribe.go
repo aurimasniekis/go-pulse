@@ -129,6 +129,7 @@ func UnverifiedStateChanges() SubOption { return func(o *subOptions) { o.state.o
 // Subscription is a running subscription.
 type Subscription struct {
 	cc       jetstream.ConsumeContext
+	cons     jetstream.Consumer
 	consumer string
 	cancel   context.CancelFunc
 	once     sync.Once
@@ -136,6 +137,17 @@ type Subscription struct {
 
 // Consumer is the JetStream consumer name.
 func (s *Subscription) Consumer() string { return s.consumer }
+
+// Pending asks the server how far the consumer is: the number of matching events it has not delivered yet and the
+// stream sequence of the last one it delivered (0 if none). pending == 0 with delivered at or below the last event
+// the caller has seen means the subscription has caught up with everything stored so far.
+func (s *Subscription) Pending(ctx context.Context) (pending, delivered uint64, err error) {
+	info, err := s.cons.Info(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	return info.NumPending, info.Delivered.Stream, nil
+}
 
 // Stop stops delivery immediately. Durable consumers keep their position on the server. An event delivered while
 // Stop is in progress is never acked, so the server redelivers it only after AckWait; use Drain for a graceful stop.
@@ -175,7 +187,7 @@ func (s *Subscription) Closed() <-chan struct{} { return s.cc.Closed() }
 func toEvent(m jetstream.Msg) Event {
 	e := envelope.Decode(m.Subject(), m.Headers(), m.Data())
 	if md, err := m.Metadata(); err == nil {
-		e.Stream, e.Sequence, e.StreamTime = md.Stream, md.Sequence.Stream, md.Timestamp
+		e.Stream, e.Sequence, e.StreamTime, e.Pending = md.Stream, md.Sequence.Stream, md.Timestamp, md.NumPending
 	}
 	return e
 }
@@ -297,7 +309,7 @@ func (c *Client) Subscribe(ctx context.Context, filter string, h Handler, opts .
 		cancel()
 		return nil, err
 	}
-	return &Subscription{cc: cc, consumer: cons.CachedInfo().Name, cancel: cancel}, nil
+	return &Subscription{cc: cc, cons: cons, consumer: cons.CachedInfo().Name, cancel: cancel}, nil
 }
 
 // redeliveryUnit is the first redelivery delay; a variable only so tests can shorten the whole schedule.

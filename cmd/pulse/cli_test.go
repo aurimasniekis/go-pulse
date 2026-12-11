@@ -38,6 +38,10 @@ func TestParseSince(t *testing.T) {
 	if got, err := parseSince("2026-01-01", now); err != nil || got.Year() != 2026 || got.Month() != 1 {
 		t.Errorf("date: %v %v", got, err)
 	}
+	// A date-only value is local midnight.
+	if got, _ := parseSince("2026-01-02", now); !got.Equal(time.Date(2026, 1, 2, 0, 0, 0, 0, time.Local)) {
+		t.Errorf("date-only is not local midnight: %v", got)
+	}
 	for _, bad := range []string{"", "yesterday", "-5h", "5x"} {
 		if _, err := parseSince(bad, now); err == nil {
 			t.Errorf("%q accepted", bad)
@@ -60,6 +64,44 @@ func TestSubUntilFlags(t *testing.T) {
 	cmd.SetArgs([]string{"sub", "evt.x.>", "--since", "1h", "--until", "2h"})
 	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "after --until") {
 		t.Fatalf("since after until: %v", err)
+	}
+}
+
+func TestUntilDrained(t *testing.T) {
+	cases := []struct {
+		name                          string
+		pending, delivered, processed uint64
+		want                          bool
+	}{
+		{"caught up", 0, 7, 7, true},
+		{"nothing delivered", 0, 0, 0, true},
+		{"events still pending", 3, 7, 7, false},
+		{"delivered but not yet handled (stalled state-key fetch)", 0, 8, 7, false},
+	}
+	for _, c := range cases {
+		if got := untilDrained(c.pending, c.delivered, c.processed); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
+		}
+	}
+}
+
+func TestSubUntilRejects(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"sub", "evt.x.>", "--until", "1h", "--durable", "d"}, "--durable"},
+		{[]string{"sub", "evt.x.>", "--new", "--until", "1h"}, "--new"},
+		{[]string{"sub", "evt.x.>", "--since", "soon"}, "--since"},
+	} {
+		cmd := newRootCmd()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs(c.args)
+		if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%v: %v", c.args, err)
+		}
 	}
 }
 
@@ -139,5 +181,15 @@ func TestCLIPubSubFlow(t *testing.T) {
 	out = run(t, "sub", "evt.test.>", "--seq", "1", "--until", "0s")
 	if strings.Count(out, "\n") != 2 {
 		t.Fatalf("until now should print both events: %q", out)
+	}
+
+	// An event stored exactly at the bound is printed (inclusive); the first later one is not.
+	var first jsonEvent
+	if err := json.Unmarshal([]byte(strings.TrimSpace(run(t, "sub", "evt.test.>", "--seq", "1", "-n", "1", "--json"))), &first); err != nil {
+		t.Fatal(err)
+	}
+	out = run(t, "sub", "evt.test.>", "--seq", "1", "--until", first.StreamTime.Format(time.RFC3339Nano))
+	if strings.Count(out, "\n") != 1 || !strings.HasPrefix(out, "1 ") {
+		t.Fatalf("until exactly at event 1: %q", out)
 	}
 }

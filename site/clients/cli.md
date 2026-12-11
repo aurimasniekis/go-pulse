@@ -72,7 +72,7 @@ pulse sub 'evt.home.>' --since 2026-01-01 --until 2026-01-02   # replay one wind
 | Flag | Meaning |
 |---|---|
 | `--since` | Replay from a time: RFC 3339, `YYYY-MM-DD` (also with `THH:MM[:SS]`, local time), or a duration (`90m`, `24h`, `7d`, `2w`) |
-| `--until` | Stop and exit 0 once events pass this stored time (inclusive). Same forms as `--since`; a duration counts back from now. Combine with `--since`/`--seq` to replay a window; `--since` after `--until` is an error. Once the time has passed, a quiet subscription ends after 2 s |
+| `--until` | Stop and exit 0 once events pass this stored time (inclusive). Same forms as `--since`; a duration counts back from now. A date-only value is local midnight (events stored exactly then are included). Combine with `--since`/`--seq` to replay a window; `--since` after `--until`, `--new` with a past `--until`, and `--durable` (it would ack events it never prints) are errors. Once the local clock is past the time, the run ends when the server reports nothing left to deliver, however slow the replay; if it makes no progress for 2 minutes it fails instead of hanging. Client and server clocks should agree: a client clock behind the server's can end the run early, one ahead can wait for events that cannot come |
 | `--seq` | Replay from a stream sequence |
 | `--new` | Only events published from now on |
 | `--durable name` | Use the durable consumer `<client-id>_<name>` (needs a `durable` grant) |

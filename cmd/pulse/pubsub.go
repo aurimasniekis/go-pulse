@@ -9,6 +9,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -149,7 +150,7 @@ func parseSince(s string, now time.Time) (time.Time, error) {
 	if d, err := time.ParseDuration(s); err == nil && d >= 0 {
 		return now.Add(-d), nil
 	}
-	return time.Time{}, fmt.Errorf("cannot parse --since %q (use RFC 3339, YYYY-MM-DD, or a duration like 24h, 7d)", s)
+	return time.Time{}, fmt.Errorf("cannot parse %q (use RFC 3339, YYYY-MM-DD, or a duration like 24h, 7d)", s)
 }
 
 type jsonEvent struct {
@@ -203,9 +204,21 @@ func oneLine(e pulse.Event) string {
 	return fmt.Sprintf("%d %s %s %s %s", e.Sequence, e.StreamTime.UTC().Format(time.RFC3339Nano), e.Subject, typ, data)
 }
 
-// untilIdle is how long a subscription with --until may stay quiet, once the wall clock is past the time, before it
-// is taken to have delivered the whole window.
-const untilIdle = 2 * time.Second
+// With --until the subscription ends on a server signal, never on a quiet period: once the local clock is past the
+// bound, it stops when the last delivered event had nothing pending or, when nothing arrives, when the consumer's
+// info says nothing is pending and everything it delivered has been handled. untilPoll is how often that is checked;
+// untilBackstop is how long past the bound (or the last event) the run may make no progress before it fails, so a
+// wedged connection cannot hang it forever. The backstop is far above the 10 s state-key fetch and reconnects.
+var (
+	untilPoll     = 500 * time.Millisecond
+	untilBackstop = 2 * time.Minute
+)
+
+// untilDrained reports whether a subscription past its --until bound has delivered everything: the server has nothing
+// pending and the last stream sequence it delivered is one the handler loop has already processed.
+func untilDrained(pending, delivered, processed uint64) bool {
+	return pending == 0 && delivered <= processed
+}
 
 func newSubCmd() *cobra.Command {
 	var cf connFlags
@@ -225,13 +238,20 @@ func newSubCmd() *cobra.Command {
 			var opts []pulse.SubOption
 			var untilT time.Time
 			if until != "" {
-				t, err := parseSince(until, time.Now())
+				if durable != "" {
+					return errors.New("--until cannot be combined with --durable: a durable consumer acks what it receives, so events past the bound would be consumed without being printed")
+				}
+				now := time.Now()
+				t, err := parseSince(until, now)
 				if err != nil {
 					return fmt.Errorf("--until: %w", err)
 				}
 				untilT = t
+				if onlyNew && !t.After(now) {
+					return fmt.Errorf("--new with --until %s: the window ended before now, so it would be empty", t.UTC().Format(time.RFC3339))
+				}
 				if since != "" {
-					if st, err := parseSince(since, time.Now()); err == nil && st.After(t) {
+					if st, err := parseSince(since, now); err == nil && st.After(t) {
 						return fmt.Errorf("--since %s is after --until %s", st.UTC().Format(time.RFC3339), t.UTC().Format(time.RFC3339))
 					}
 				}
@@ -240,7 +260,7 @@ func newSubCmd() *cobra.Command {
 			case since != "":
 				t, err := parseSince(since, time.Now())
 				if err != nil {
-					return err
+					return fmt.Errorf("--since: %w", err)
 				}
 				opts = append(opts, pulse.Since(t))
 			case seq > 0:
@@ -262,8 +282,11 @@ func newSubCmd() *cobra.Command {
 			enc := json.NewEncoder(out)
 			n := 0
 			done := make(chan struct{})
+			var loopErr error
+			var lastSeen atomic.Uint64 // highest stream sequence handed to the handler
 			events := make(chan pulse.Event, 256)
 			handler := func(_ context.Context, e pulse.Event) error {
+				lastSeen.Store(e.Sequence)
 				select {
 				case events <- e:
 				case <-ctx.Done():
@@ -280,31 +303,42 @@ func newSubCmd() *cobra.Command {
 			defer s.Stop()
 			go func() {
 				defer close(done)
-				// Once the wall clock is past --until nothing can be stored at or before it any more, so a quiet
-				// subscription (no event for untilIdle) has delivered the whole window.
-				idle := time.NewTimer(time.Hour)
-				defer idle.Stop()
+				// Once the local clock is past --until nothing can be stored at or before it any more (up to clock
+				// skew), so the window is complete when the server has nothing left to deliver.
+				var tick <-chan time.Time
+				if !untilT.IsZero() {
+					tk := time.NewTicker(untilPoll)
+					defer tk.Stop()
+					tick = tk.C
+				}
+				var processed uint64
+				progress := time.Now()
 				for {
-					if !untilT.IsZero() {
-						wait := time.Until(untilT) + untilIdle
-						if wait < untilIdle {
-							wait = untilIdle
-						}
-						if !idle.Stop() {
-							select {
-							case <-idle.C:
-							default:
-							}
-						}
-						idle.Reset(wait)
-					}
 					select {
 					case <-ctx.Done():
 						return
-					case <-idle.C:
-						cancel()
-						return
+					case <-tick:
+						if time.Now().Before(untilT) || len(events) > 0 {
+							continue
+						}
+						ictx, icancel := context.WithTimeout(ctx, 5*time.Second)
+						pending, delivered, err := s.Pending(ictx)
+						icancel()
+						if err == nil && untilDrained(pending, delivered, processed) {
+							cancel()
+							return
+						}
+						base := progress
+						if untilT.After(base) {
+							base = untilT
+						}
+						if time.Since(base) > untilBackstop {
+							loopErr = fmt.Errorf("--until: no progress for %s after the bound; the window may be incomplete", untilBackstop)
+							cancel()
+							return
+						}
 					case e := <-events:
+						processed, progress = e.Sequence, time.Now()
 						if !untilT.IsZero() && e.StreamTime.After(untilT) {
 							cancel()
 							return
@@ -319,16 +353,20 @@ func newSubCmd() *cobra.Command {
 							cancel()
 							return
 						}
+						if !untilT.IsZero() && e.Pending == 0 && !time.Now().Before(untilT) {
+							cancel()
+							return
+						}
 					}
 				}
 			}()
 			<-done
-			return nil
+			return loopErr
 		},
 	}
 	cf.register(cmd)
 	cmd.Flags().StringVar(&since, "since", "", "replay from a time: RFC 3339, YYYY-MM-DD, or a duration (24h, 7d)")
-	cmd.Flags().StringVar(&until, "until", "", "stop (exit 0) once events pass this stored time, inclusive: RFC 3339, YYYY-MM-DD, or a duration ago (1h = an hour ago)")
+	cmd.Flags().StringVar(&until, "until", "", "stop (exit 0) once events pass this stored time, inclusive: RFC 3339, YYYY-MM-DD (local midnight), or a duration ago (1h = an hour ago); not with --durable")
 	cmd.Flags().Uint64Var(&seq, "seq", 0, "replay from a stream sequence")
 	cmd.Flags().BoolVar(&onlyNew, "new", false, "only events published from now on")
 	cmd.Flags().StringVar(&durable, "durable", "", "durable consumer name (needs a durable grant)")
