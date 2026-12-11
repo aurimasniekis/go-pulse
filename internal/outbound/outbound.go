@@ -486,7 +486,9 @@ func (s *Service) attempt(ctx context.Context, r *row, e envelope.Event, attempt
 	req.Header.Set("User-Agent", s.ua)
 	req.Header.Set("Pulse-Signature", Sign(r.secret, e.Data, s.now()))
 	req.Header.Set("Pulse-Subject", e.Subject)
-	req.Header.Set("Pulse-Stream-Seq", strconv.FormatUint(e.Sequence, 10))
+	if e.Sequence > 0 { // 0: a state action delivery, not a stored event (ADR-0054)
+		req.Header.Set("Pulse-Stream-Seq", strconv.FormatUint(e.Sequence, 10))
+	}
 	req.Header.Set("Pulse-Delivery-Attempt", strconv.Itoa(attempt))
 	if replayID != "" {
 		req.Header.Set("Pulse-Replay", "true")
@@ -545,6 +547,9 @@ func (s *Service) Retry(ctx context.Context, deliveryID int64, actor audit.Actor
 	if err := s.db.R().QueryRowContext(ctx, "SELECT hook_id, seq FROM deliveries WHERE id = ?", deliveryID).Scan(&hookID, &seq); err != nil {
 		return nil, ErrNotFound
 	}
+	if seq == 0 {
+		return nil, fmt.Errorf("%w: this was a state action or test delivery, not a stored event; it cannot be retried", ErrInvalid)
+	}
 	r, err := s.load(ctx, hookID)
 	if err != nil {
 		return nil, err
@@ -569,6 +574,51 @@ func (s *Service) Retry(ctx context.Context, deliveryID int64, actor audit.Actor
 	s.record(ctx, d)
 	_ = audit.Write(ctx, s.db, actor, "hook_out.retry", hookID, audit.OK, map[string]any{"seq": seq, "status": d.StatusCode})
 	return &d, nil
+}
+
+// DeliverAction makes one delivery attempt of a state action document (ADR-0054) to a hook, through the same guarded
+// client, signature and headers as event deliveries, and records it in the hook's delivery log with sequence 0. It
+// returns the outcome (states.Delivery*) and, for a retry, the hook's backoff before the next attempt.
+func (s *Service) DeliverAction(ctx context.Context, hookID string, a ActionDelivery) (string, time.Duration) {
+	r, err := s.load(ctx, hookID)
+	if errors.Is(err, ErrNotFound) {
+		return "gone", 0
+	}
+	if err != nil {
+		s.log.Warn("state action delivery: load hook", "hook", hookID, "err", err)
+		return "retry", time.Minute
+	}
+	if r.Paused {
+		return "paused", 0
+	}
+	e := envelope.Event{Subject: a.Subject, ID: a.EventID, Type: a.Type, Source: "pulsed", Time: a.Time, ContentType: envelope.ContentJSON, Data: a.Data}
+	attempt := max(1, a.Attempt)
+	d := s.attempt(ctx, r, e, attempt, "")
+	var delay time.Duration
+	switch {
+	case ok(d):
+		d.Outcome = "delivered"
+	case attempt >= s.MaxAttempts():
+		d.Outcome = "dead"
+		s.log.Warn("state action delivery gave up", "hook", r.Name, "event_id", a.EventID, "error", d.Error)
+	default:
+		d.Outcome = "retry"
+		delay = s.backoff[attempt-1]
+	}
+	if ctx.Err() == nil {
+		s.record(ctx, d)
+	}
+	return d.Outcome, delay
+}
+
+// ActionDelivery is a state action document to deliver (states.ActionDelivery without the import).
+type ActionDelivery struct {
+	EventID string
+	Subject string
+	Type    string
+	Time    time.Time
+	Data    []byte
+	Attempt int
 }
 
 // Test sends a synthetic event (not stored) to the hook's URL.

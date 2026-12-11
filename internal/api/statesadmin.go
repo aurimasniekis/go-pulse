@@ -366,6 +366,8 @@ func registerStateAdmin(api huma.API, d *Deps) {
 			return &struct{ Body AdminState }{AdminState{State: *st}}, nil
 		})
 
+	registerStateActions(api, d)
+
 	huma.Register(api, huma.Operation{OperationID: "test-state", Method: http.MethodPost, Path: "/states/test", Summary: "Dry-run an unsaved definition", Tags: tags,
 		Description: "Evaluates the definition in memory against a sample event, or against the newest events matching its filters (up to 20, read from EVENTS under " +
 			"the explorer's budgets and shown only to callers who may read events), from a cleared state. Returns what clear, set and value evaluated to per event, " +

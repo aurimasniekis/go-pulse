@@ -206,6 +206,91 @@ Every existing subscriber, durable consumer or outbound webhook whose filter cov
 (for example `evt.>`) starts receiving these events once a state publishes them. A Go, Python or TypeScript SDK subscriber receives them only
 once it is given the signing keys. To exclude them use a narrower filter, or set `change_events` to `false`.
 
+## Actions
+
+An action calls an [outbound webhook](/clients/webhooks#outbound) or sends an [alert](/operators/monitoring) when a
+state changes. Add them on the state's **Actions** tab or with `/states/{id}/actions` in the admin API; a state has at
+most 16. Actions are separate from the definition: adding or editing one never re-derives the value.
+
+| Trigger | Fires when |
+|---|---|
+| `set` | the state goes from cleared to set |
+| `clear` | the state goes from set to cleared (by an event, its TTL or a reset) |
+| `change` | anything about it changes: set, cleared or a new value |
+| `held` | it has been set, with the same value, for `held_seconds` (10 s to 7 days); once per value |
+
+For example, "the front door has been open for 10 minutes":
+
+```json
+{"name": "door-open-long", "trigger": "held", "held_seconds": 600, "condition": "state.value == 'open'",
+ "target": "alert", "severity": "warning"}
+```
+
+- **Condition** (optional): an expression in the same sandbox as the state's rules, over `state` (after the change:
+  `active`, `value`, `since`), `prev` (before it), `trigger` and `cause` (`event`, `tick`, `ttl`, `reset`). It must
+  return a bool. An error counts against the action (`errors`, `last_error`) and nothing fires.
+- **Target**: `webhook` with the `hook_id` of an outbound webhook, or `alert` with a `severity`. For both, add two actions.
+- **Cooldown** (`cooldown_seconds`, default 0): a firing within this long after the previous one is counted as
+  `suppressed` and not sent. Use it for states that flap.
+- **Include the value** (`include_value`, default on): off, deliveries and alert texts leave the value out.
+
+### When actions do not fire
+
+- **Backfills never fire actions**: not on create, not when you click **Backfill**, not when a definition change
+  re-derives the value. A `held` action does not count a hold that a backfill installed.
+- An action fires only for changes after it was created or last enabled.
+- **History is not news.** A `set`, `clear` or `change` that is more than 5 minutes old when the engine processes it is
+  counted as `skipped`: after downtime, `pulsed` works through the backlog without sending an hour-old "door opened".
+  A `held` action is about the present, so a hold that passed while `pulsed` was down fires once at start, if the state
+  still holds it.
+
+### Delivery
+
+Firings are written to a queue in `pulse.db` in the same transaction as the state's value, so a crash or restart
+neither loses nor repeats one; a background sender delivers the queue. A delivery can still arrive **more than once**
+(a crash between sending and recording it), so receivers should drop duplicates by the event ID.
+
+- **Webhook:** a `POST` to the hook's URL with its headers and `Pulse-Signature`, through the same destination checks,
+  retries (12 attempts over about 2.3 hours) and delivery log as events. Headers: `Pulse-Event-Id`
+  (`act-<action>-<revision>`, with `-held` or `-resolved` appended for those), `Pulse-Event-Type: pulse.state.action.v1`,
+  `Pulse-Subject: evt.pulse.state.action.<state>` (nothing is stored on that subject). A paused hook holds its action
+  deliveries; deleting the hook drops them (and the action is shown as broken). Body:
+
+  ```json
+  {"action": {"id": "01j…", "name": "door-open-long", "trigger": "held"},
+   "state": {"name": "home.door.front", "active": true, "value": "open", "since": "2026-12-11T08:00:00Z",
+             "changed_at": "2026-12-11T08:00:00Z", "revision": 42, "cause": "event", "seq": 1234},
+   "held_seconds": 600, "fired_at": "2026-12-11T08:10:00Z"}
+  ```
+
+  `set`, `clear` and `change` also carry `previous` (`active`, `value`). The source event's payload is never included.
+- **Alert:** an entry in the alert history (rule `state_action:<action>`, key the state's name), an `_sys.alert.*` event and
+  a message to the notifiers, under their severity floors and rate limits. A `set` or `held` alert stays **firing**
+  until the state next changes, which records **resolved**.
+
+A hook that is paused or backing off holds back only its own deliveries; other hooks and the alerts keep going. The queue
+holds at most 10 000 deliveries: a firing that finds it full is counted as `dropped` (not as `fired`, no cooldown starts,
+an alert is not marked firing) and a resolution is always queued. An action whose hook was deleted is shown as "hook
+deleted" and its deliveries are dropped.
+
+Each action shows `fired`, `suppressed`, `skipped`, `dropped`, `errors` and the deliveries still queued;
+`pulse_state_actions_total{outcome}` counts them across all actions.
+
+### Who can configure actions
+
+Reading needs `states.read`. Adding, changing or deleting an action needs `states.write` **and** `webhooks.write` for a
+webhook action or `alerts.write` for an alert action. Every change is audited with its condition. An action sends a
+protected state's value to the hook's endpoint or to your chat provider: turn **Include the value** off where that
+matters.
+
+## History
+
+The **History** tab of a state shows its past values, newest first, for a time range, read from its change events
+(`evt.pulse.state.changed.<name>`) in `EVENTS`; `GET /states/{id}/history` returns the same (`start_time`, `end_time`,
+`limit`, `cursor`; needs `events.read` as well). Entries whose signature does not verify are marked **unverified**.
+Changes are combined to at most one event per second, so a value that lasted less can be missing. Only events from after the state was created are shown, so a new state never shows the history of a deleted one with the same name. A state with
+`change_events` off stores no history; the tab says so. Events that `EVENTS` has discarded (its size limit) are gone.
+
 ## Limits and sizing
 
 | Setting | Default | Limits |
@@ -228,4 +313,4 @@ gets 429 with `Retry-After`.
 
 Bounded labels only, never a state name. See the [metrics reference](/reference/metrics) for the list; the useful
 ones are `pulse_states`, `pulse_state_lag_messages` (how far the engine is behind), `pulse_state_eval_errors_total`,
-`pulse_state_change_events_total` and `pulse_state_memory_bytes`.
+`pulse_state_change_events_total`, `pulse_state_actions_total` and `pulse_state_memory_bytes`.

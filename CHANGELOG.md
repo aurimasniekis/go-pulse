@@ -7,6 +7,16 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ### Added
 
+- State actions: call an outbound webhook or send an alert when a state is set, cleared or changes, or has held its value
+  for a while, with an optional condition, a cooldown and a switch to leave the value out. Firings are queued in the same
+  transaction as the change, so a crash or restart neither loses nor repeats one; backfills, and changes more than 5 minutes
+  old when processed, never fire. Webhook actions use the hook's signing, destination checks, retries and delivery log
+  (`Pulse-Event-Id` for de-duplication); alert actions use the alert history and notifiers, and resolve when the state next
+  changes. Admin API `/states/{id}/actions`, metric `pulse_state_actions_total`, database migration 0018. See ADR-0054.
+- State history: `GET /states/{id}/history` and a timeline on the state's page list its past values from its change events,
+  with a time range and paging.
+- Dashboard: the state drawer has Overview, History and Actions tabs. Actions show a dropped counter and mark an action
+  whose hook was deleted.
 - Explorer saved views are kept in pulsed, per user (`/explorer/views`: list, save, rename, replace, delete; at most 50
   per user), so they follow you across browsers; views kept in the browser by earlier versions can be imported once. See
   ADR-0052.

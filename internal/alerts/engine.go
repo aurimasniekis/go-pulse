@@ -622,6 +622,35 @@ const (
 	TypeResolved = "pulse.alert.resolved.v1"
 )
 
+// StateAlert is a state action's alert (ADR-0054).
+type StateAlert struct {
+	RuleID   string // states.AlertRulePrefix + the action's ID
+	Name     string
+	Key      string // the state's name
+	Severity string
+	State    string // firing | resolved
+	Summary  string
+	At       time.Time
+}
+
+// RecordStateAlert writes a state action's alert into the history inside tx (the action dispatcher deletes its outbox
+// row in the same transaction) and returns the notification to send once tx has committed: the _sys.alert event and
+// the notifiers, as for rules (best effort).
+func (e *Engine) RecordStateAlert(ctx context.Context, tx *sql.Tx, a StateAlert) (func(), error) {
+	if err := insertHistory(ctx, tx, a.At, a.RuleID, a.Name, a.Key, a.State, a.Severity, a.Summary, 0); err != nil {
+		return nil, err
+	}
+	t := transition{rule: &AlertRule{ID: a.RuleID, Kind: "state_action", Name: a.Name, Severity: a.Severity},
+		inst: AlertInstance{Key: a.Key, State: a.State, Since: a.At, Summary: a.Summary}, state: a.State, at: a.At}
+	return func() {
+		e.o.Log.Info("alert "+t.state, "rule", t.rule.ID, "key", t.inst.Key, "severity", t.rule.Severity, "summary", t.inst.Summary)
+		e.publish(t)
+		for _, n := range e.o.Notifiers {
+			n.Enqueue(notify.Message{Title: t.rule.Name, Text: t.inst.Summary, Severity: t.rule.Severity, State: t.state, Key: t.inst.Key, At: t.at})
+		}
+	}, nil
+}
+
 func (e *Engine) emit(t transition) {
 	if t.state != "reminder" {
 		metrics.AlertTransitions.WithLabelValues(t.rule.ID, t.state).Inc()

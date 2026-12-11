@@ -291,6 +291,7 @@ func (e *Engine) transition(id string, active bool, value []byte, at int64, caus
 	if !activeChanged && !valueChanged {
 		return false
 	}
+	prev := prevValue{active: v.active, value: v.value, since: v.since}
 	if activeChanged {
 		v.since = at
 	}
@@ -304,6 +305,7 @@ func (e *Engine) transition(id string, active bool, value []byte, at int64, caus
 		v.sourceSeq, v.sourceSubject, v.sourceEventID = src.seq, src.subject, src.id
 	}
 	e.changed[id] = true
+	e.onTransition(id, v, prev, cause, at)
 	return true
 }
 
@@ -567,7 +569,7 @@ func nullStr(s string) any {
 // consuming and retries.
 func (e *Engine) commit(ctx context.Context, point string, also func(tx *sql.Tx) error) error {
 	acks := e.pub.takeAcks()
-	if len(e.dirty) == 0 && e.pendingN == 0 && len(acks) == 0 && also == nil && e.lastSeq == e.committed {
+	if len(e.dirty) == 0 && e.pendingN == 0 && len(acks) == 0 && also == nil && e.lastSeq == e.committed && len(e.actQ) == 0 && len(e.actDirty) == 0 {
 		e.blocked = false // nothing is left to write (a failed reset was rolled back)
 		return nil
 	}
@@ -582,6 +584,7 @@ func (e *Engine) commit(ctx context.Context, point string, also func(tx *sql.Tx)
 	slices.Sort(ids)
 	cp := e.lastSeq
 	now := store.Ms(e.o.Now())
+	dropped := 0
 	err := e.db.Write(ctx, func(tx *sql.Tx) error {
 		if len(ids) > 0 {
 			stmt, err := tx.PrepareContext(ctx, `UPDATE state_values SET active = ?, value = ?, since = ?, changed_at = ?, expires_at = ?,
@@ -619,6 +622,10 @@ func (e *Engine) commit(ctx context.Context, point string, also func(tx *sql.Tx)
 		if err := e.writeWindows(ctx, tx, ids); err != nil {
 			return err
 		}
+		var err error
+		if dropped, err = e.writeActions(ctx, tx); err != nil {
+			return err
+		}
 		if also != nil {
 			return also(tx)
 		}
@@ -641,6 +648,7 @@ func (e *Engine) commit(ctx context.Context, point string, also func(tx *sql.Tx)
 		}
 	}
 	e.committed = cp
+	e.actionsCommitted(dropped)
 	for _, id := range ids {
 		for _, w := range e.wins[id] {
 			w.clean()

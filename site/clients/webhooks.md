@@ -165,6 +165,13 @@ when it stopped early, why (cap, scan limit, time limit, canceled, hook paused).
 The hook's own position is untouched, and live deliveries go on beside the job. Starting, canceling and finishing a replay are
 audited. Only administrators can start or cancel one (`webhooks.replay`); operators and viewers can read the progress.
 
+### State actions
+
+A [state action](/operators/states#actions) can deliver to an outbound hook when a state changes. It uses the hook's URL,
+headers, secret, retries and delivery log, but not its filter: the body is a `pulse.state.action.v1` document, the
+`Pulse-Subject` is `evt.pulse.state.action.<state>`, there is no `Pulse-Stream-Seq`, and the delivery log shows sequence 0
+(these entries cannot be retried by hand). Drop duplicates by `Pulse-Event-Id`.
+
 ### Destinations Pulse refuses
 
 To prevent server-side request forgery, `pulsed` checks the resolved address of every connection, including after
