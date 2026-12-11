@@ -1,4 +1,4 @@
-import { ActionIcon, Badge, Button, Divider, Group, Menu, Stack, Table, Text, Tooltip } from '@mantine/core'
+import { ActionIcon, Alert, Badge, Button, Divider, Group, Menu, Stack, Table, Text, Tooltip } from '@mantine/core'
 import { useClipboard } from '@mantine/hooks'
 import { IconCheck, IconChevronDown, IconCopy, IconFilter } from '@tabler/icons-react'
 import type { EventDTO } from '@/api/client'
@@ -92,7 +92,7 @@ export function EventDetail({ event, publicUrl, link, onFilter }: { event: Event
     <Stack gap="md" data-testid="event-detail">
       <Group justify="space-between" gap={6}>
         <Group gap={6}>
-          {event.untyped ? <Badge color="gray">untyped</Badge> : <Badge>{event.type}</Badge>}
+          {event.undecodable ? <Badge color="warn">undecodable</Badge> : event.untyped ? <Badge color="gray">untyped</Badge> : <Badge>{event.type}</Badge>}
           {!event.subject_valid && (
             <Tooltip label="Subject does not follow evt.<domain>.<entity>.<action>[.<key>]">
               <Badge color="warn">non-conforming subject</Badge>
@@ -125,7 +125,13 @@ export function EventDetail({ event, publicUrl, link, onFilter }: { event: Event
         <CopyIcon value={replay} label="Copy replay command" />
       </Group>
       <Divider label="Payload" labelPosition="left" />
-      <PayloadView key={`${event.stream}:${event.seq}`} data={event.data} encoding={event.encoding} contentType={event.content_type} />
+      {event.undecodable ? (
+        <Alert color="warn" variant="light" title="This event cannot be read" data-testid="undecodable-note">
+          Its stored header block is malformed ({event.reason ?? 'malformed header block'}), so the headers and payload are not available. Only the sequence, subject, stored time and size are known.
+        </Alert>
+      ) : (
+        <PayloadView key={`${event.stream}:${event.seq}`} data={event.data} encoding={event.encoding} contentType={event.content_type} />
+      )}
       {extra.length > 0 && (
         <>
           <Divider label="Other headers" labelPosition="left" />

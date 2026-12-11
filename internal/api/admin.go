@@ -348,6 +348,8 @@ func mapQueryErr(d *Deps, op string, err error) error {
 		return huma.Error400BadRequest(err.Error())
 	case errors.Is(err, query.ErrBusy), errors.Is(err, tail.ErrTooMany):
 		return huma.Error429TooManyRequests(err.Error())
+	case errors.Is(err, query.ErrUndecodable):
+		return huma.Error422UnprocessableEntity(err.Error())
 	case errors.Is(err, jetstream.ErrStreamNotFound):
 		return huma.Error404NotFound("stream not found")
 	case errors.Is(err, jetstream.ErrMsgNotFound):

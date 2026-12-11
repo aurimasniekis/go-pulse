@@ -173,6 +173,41 @@ func TestReservedStateNotifyGrants(t *testing.T) {
 	expectViolation(t, errs, "_sys.state.car.driving")
 }
 
+// A client whose publish grants are as broad as the service lets them be (evt.>, plus a grant on _sys.state.> stored
+// before the restriction; a bare ">" is not a valid client grant) still cannot publish to the reserved state and alert
+// subjects: the fixed denies win over the allow (PL-AUTH-006).
+func TestBroadPublishClientKeepsFixedDenies(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	c, creds, err := f.svc.Create(ctx, CreateInput{Name: "everything", Grants: []natsauth.Grant{{Action: natsauth.ActPublish, Subject: "evt.>"}}}, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, "UPDATE clients SET grants = ? WHERE id = ?",
+			`[{"action":"publish","subject":"evt.>"},{"action":"publish","subject":"_sys.state.>"},{"action":"publish","subject":"_sys.alert.>"}]`, c.ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.Sync(ctx, true); err != nil {
+		t.Fatalf("push with stored publish grants on reserved subjects: %v", err)
+	}
+	eh, errs := errCollector()
+	nc, err := f.env.ConnectCreds(creds, eh, nats.CustomInboxPrefix(c.InboxPrefix()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	_ = nc.Publish("evt.x.y.z", nil) // the rest of evt.> is allowed
+	_ = nc.Flush()
+	expectNoViolation(t, errs)
+	for _, s := range []string{"_sys.state.car.driving", "_sys.alert.forged", "evt.pulse.state.changed.car.driving"} {
+		_ = nc.Publish(s, nil)
+		expectViolation(t, errs, s)
+	}
+}
+
 // State grants are for HTTP tokens only: clients refuse them (states have no NATS read path).
 func TestStateGrantRefusedOnClients(t *testing.T) {
 	f := setup(t)
