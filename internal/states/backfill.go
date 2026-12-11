@@ -449,12 +449,14 @@ func (e *Engine) install(ctx context.Context, j *bfJob, stg *Engine, note string
 		ws = append(ws, w)
 	}
 	wasDirty, wasChanged := e.dirty[id], e.changed[id]
+	acts := e.saveActions(id)
 	e.dropWindows(id)
 	e.putWindows(id, ws)
 	e.vals[id] = nv
 	e.markDirty(id)
 	if changed {
 		e.changed[id] = true
+		e.onInstall(id, nv) // a backfill fires nothing; it ends a firing alert (ADR-0052)
 	}
 	at := store.Ms(e.o.Now())
 	err := e.commit(ctx, "commit:backfill", func(tx *sql.Tx) error {
@@ -479,6 +481,7 @@ func (e *Engine) install(ctx context.Context, j *bfJob, stg *Engine, note string
 		}
 		e.putWindows(id, oldWins)
 		e.vals[id] = old
+		e.restoreActions(acts)
 		if !wasDirty {
 			delete(e.dirty, id)
 		}

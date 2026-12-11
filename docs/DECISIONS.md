@@ -980,6 +980,99 @@ Test: `TestBackfillHandOverRederivedValueAtEngineTime` moves the test clock 25 s
 the old behaviour fails on every run (revision 2 or `[10,true]`); `TestBackfillEnableRebuildsWindows` asserts
 `[n,false]` at once again.
 
+### ADR-0052 — State actions: webhooks and alerts on state changes through a transactional outbox; state history from change events — **security-relevant change**
+
+- **Status:** accepted (operator decision, 2026-12-11: ideas 2 and 4 for v0.2.0; the design below is the recommended one).
+  Adds a new way for state values to leave pulsed: to an outbound webhook endpoint and to the alert notifiers
+  (Telegram, Discord). Nothing existing is relaxed.
+- **Context:** the operator wants "home.door.front open for more than 10 minutes" to reach a phone or another service
+  without a separate consumer that re-implements the state rules. Outbound hooks (ADR-0029) and alerts (ADR-0033)
+  already deliver with retries, HMAC signatures, an SSRF-safe client, a delivery log, notifier rate limits and an alert
+  history; the engine already commits values exactly once over crashes (ADR-0043).
+- **Decision — trigger model:**
+  - An **action** belongs to one state and is configured separately from its definition (table `state_actions`, at
+    most 16 per state), so adding or changing an action never re-derives the value, bumps the definition's version or
+    changes the Terraform resource. Deleting the state deletes its actions and their queued deliveries.
+  - Triggers: `set` (cleared → set), `clear` (set → cleared), `change` (every committed change of `active` or the value,
+    i.e. every revision) and `held` (the state has been set, with the same value, for `held_seconds`, 10 s … 7 d; it
+    fires once per revision). An optional **condition** is a sandboxed expr-lang expression (the states sandbox and
+    its limits, new kind `condition`, bool) over `state` (the new value: `active`, `value`, `since`), `prev` (the value
+    before the change), `trigger` and `cause`. It is evaluated once, when the trigger matches; an error counts against
+    the action and nothing fires.
+  - A **target** is either an existing outbound hook (`webhook`, by ID) or the alert notifiers (`alert`, with a
+    severity). A state that should do both gets two actions.
+  - Causes that fire: `event`, `tick` (window decay), `ttl` and `reset` (an operator's reset is a real change now).
+    Never `backfill`: a backfill, a catch-up hand-over or a re-derivation after a definition change never fires an
+    action, and a `held` action does not arm for a revision a backfill installed.
+  - An action fires only for changes made after it was created or last enabled (`armed_at`).
+- **Decision — crash recovery, restarts and backfill:**
+  - **Exactly-once enqueue, at-least-once delivery.** When an action fires, the engine writes a row to
+    `state_action_outbox` in the same SQLite transaction as the values and the checkpoint. A crash before the commit
+    loses the row together with the values; the engine replays the same events from the checkpoint and enqueues the
+    same firing once. A dispatcher goroutine delivers the outbox and deletes a row only after its delivery succeeded
+    or gave up, so a crash during a delivery delivers it again: receivers de-duplicate on `Pulse-Event-Id`
+    (`act-<action>-<revision>`, with `-held` or `-resolved` appended for those), which is stable across retries and
+    restarts.
+  - **Historical changes never fire.** `set`, `clear` and `change` fire only when the change's engine time is at most
+    5 minutes (`ActionMaxAge`) before the wall clock at the commit. A backlog processed after downtime (the engine
+    lagging behind `EVENTS`) therefore records those firings as **skipped** instead of sending an hour-old "door
+    opened"; a crash replay of an uncommitted window (seconds old) still fires, since nothing of it was sent.
+  - **`held` timers are derived, not stored.** The engine's TTL sweep (every second while caught up, behind the sweep
+    horizon check of §5.5) checks each `held` action against the committed value: set, `max(since, changed_at) +
+    held_seconds` passed, and a revision newer than `held_rev` (the last revision the action fired for, committed with
+    the outbox row). Nothing else is kept, so a hold survives a restart: if it is still in force at the first sweep
+    after the start, it fires once, late; if the state changed meanwhile, it does not. `held` reports a condition
+    that is true now, so it is not subject to the 5-minute age rule.
+- **Decision — rate limiting and flapping:** each action has a `cooldown_seconds` (0 … 86 400, default 0): a firing
+  within the cooldown of the previous one is recorded as **suppressed** and not sent. The outbox holds at most 10 000
+  rows; firings beyond are **dropped** and counted. Alert actions also pass through the notifiers' own token buckets and
+  severity floors (ADR-0033). Counters per action (fired, suppressed, skipped, errors) and
+  `pulse_state_actions_total{outcome}` show what happened.
+- **Decision — delivery:**
+  - `webhook`: the outbound service delivers the action document through the hook's guarded HTTP client (the SSRF
+    guard and `PULSE_OUTBOUND_ALLOW` apply unchanged), with the hook's URL, headers and secret (`Pulse-Signature` HMAC),
+    the hook's backoff (12 attempts, 1 s … 1 h) and a dead letter after the last attempt. Every attempt goes into the
+    hook's delivery log with sequence 0 and subject `evt.pulse.state.action.<state>` (never stored in a stream; the
+    manual retry of a logged delivery refuses these). Deliveries of one hook keep their order; a paused hook holds its
+    action deliveries; an action whose hook was deleted drops its queued deliveries as dead.
+  - `alert`: the dispatcher writes an `alert_history` row (rule `state_action:<action>`, key the state's name) and
+    deletes the outbox row in one transaction, then publishes `_sys.alert.state_action:<action>` and hands the message to
+    the notifiers, as built-in alerts do: the history is exactly once, a notification is best effort (in-memory queue).
+    An alert action with trigger `set` or `held` stays **firing** until the state's next change, which records
+    `resolved` (without a cooldown or condition).
+  - Document `pulse.state.action.v1`: the action (ID, name, trigger), the state (name, `active`, value, `since`,
+    `changed_at`, revision, cause, the triggering event's sequence), the previous `active` and value, `held_seconds` and
+    the firing time. It never carries the source event's payload, subject or ID.
+- **Decision — state history:** the state detail page shows a timeline of the state's past values read from its
+  change events in `EVENTS` (`evt.pulse.state.changed.<name>`), newest first, paged, with a time range, through the
+  explorer's query engine and budgets (`GET /states/{id}/history`; needs `states.read` and `events.read`). Each entry
+  says whether its signature verifies; unverified ones are marked, not hidden. With `change_events` off the response
+  says so and the page explains that there is no history to show. Change events are coalesced (at most one per second
+  per state), so the timeline can miss intermediate values; it is not a second store.
+- **Security review:**
+  - Reading actions needs `states.read`. Creating, changing or deleting one needs `states.write` **and** the
+    target's write permission: `webhooks.write` for a webhook action, `alerts.write` for an alert action. A
+    `states.write` holder alone cannot send state values to an endpoint. Every change is audited with the full
+    condition (`state.action.create`, `.update`, `.delete`).
+  - **Protected states:** an action sends the value of a protected state to the hook's endpoint, or to the chat
+    providers behind the notifiers. Turning `include_value` off (default on) sends the document without `value` and
+    `previous.value`, and alert summaries without the value. A `webhooks.write` holder could already route
+    `evt.pulse.state.changed.<name>` (the same values) to any endpoint the SSRF guard allows, so webhook actions add no
+    new reader; alert actions add the chat providers, which the operator configured from files. Public states change
+    nothing here.
+  - The webhook payload is signed by the hook's secret like every delivery; the condition runs in the expression
+    sandbox with its cost budget and deadline; an action cannot name a URL, only an existing hook.
+- **Alternatives:** actions inside the state definition (couples deliveries to re-derivation and the definition
+  version); outbound hooks filtered on `evt.pulse.state.changed.<name>` (already possible, but coalesced, no
+  `held`, no condition, no alerts, and they replay history after a hook is created with an earlier start); publishing
+  action events into `EVENTS` for hooks to pick up (stores another copy of protected values and needs a hook per
+  action); firing in the commit's goroutine (blocks the engine on HTTP); exactly-once delivery (impossible over HTTP;
+  receivers de-duplicate on the event ID).
+- **Consequences:** a `held` firing is at most about one sweep interval (1 s) late while pulsed runs, and late by the
+  downtime after a restart. After more than 5 minutes of downtime, `set`/`clear`/`change` firings from the backlog are
+  skipped, and a hold that ended during the downtime never fires. A failing hook delays its later action deliveries as
+  it delays events (ADR-0029). Requirements PL-STATE-019..022, threat T-46, migration 0016.
+
 ## 2. Open review items
 
 | ID | Item | Default until decided |

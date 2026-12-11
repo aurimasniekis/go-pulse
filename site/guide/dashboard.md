@@ -105,9 +105,17 @@ their limits, the memory the windows hold, and the errors since start. Each stat
 
 <Shot name="states" themed alt="The States page with its engine strip and a table of states, each with a status pill" caption="States" />
 
-A detail view has
+A detail view has three tabs. **Overview** has
 the current value, the source event, per-window aggregates with partial, overflow and backfilling badges and a copyable
-`curl` for the read URL, with reset, backfill and delete. The editor covers filters, expressions, windows, TTL,
+`curl` for the read URL, with reset, backfill and delete. **History** is a timeline of the state's past values for a time
+range, read from its change events (with **Load older** for earlier pages; unverified entries are marked, and a state with
+change events off says there is nothing to show; needs `events.read`). **Actions** lists the webhooks and alerts the state
+triggers (on set, clear, change or held for a while) with how often each fired, and adds, edits and deletes them.
+
+<Shot name="state-history" themed alt="A state's History tab: a timeline of past values with times and causes" caption="A state's history" />
+
+<Shot name="state-actions" themed alt="A state's Actions tab with a held-for alert and a webhook action and their counters" caption="A state's actions" />
+ The editor covers filters, expressions, windows, TTL,
 visibility, change events and backfill; it warns when a state is public or publishes its value into `EVENTS`, and its
 **Test** panel dry-runs the unsaved definition against the newest matching events (at most 20). It needs
 `states.read`; changing needs `states.write`, and creating a public state, editing one that is or stays public, or changing a state's visibility, asks you to confirm it is you. See

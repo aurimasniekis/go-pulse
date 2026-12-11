@@ -139,6 +139,12 @@ type Engine struct {
 	waiting    []*request
 	running    *request
 
+	// State actions (ADR-0052): the loaded actions by state ID, the firings and runtime changes the next commit writes.
+	actions   map[string][]*actionRule
+	actQ      []outboxRow
+	actDirty  map[string]bool
+	actReload chan struct{}
+
 	// Windows (§5.7), by state ID in definition order, and the min-heap of their expiry boundaries (§5.7.3).
 	wins        map[string][]*window
 	expiries    expiryHeap
@@ -209,7 +215,7 @@ func NewEngine(svc *Service, js jetstream.JetStream, nc *nats.Conn, o EngineOpti
 	ev := expr.NewEvaluator()
 	ev.Log = log
 	e := &Engine{svc: svc, db: svc.db, js: js, nc: nc, o: o, log: log, ev: ev,
-		reqs: make(chan *request), reload: make(chan struct{}, 1)}
+		reqs: make(chan *request), reload: make(chan struct{}, 1), actReload: make(chan struct{}, 1), actDirty: map[string]bool{}}
 	e.snap.Store(&snapshot{byName: map[string]*Entry{}})
 	e.status.Store(&Status{})
 	e.pub = newPublisher(e)
@@ -276,12 +282,14 @@ func (e *Engine) reset(ctx context.Context, id string, also func(tx *sql.Tx, was
 		}
 		was := v.active
 		saved, wasDirty, wasChanged := *v, e.dirty[id], e.changed[id]
+		acts := e.saveActions(id)
 		e.transition(id, false, d.initial, e.nowMs(), CauseReset, nil)
 		err := e.commit(ctx, "commit:reset", func(tx *sql.Tx) error { return also(tx, was) })
 		if err != nil {
 			// Neither the reset nor its audit entry was committed: the value must not reach the database with the
 			// next commit (without the audit entry), nor be announced or served as a reset.
 			*v = saved
+			e.restoreActions(acts)
 			if !wasDirty {
 				delete(e.dirty, id)
 			}
@@ -429,6 +437,10 @@ func (e *Engine) load(ctx context.Context) error {
 	if err := e.loadDefinitions(ctx); err != nil {
 		return err
 	}
+	e.actions, e.actQ, e.actDirty = nil, nil, map[string]bool{}
+	if err := e.loadActions(ctx); err != nil {
+		return err
+	}
 	// Backfills requested before this start (a crash before they finished) resume (§5.4).
 	if err := e.loadJobs(ctx); err != nil {
 		return err
@@ -453,6 +465,14 @@ func (e *Engine) writeCheckpoint(ctx context.Context, seq uint64) error {
 // step is one iteration of the loop: control requests, at most one message (or an idle wait), the commit when due,
 // the TTL sweep when caught up.
 func (e *Engine) step(ctx context.Context) {
+	select {
+	case <-e.actReload:
+		if err := e.loadActions(ctx); err != nil {
+			e.log.Warn("states: reload actions", "err", err)
+			e.reloadActionsSoon()
+		}
+	default:
+	}
 	e.serveRequests(ctx)
 	if e.reloadDue {
 		if err := e.applyReload(ctx); err != nil {
@@ -665,6 +685,9 @@ func (e *Engine) sweep(ctx context.Context) {
 			e.expire(id, v)
 			n++
 		}
+	}
+	if e.checkHeld(now) {
+		n++
 	}
 	if n == 0 {
 		return

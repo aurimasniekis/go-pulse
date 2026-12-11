@@ -144,6 +144,13 @@ delivery. Error messages in the log never include the destination URL, since URL
 
 <Shot name="webhook-deliveries" alt="An outbound hook's delivery log with delivered and retried attempts" caption="The delivery log" />
 
+### State actions
+
+A [state action](/operators/states#actions) can deliver to an outbound hook when a state changes. It uses the hook's URL,
+headers, secret, retries and delivery log, but not its filter: the body is a `pulse.state.action.v1` document, the
+`Pulse-Subject` is `evt.pulse.state.action.<state>`, there is no `Pulse-Stream-Seq`, and the delivery log shows sequence 0
+(these entries cannot be retried by hand). Drop duplicates by `Pulse-Event-Id`.
+
 ### Destinations Pulse refuses
 
 To prevent server-side request forgery, `pulsed` checks the resolved address of every connection, including after

@@ -69,6 +69,142 @@
         ],
         "type": "object"
       },
+      "Action": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/admin/v1/schemas/Action.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "alert_firing": {
+            "description": "An alert action's alert is firing until the state's next change",
+            "type": "boolean"
+          },
+          "armed_at": {
+            "description": "Created or last enabled: earlier changes never fire",
+            "format": "date-time",
+            "type": "string"
+          },
+          "condition": {
+            "type": "string"
+          },
+          "cooldown_seconds": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "errors": {
+            "description": "Condition evaluations that failed",
+            "format": "int64",
+            "type": "integer"
+          },
+          "fired": {
+            "description": "Firings queued for delivery",
+            "format": "int64",
+            "type": "integer"
+          },
+          "held_seconds": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "hook_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "include_value": {
+            "type": "boolean"
+          },
+          "last_error": {
+            "type": "string"
+          },
+          "last_fired_at": {
+            "description": "Engine time of the last firing",
+            "format": "date-time",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "pending": {
+            "description": "Deliveries queued or being retried",
+            "format": "int64",
+            "type": "integer"
+          },
+          "severity": {
+            "type": "string"
+          },
+          "skipped": {
+            "description": "Changes older than 5 minutes when processed (a backlog), not sent",
+            "format": "int64",
+            "type": "integer"
+          },
+          "state_id": {
+            "type": "string"
+          },
+          "suppressed": {
+            "description": "Firings within the cooldown, not sent",
+            "format": "int64",
+            "type": "integer"
+          },
+          "target": {
+            "enum": [
+              "webhook",
+              "alert"
+            ],
+            "type": "string"
+          },
+          "trigger": {
+            "enum": [
+              "set",
+              "clear",
+              "change",
+              "held"
+            ],
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state_id",
+          "name",
+          "enabled",
+          "trigger",
+          "held_seconds",
+          "condition",
+          "target",
+          "hook_id",
+          "severity",
+          "include_value",
+          "cooldown_seconds",
+          "armed_at",
+          "fired",
+          "suppressed",
+          "skipped",
+          "errors",
+          "alert_firing",
+          "pending",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
       "Add-allowRequest": {
         "additionalProperties": false,
         "properties": {
@@ -5652,6 +5788,109 @@
         ],
         "type": "object"
       },
+      "StateActionBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/admin/v1/schemas/StateActionBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "condition": {
+            "description": "Optional expression (bool) over state, prev, trigger and cause; the action fires only when it is true",
+            "type": "string"
+          },
+          "cooldown_seconds": {
+            "description": "Firings within this long after the previous one are suppressed",
+            "format": "int64",
+            "maximum": 86400,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "enabled": {
+            "description": "Fire the action (default true). Enabling a disabled action re-arms it: it fires only for changes from then on",
+            "type": "boolean"
+          },
+          "held_seconds": {
+            "description": "For held only: 10 s to 7 d",
+            "format": "int64",
+            "type": "integer"
+          },
+          "hook_id": {
+            "description": "For webhook: the outbound hook's ID",
+            "type": "string"
+          },
+          "include_value": {
+            "description": "Include the state's value in the delivery or alert text (default true)",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "1–48 characters of [a-z0-9_-], unique per state",
+            "type": "string"
+          },
+          "severity": {
+            "description": "For alert (default warning)",
+            "enum": [
+              "info",
+              "warning",
+              "critical"
+            ],
+            "type": "string"
+          },
+          "target": {
+            "description": "webhook: deliver to an outbound hook; alert: notify through the alert notifiers and history",
+            "enum": [
+              "webhook",
+              "alert"
+            ],
+            "type": "string"
+          },
+          "trigger": {
+            "description": "set: cleared to set; clear: set to cleared; change: every change of active or value; held: set with the same value for held_seconds",
+            "enum": [
+              "set",
+              "clear",
+              "change",
+              "held"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "trigger",
+          "target"
+        ],
+        "type": "object"
+      },
+      "StateActionsList": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/admin/v1/schemas/StateActionsList.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/Action"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "actions"
+        ],
+        "type": "object"
+      },
       "StateBody": {
         "additionalProperties": false,
         "properties": {
@@ -5743,6 +5982,102 @@
         "required": [
           "name",
           "filters"
+        ],
+        "type": "object"
+      },
+      "StateHistory": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/admin/v1/schemas/StateHistory.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "change_events": {
+            "description": "The state stores change events; when false there is no new history (older events may remain)",
+            "type": "boolean"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/StateHistoryEntry"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass as cursor for the next (older) page; absent on the last",
+            "type": "string"
+          },
+          "partial": {
+            "description": "The explorer's scan budget ended the page early; next continues the scan",
+            "type": "boolean"
+          },
+          "subject": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "change_events",
+          "subject",
+          "entries",
+          "partial"
+        ],
+        "type": "object"
+      },
+      "StateHistoryEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "cause": {
+            "type": "string"
+          },
+          "changed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "seq": {
+            "description": "Sequence of the change event in EVENTS",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "source_seq": {
+            "description": "The event that caused the change (cause event)",
+            "format": "int64",
+            "type": "integer"
+          },
+          "time": {
+            "description": "When the change event was stored",
+            "format": "date-time",
+            "type": "string"
+          },
+          "value": {},
+          "verified": {
+            "description": "pulsed's signature verified; do not rely on an unverified entry",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "seq",
+          "time",
+          "verified",
+          "active",
+          "value",
+          "cause",
+          "revision"
         ],
         "type": "object"
       },
@@ -12267,6 +12602,205 @@
         ]
       }
     },
+    "/states/{id}/actions": {
+      "get": {
+        "description": "The webhook and alert actions of a state with their counters (fired, suppressed, skipped, errors) and queued deliveries.",
+        "operationId": "list-state-actions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]{6,32}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StateActionsList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List a state's actions",
+        "tags": [
+          "states"
+        ]
+      },
+      "post": {
+        "description": "Adds a webhook or alert action. Needs webhooks.write for a webhook action and alerts.write for an alert action, besides states.write. The action fires only for changes from now on; a backfill never fires it, and changes older than 5 minutes when processed (a backlog after downtime) are skipped. 422 for an invalid trigger, condition or target, 409 for a name in use.",
+        "operationId": "create-state-action",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]{6,32}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StateActionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Add an action to a state",
+        "tags": [
+          "states"
+        ]
+      }
+    },
+    "/states/{id}/actions/{action}": {
+      "delete": {
+        "description": "Deletes an action and its queued deliveries. Needs the write permission of its target.",
+        "operationId": "delete-state-action",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]{6,32}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "action",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]{6,32}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Delete a state action",
+        "tags": [
+          "states"
+        ]
+      },
+      "put": {
+        "description": "Replaces an action. Needs the write permission of both the current and the new target. Queued deliveries are kept; disabling an alert action ends its firing alert without a notification.",
+        "operationId": "update-state-action",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]{6,32}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "action",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]{6,32}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StateActionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Replace a state action",
+        "tags": [
+          "states"
+        ]
+      }
+    },
     "/states/{id}/backfill": {
       "post": {
         "description": "Records a backfill request; the engine runs it in the background (the state reads backfilling: true until it has finished) and keeps serving the value it had. A disabled state is refused (422).",
@@ -12305,6 +12839,93 @@
           }
         },
         "summary": "Re-derive a state from history",
+        "tags": [
+          "states"
+        ]
+      }
+    },
+    "/states/{id}/history": {
+      "get": {
+        "description": "The state's change events stored in EVENTS, newest first, within an optional stream time range, read under the explorer's budgets (needs events.read too). Change events are coalesced to at most one per second, so intermediate values can be missing. With change_events off nothing new is stored.",
+        "operationId": "get-state-history",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]{6,32}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Oldest stream time wanted (inclusive)",
+            "explode": false,
+            "in": "query",
+            "name": "start_time",
+            "schema": {
+              "description": "Oldest stream time wanted (inclusive)",
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Newest stream time wanted (inclusive)",
+            "explode": false,
+            "in": "query",
+            "name": "end_time",
+            "schema": {
+              "description": "Newest stream time wanted (inclusive)",
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "format": "int64",
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "From the previous page's next",
+            "explode": false,
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "description": "From the previous page's next",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StateHistory"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "A state's past values",
         "tags": [
           "states"
         ]

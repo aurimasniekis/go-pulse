@@ -1592,6 +1592,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/states/{id}/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a state's actions
+         * @description The webhook and alert actions of a state with their counters (fired, suppressed, skipped, errors) and queued deliveries.
+         */
+        get: operations["list-state-actions"];
+        put?: never;
+        /**
+         * Add an action to a state
+         * @description Adds a webhook or alert action. Needs webhooks.write for a webhook action and alerts.write for an alert action, besides states.write. The action fires only for changes from now on; a backfill never fires it, and changes older than 5 minutes when processed (a backlog after downtime) are skipped. 422 for an invalid trigger, condition or target, 409 for a name in use.
+         */
+        post: operations["create-state-action"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/states/{id}/actions/{action}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace a state action
+         * @description Replaces an action. Needs the write permission of both the current and the new target. Queued deliveries are kept; disabling an alert action ends its firing alert without a notification.
+         */
+        put: operations["update-state-action"];
+        post?: never;
+        /**
+         * Delete a state action
+         * @description Deletes an action and its queued deliveries. Needs the write permission of its target.
+         */
+        delete: operations["delete-state-action"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/states/{id}/backfill": {
         parameters: {
             query?: never;
@@ -1606,6 +1654,26 @@ export interface paths {
          * @description Records a backfill request; the engine runs it in the background (the state reads backfilling: true until it has finished) and keeps serving the value it had. A disabled state is refused (422).
          */
         post: operations["backfill-state"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/states/{id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A state's past values
+         * @description The state's change events stored in EVENTS, newest first, within an optional stream time range, read under the explorer's budgets (needs events.read too). Change events are coalesced to at most one per second, so intermediate values can be missing. With change_events off nothing new is stored.
+         */
+        get: operations["get-state-history"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2095,6 +2163,72 @@ export interface components {
             readonly $schema?: string;
             display_name?: string;
             password: string;
+        };
+        Action: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/Action.json
+             */
+            readonly $schema?: string;
+            /** @description An alert action's alert is firing until the state's next change */
+            alert_firing: boolean;
+            /**
+             * Format: date-time
+             * @description Created or last enabled: earlier changes never fire
+             */
+            armed_at: string;
+            condition: string;
+            /** Format: int64 */
+            cooldown_seconds: number;
+            /** Format: date-time */
+            created_at: string;
+            enabled: boolean;
+            /**
+             * Format: int64
+             * @description Condition evaluations that failed
+             */
+            errors: number;
+            /**
+             * Format: int64
+             * @description Firings queued for delivery
+             */
+            fired: number;
+            /** Format: int64 */
+            held_seconds: number;
+            hook_id: string;
+            id: string;
+            include_value: boolean;
+            last_error?: string;
+            /**
+             * Format: date-time
+             * @description Engine time of the last firing
+             */
+            last_fired_at?: string;
+            name: string;
+            /**
+             * Format: int64
+             * @description Deliveries queued or being retried
+             */
+            pending: number;
+            severity: string;
+            /**
+             * Format: int64
+             * @description Changes older than 5 minutes when processed (a backlog), not sent
+             */
+            skipped: number;
+            state_id: string;
+            /**
+             * Format: int64
+             * @description Firings within the cooldown, not sent
+             */
+            suppressed: number;
+            /** @enum {string} */
+            target: "webhook" | "alert";
+            /** @enum {string} */
+            trigger: "set" | "clear" | "change" | "held";
+            /** Format: date-time */
+            updated_at: string;
         };
         "Add-allowRequest": {
             /**
@@ -4197,6 +4331,58 @@ export interface components {
             listener: string;
             user_agent: string;
         };
+        StateActionBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/StateActionBody.json
+             */
+            readonly $schema?: string;
+            /** @description Optional expression (bool) over state, prev, trigger and cause; the action fires only when it is true */
+            condition?: string;
+            /**
+             * Format: int64
+             * @description Firings within this long after the previous one are suppressed
+             */
+            cooldown_seconds?: number;
+            /** @description Fire the action (default true). Enabling a disabled action re-arms it: it fires only for changes from then on */
+            enabled?: boolean;
+            /**
+             * Format: int64
+             * @description For held only: 10 s to 7 d
+             */
+            held_seconds?: number;
+            /** @description For webhook: the outbound hook's ID */
+            hook_id?: string;
+            /** @description Include the state's value in the delivery or alert text (default true) */
+            include_value?: boolean;
+            /** @description 1–48 characters of [a-z0-9_-], unique per state */
+            name: string;
+            /**
+             * @description For alert (default warning)
+             * @enum {string}
+             */
+            severity?: "info" | "warning" | "critical";
+            /**
+             * @description webhook: deliver to an outbound hook; alert: notify through the alert notifiers and history
+             * @enum {string}
+             */
+            target: "webhook" | "alert";
+            /**
+             * @description set: cleared to set; clear: set to cleared; change: every change of active or value; held: set with the same value for held_seconds
+             * @enum {string}
+             */
+            trigger: "set" | "clear" | "change" | "held";
+        };
+        StateActionsList: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/StateActionsList.json
+             */
+            readonly $schema?: string;
+            actions: components["schemas"]["Action"][];
+        };
         StateBody: {
             /**
              * Format: uri
@@ -4245,6 +4431,50 @@ export interface components {
             visibility?: "protected" | "public";
             /** @description Up to 4 sliding aggregates the expressions can read */
             windows?: components["schemas"]["Window"][];
+        };
+        StateHistory: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/StateHistory.json
+             */
+            readonly $schema?: string;
+            /** @description The state stores change events; when false there is no new history (older events may remain) */
+            change_events: boolean;
+            entries: components["schemas"]["StateHistoryEntry"][];
+            /** @description Pass as cursor for the next (older) page; absent on the last */
+            next?: string;
+            /** @description The explorer's scan budget ended the page early; next continues the scan */
+            partial: boolean;
+            subject: string;
+        };
+        StateHistoryEntry: {
+            active: boolean;
+            cause: string;
+            /** Format: date-time */
+            changed_at?: string;
+            /** Format: int64 */
+            revision: number;
+            /**
+             * Format: int64
+             * @description Sequence of the change event in EVENTS
+             */
+            seq: number;
+            /** Format: date-time */
+            since?: string;
+            /**
+             * Format: int64
+             * @description The event that caused the change (cause event)
+             */
+            source_seq?: number;
+            /**
+             * Format: date-time
+             * @description When the change event was stored
+             */
+            time: string;
+            value: unknown;
+            /** @description pulsed's signature verified; do not rely on an unverified entry */
+            verified: boolean;
         };
         StateKey: {
             /** @enum {string} */
@@ -8511,6 +8741,138 @@ export interface operations {
             };
         };
     };
+    "list-state-actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StateActionsList"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "create-state-action": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StateActionBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Action"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "update-state-action": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                action: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StateActionBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Action"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "delete-state-action": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                action: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "backfill-state": {
         parameters: {
             query?: never;
@@ -8529,6 +8891,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminState"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-state-history": {
+        parameters: {
+            query?: {
+                /** @description Oldest stream time wanted (inclusive) */
+                start_time?: string;
+                /** @description Newest stream time wanted (inclusive) */
+                end_time?: string;
+                limit?: number;
+                /** @description From the previous page's next */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StateHistory"];
                 };
             };
             /** @description Error */

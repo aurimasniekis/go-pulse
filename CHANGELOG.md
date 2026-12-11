@@ -7,6 +7,16 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ### Added
 
+- State actions: call an outbound webhook or send an alert when a state is set, cleared or changes, or has held its value
+  for a while, with an optional condition, a cooldown and a switch to leave the value out. Firings are queued in the same
+  transaction as the change, so a crash or restart neither loses nor repeats one; backfills, and changes more than 5 minutes
+  old when processed, never fire. Webhook actions use the hook's signing, destination checks, retries and delivery log
+  (`Pulse-Event-Id` for de-duplication); alert actions use the alert history and notifiers, and resolve when the state next
+  changes. Admin API `/states/{id}/actions`, metric `pulse_state_actions_total`, database migration 0016. See ADR-0052.
+- State history: `GET /states/{id}/history` and a timeline on the state's page list its past values from its change events,
+  with a time range and paging.
+- Dashboard: the state drawer has Overview, History and Actions tabs.
+
 - MCP server (`PULSE_MCP`, off by default): AI apps read events and states over the Model Context Protocol at
   `/api/v1/mcp` on the public listener, with the same grant checks as the HTTP API. HTTP tokens work as bearer tokens;
   with `PULSE_MCP_OAUTH`, remote apps such as Claude and ChatGPT connect with OAuth 2.1 (metadata, dynamic registration,

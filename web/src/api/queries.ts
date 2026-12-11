@@ -329,6 +329,33 @@ export function useStateDetail(id: string | null) {
   })
 }
 
+/** A state's past values from its change events, newest first, within a range; pages go back in time. */
+export function useStateHistory(id: string | null, range: { start?: string; end?: string }, enabled = true) {
+  return useInfiniteQuery({
+    queryKey: ['states', 'history', id, range.start ?? '', range.end ?? ''] as const,
+    enabled: enabled && id !== null,
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam }) =>
+      unwrap(
+        await admin.GET('/states/{id}/history', {
+          params: { path: { id: id ?? '' }, query: { cursor: pageParam, limit: 50, start_time: range.start, end_time: range.end } },
+        }),
+      ),
+    getNextPageParam: (last) => last.next || undefined,
+    retry: false,
+  })
+}
+
+/** A state's actions with their counters. */
+export function useStateActions(id: string | null) {
+  return useQuery({
+    queryKey: ['states', 'actions', id] as const,
+    enabled: id !== null,
+    queryFn: async () => unwrap(await admin.GET('/states/{id}/actions', { params: { path: { id: id ?? '' } } })),
+    refetchInterval: 5_000,
+  })
+}
+
 export function useMCPApps() {
   return useQuery({
     queryKey: ['mcp-apps'],

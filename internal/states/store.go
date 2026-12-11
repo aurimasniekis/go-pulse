@@ -195,6 +195,16 @@ type Service struct {
 	limits Limits
 	now    func() time.Time
 	engine *Engine // set by NewEngine
+	// actWake wakes the action dispatcher (RunActions) after a commit queued deliveries.
+	actWake chan struct{}
+}
+
+// wakeActions wakes the action dispatcher. It does not block.
+func (s *Service) wakeActions() {
+	select {
+	case s.actWake <- struct{}{}:
+	default:
+	}
 }
 
 // ErrNoEngine is returned by operations that need the engine (Reset) when none runs.
@@ -233,7 +243,7 @@ func New(db *store.DB, l Limits) (*Service, error) {
 	if l.MaxProgramBytes == 0 {
 		l.MaxProgramBytes = config.StatesMaxProgramBytesDefault
 	}
-	return &Service{db: db, limits: l, now: store.Now}, nil
+	return &Service{db: db, limits: l, now: store.Now, actWake: make(chan struct{}, 1)}, nil
 }
 
 // programTotal returns the estimated size of the compiled expressions of every state, leaving out the state skip

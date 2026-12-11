@@ -57,6 +57,15 @@ type Event struct {
 	Trigger string     `expr:"trigger"`
 }
 
+// ActionEnv is the environment of an action's condition (ADR-0052): the state after the change (state), before it
+// (prev), the trigger that matched (set, clear, change, held) and the change's cause (event, tick, ttl, reset).
+type ActionEnv struct {
+	State   StateValue `expr:"state"`
+	Prev    StateValue `expr:"prev"`
+	Trigger string     `expr:"trigger"`
+	Cause   string     `expr:"cause"`
+}
+
 // Env is the environment of `set`, `clear` and `value`: Event plus the state's windows at Time.
 type Env struct {
 	Event
