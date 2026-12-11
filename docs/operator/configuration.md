@@ -82,6 +82,14 @@ all 15 expressions at the cap about 2.5 MiB. A long string literal costs only it
 8 KiB, not a node-heavy source's 165 KiB). The default 64 MiB therefore holds thousands of typical states, or about 26
 states with every expression at the node cap; raise it together with the memory budget of pulsed (the live estimate is `pulse_state_memory_bytes`). Each state's figure is stored with it and refilled when pulsed starts, so a version that changes the estimate is applied at the next start.
 
+## MCP (ADR-0049)
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PULSE_MCP` | `false` | Serve the MCP endpoint `/api/v1/mcp` on the public listener (needs `PULSE_PUBLIC_ADDR`). HTTP tokens authenticate as bearer tokens. |
+| `PULSE_MCP_OAUTH` | `false` | Let remote MCP apps connect with OAuth 2.1 (metadata, dynamic registration, PKCE, consent in the dashboard). Needs `PULSE_MCP` and an origin `PULSE_PUBLIC_URL` (or `PULSE_PUBLIC_HOST`) over https; `http` only on a loopback host in the dev profile. The consent page is `PULSE_ADMIN_URL` + `/connect`. |
+| `PULSE_MCP_OAUTH_REGISTRATION` | `true` | Accept new app registrations. `false` refuses registration and also stops the tokens of apps connected with OAuth until it is turned on again. |
+
 ## Listeners
 
 | Variable | Default | Meaning |

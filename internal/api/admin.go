@@ -22,6 +22,7 @@ import (
 	"github.com/aurimasniekis/go-pulse/internal/ban"
 	"github.com/aurimasniekis/go-pulse/internal/clients"
 	"github.com/aurimasniekis/go-pulse/internal/hooks"
+	"github.com/aurimasniekis/go-pulse/internal/oauth"
 	"github.com/aurimasniekis/go-pulse/internal/oidc"
 	"github.com/aurimasniekis/go-pulse/internal/outbound"
 	"github.com/aurimasniekis/go-pulse/internal/query"
@@ -110,6 +111,10 @@ type Deps struct {
 	Backups      *backup.Service
 	BackupStore  BackupStore
 	Config       []ConfigSection // the Settings page (built from the configuration at start)
+	// MCP serves the MCP endpoint on the public listener (PULSE_MCP, ADR-0049); OAuth is its authorization server for
+	// remote apps (nil: OAuth is off and only HTTP tokens are accepted there).
+	MCP   bool
+	OAuth *oauth.Server
 
 	ssoTests ssoTests
 }
@@ -193,6 +198,7 @@ func NewAdminAPI(mux *http.ServeMux, d *Deps) huma.API {
 	registerConnections(api, d)
 	registerStates(api, d)
 	registerStateAdmin(api, d)
+	registerMCPApps(api, d)
 	return api
 }
 

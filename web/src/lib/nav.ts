@@ -1,6 +1,6 @@
 import {
   IconActivity, IconAlertTriangle, IconArchive, IconBinaryTree2, IconDatabase, IconFileText, IconGauge, IconKey,
-  IconLayoutDashboard, IconListSearch, IconPlugConnected, IconServer, IconSettings, IconShieldLock, IconToggleRight, IconTicket, IconUsers, IconWebhook,
+  IconLayoutDashboard, IconListSearch, IconPlugConnected, IconRobot, IconServer, IconSettings, IconShieldLock, IconToggleRight, IconTicket, IconUsers, IconWebhook,
 } from '@tabler/icons-react'
 import type { ComponentType } from 'react'
 import type { Perm } from '@/api/auth'
@@ -24,6 +24,7 @@ export const nav: NavItem[] = [
   { to: '/kv', label: 'KV & Objects', icon: IconArchive, group: 'Events', perm: 'dashboard.read' },
   { to: '/clients', label: 'Clients', icon: IconPlugConnected, group: 'Access', perm: 'clients.read' },
   { to: '/tokens', label: 'HTTP tokens', icon: IconTicket, group: 'Access', perm: 'clients.read' },
+  { to: '/mcp', label: 'MCP apps', icon: IconRobot, group: 'Access', perm: 'clients.read' },
   { to: '/webhooks', label: 'Webhooks', icon: IconWebhook, group: 'Access', perm: 'webhooks.read' },
   { to: '/security', label: 'Security', icon: IconShieldLock, group: 'Access', perm: 'security.read' },
   { to: '/audit', label: 'Audit', icon: IconFileText, group: 'Access', perm: 'audit.read' },

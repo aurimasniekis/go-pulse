@@ -68,6 +68,15 @@ var opRules = map[string]opRule{
 	"upload-object":        rule(rbac.StreamsWrite),
 	"delete-object":        rule(rbac.StreamsWrite),
 
+	// MCP apps (ADR-0049): any signed-in user may see and deny a pending request; approving one issues credentials, so
+	// it needs clients.write and a recent sign-in
+	"list-mcp-apps":         rule(rbac.ClientsRead),
+	"get-mcp-request":       rule(rbac.Session),
+	"approve-mcp-request":   reauth(rbac.ClientsWrite),
+	"deny-mcp-request":      rule(rbac.Session),
+	"revoke-mcp-connection": rule(rbac.ClientsWrite),
+	"delete-mcp-app":        rule(rbac.ClientsWrite),
+
 	// clients and HTTP tokens (credentials are shown once: recent authentication)
 	"list-clients":         rule(rbac.ClientsRead),
 	"get-client":           rule(rbac.ClientsRead),

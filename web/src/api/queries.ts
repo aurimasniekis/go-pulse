@@ -327,3 +327,11 @@ export function useStateDetail(id: string | null) {
     refetchInterval: 5_000,
   })
 }
+
+export function useMCPApps() {
+  return useQuery({
+    queryKey: ['mcp-apps'],
+    refetchInterval: 30_000,
+    queryFn: async () => unwrap(await admin.GET('/mcp/apps')),
+  })
+}

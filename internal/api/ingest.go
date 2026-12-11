@@ -51,15 +51,49 @@ func (d *Deps) authorize(ctx context.Context, authz string, action natsauth.Acti
 		}
 		return nil, unauthorized()
 	}
-	if subject != "" && (action == natsauth.ActPublish || action == natsauth.ActRequest) {
-		if err := reservedSubject(subject); err != nil {
-			return nil, err
-		}
-	}
-	if subject != "" && !natsauth.Allows(tok.Grants, action, subject) {
-		return nil, huma.Error403Forbidden("token has no " + string(action) + " grant for " + subject)
+	if err := checkGrant(tok.Grants, action, subject); err != nil {
+		return nil, err
 	}
 	return tok, nil
+}
+
+// checkGrant is the grant decision of the token API (PL-ING-007), shared with the MCP tools (ADR-0049): publishing and
+// requests under reserved subjects are refused whatever the grants, and otherwise one grant must allow the action on
+// the subject (403).
+func checkGrant(grants []natsauth.Grant, action natsauth.Action, subject string) error {
+	if subject != "" && (action == natsauth.ActPublish || action == natsauth.ActRequest) {
+		if err := reservedSubject(subject); err != nil {
+			return err
+		}
+	}
+	if subject != "" && !natsauth.Allows(grants, action, subject) {
+		return huma.Error403Forbidden("token has no " + string(action) + " grant for " + subject)
+	}
+	return nil
+}
+
+// replayParams is a replay of EVENTS on one subject (pattern), oldest first.
+type replayParams struct {
+	Subject      string
+	Since, Until time.Time
+	Seq          uint64
+	Limit        int
+	Cursor       string
+}
+
+// replay reads a page of EVENTS for the replay endpoint and the read_events MCP tool. The caller has checked a subscribe
+// grant covering p.Subject.
+func (d *Deps) replay(ctx context.Context, p replayParams) (EventsPage, error) {
+	if !p.Since.IsZero() && !p.Until.IsZero() && p.Since.After(p.Until) {
+		return EventsPage{}, huma.Error422UnprocessableEntity("since is after until")
+	}
+	r := query.Request{Stream: streams.Events, Subjects: []string{p.Subject}, Dir: query.Forward, StartSeq: p.Seq,
+		StartTime: p.Since, EndTime: p.Until, Limit: p.Limit, Cursor: p.Cursor}
+	res, err := d.Query.Run(ctx, r)
+	if err != nil {
+		return EventsPage{}, mapQueryErr(d, "replay", err)
+	}
+	return d.eventsPage(res), nil
 }
 
 // reservedSubject refuses publishing and requests under the state change events', alert and state notification subjects whatever the token's grants:
@@ -246,16 +280,11 @@ func registerIngest(api huma.API, d *Deps) {
 			if _, err := d.authorize(ctx, in.Authorization, natsauth.ActSubscribe, in.Subject); err != nil {
 				return nil, err
 			}
-			if !in.Since.IsZero() && !in.Until.IsZero() && in.Since.After(in.Until) {
-				return nil, huma.Error422UnprocessableEntity("since is after until")
-			}
-			r := query.Request{Stream: streams.Events, Subjects: []string{in.Subject}, Dir: query.Forward, StartSeq: in.Seq,
-				StartTime: in.Since, EndTime: in.Until, Limit: in.Limit, Cursor: in.Cursor}
-			res, err := d.Query.Run(ctx, r)
+			page, err := d.replay(ctx, replayParams{Subject: in.Subject, Since: in.Since, Seq: in.Seq, Until: in.Until, Limit: in.Limit, Cursor: in.Cursor})
 			if err != nil {
-				return nil, mapQueryErr(d, "replay", err)
+				return nil, err
 			}
-			return &struct{ Body EventsPage }{d.eventsPage(res)}, nil
+			return &struct{ Body EventsPage }{page}, nil
 		})
 
 	// The SSE handler commits a 200 before its body runs, so authentication happens in an operation middleware that can

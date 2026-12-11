@@ -36,6 +36,8 @@ var (
 		Help: "Payload bytes counted by the rollup engine, by stream."}, []string{"stream"})
 	Logins = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_dashboard_logins_total",
 		Help: "Dashboard sign-in attempts by method (password, oidc, breakglass, token) and result (ok, failed, throttled, error)."}, []string{"method", "result"})
+	MCPCalls = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_mcp_tool_calls_total",
+		Help: "MCP tool calls, by tool and outcome (ok, denied, error, rate_limited)."}, []string{"tool", "outcome"})
 	AuthFailures = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_auth_failures_total",
 		Help: "Authentication failures seen by the ban detector, by source."}, []string{"source"})
 	Bans = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_bans_total",

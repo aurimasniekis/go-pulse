@@ -51,6 +51,7 @@ export default defineConfig({
           { text: 'pulse CLI', link: '/clients/cli' },
           { text: 'HTTP API', link: '/clients/http' },
           { text: 'Webhooks in and out', link: '/clients/webhooks' },
+          { text: 'AI apps (MCP)', link: '/clients/mcp' },
         ],
       },
       {

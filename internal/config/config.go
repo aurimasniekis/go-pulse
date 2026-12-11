@@ -116,6 +116,11 @@ type Config struct {
 	BackupS3SecretKey    string
 
 	// States (ADR-0043)
+	// MCP (ADR-0049)
+	MCP                  bool // PULSE_MCP: serve the MCP endpoint on the public listener (HTTP tokens)
+	MCPOAuth             bool // PULSE_MCP_OAUTH: let remote apps connect with OAuth (needs an https PULSE_PUBLIC_URL)
+	MCPOAuthRegistration bool // PULSE_MCP_OAUTH_REGISTRATION: dynamic client registration (default on with OAuth)
+
 	StatesPublic     bool // PULSE_STATES_PUBLIC: allow public states (served without a token)
 	StatesMax        int  // PULSE_STATES_MAX: states in total (1 … 16384, default 4096)
 	StatesMaxWindows int  // PULSE_STATES_MAX_WINDOWS: windows in total (0 … 4 × StatesMax, at most 16384, default min(1024, 4 × StatesMax))
@@ -203,6 +208,9 @@ func Load(getenv Getenv) (*Config, error) {
 		ACMENATSAddr:           e.str("PULSE_ACME_NATS_ADDR", ""),
 	}
 	c.StatesPublic = e.bool("PULSE_STATES_PUBLIC", false)
+	c.MCP = e.bool("PULSE_MCP", false)
+	c.MCPOAuth = e.bool("PULSE_MCP_OAUTH", false)
+	c.MCPOAuthRegistration = e.bool("PULSE_MCP_OAUTH_REGISTRATION", true)
 	c.StatesMax = e.int("PULSE_STATES_MAX", StatesMaxDefault)
 	c.StatesMaxWindows = e.int("PULSE_STATES_MAX_WINDOWS", min(StatesMaxWindowsDefault, StatesWindowsPerState*c.StatesMax))
 	c.StatesMaxProgramBytes = e.bytes("PULSE_STATES_MAX_PROGRAM_BYTES", StatesMaxProgramBytesDefault)
@@ -410,6 +418,20 @@ func (c *Config) Validate() error {
 		}
 		if c.Profile == ProfileProd && (c.BackupS3Insecure || c.BackupS3CreateBucket) {
 			errs = append(errs, errors.New("the prod profile refuses PULSE_BACKUP_S3_INSECURE and PULSE_BACKUP_S3_CREATE_BUCKET"))
+		}
+	}
+	if c.MCP && c.PublicAddr == "" {
+		errs = append(errs, errors.New("PULSE_MCP needs the public listener (PULSE_PUBLIC_ADDR)"))
+	}
+	if c.MCPOAuth {
+		u, err := url.Parse(c.PublicURL)
+		switch {
+		case !c.MCP:
+			errs = append(errs, errors.New("PULSE_MCP_OAUTH needs PULSE_MCP"))
+		case err != nil || u.Host == "" || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.User != nil:
+			errs = append(errs, fmt.Errorf("PULSE_MCP_OAUTH needs PULSE_PUBLIC_URL (or PULSE_PUBLIC_HOST) to be an origin like https://events.example.com, got %q", c.PublicURL))
+		case u.Scheme != "https" && (u.Scheme != "http" || !isLoopbackHost(u.Hostname()) || c.Profile != ProfileDev):
+			errs = append(errs, errors.New("PULSE_MCP_OAUTH needs an https PULSE_PUBLIC_URL (plain http only for localhost in the dev profile)"))
 		}
 	}
 	if c.AlertInterval < 5*time.Second {
