@@ -152,6 +152,9 @@ func (r *Request) normalize() error {
 	return nil
 }
 
+// Validate reports whether the request is well formed, as Run would, without reading anything.
+func (r Request) Validate() error { return r.normalize() }
+
 type run struct {
 	e       *Engine
 	r       *Request

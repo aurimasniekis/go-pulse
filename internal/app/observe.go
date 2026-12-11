@@ -56,6 +56,11 @@ func (a *App) setupObservability(ctx context.Context, cfg *config.Config, deps *
 		defer a.wg.Done()
 		a.Alerts.Run(a.loopCtx) //nolint:contextcheck // runs until Close
 	}()
+	a.wg.Add(1)
+	go func() {
+		defer a.wg.Done()
+		a.States.RunActions(a.loopCtx, stateActionSinks(a.Outbound, a.Alerts, a.Log)) //nolint:contextcheck // runs until Close
+	}()
 	a.goLoop(a.loopCtx, "alert-history-prune", 6*time.Hour, func(ctx context.Context) { //nolint:contextcheck // loops outlive startup
 		if err := a.Alerts.Prune(ctx); err != nil {
 			a.Log.Warn("prune alert history", "err", err)

@@ -45,6 +45,7 @@ The public listener has its own liveness routes, `GET /healthz` and `GET /api/v1
 | `pulse_state_ticks_total` | counter | — (window decay ticks committed) |
 | `pulse_mcp_tool_calls_total` | counter | `tool` (the MCP tool name); `outcome`: `ok`, `denied`, `error` |
 | `pulse_state_reads_total` | counter | `result`: `ok`, `not_modified`, `not_found`, `unauthorized`, `rate_limited` (reads on the public API) |
+| `pulse_state_actions_total` | counter | `outcome`: `queued`, `suppressed`, `skipped`, `error`, `dropped` (firings) and `delivered`, `retry`, `dead` (deliveries) |
 | `pulse_state_change_events_total` | counter | `result`: `published`, `duplicate`, `error` (change events stored in `EVENTS`) |
 | `pulse_state_change_events_coalesced_total` | counter | — (changes not published on their own because a newer change of the same state replaced them within a second) |
 | `pulse_state_backfill_messages_total` | counter | — (messages read from `EVENTS` by backfills) |

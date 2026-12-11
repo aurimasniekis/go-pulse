@@ -1,10 +1,13 @@
-import { ActionIcon, Alert, Badge, Button, Card, CopyButton, Divider, Drawer, Group, Modal, NumberInput, Select, Stack, Switch, Table, TagsInput, Text, Textarea, TextInput, Tooltip } from '@mantine/core'
+import { ActionIcon, Alert, Badge, Button, Card, CopyButton, Divider, Drawer, Group, Modal, NumberInput, Select, Stack, Switch, Table, Tabs, TagsInput, Text, Textarea, TextInput, Tooltip } from '@mantine/core'
 import { useForm } from '@mantine/form'
 import { IconAlertTriangle, IconCheck, IconCopy, IconEdit, IconFlask, IconPlus, IconRefresh, IconRestore, IconSearch, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, Link } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
+import { useCan } from '@/api/auth'
 import { admin, check, unwrap, type Schemas } from '@/api/client'
+import { StateActions } from '@/features/states/StateActions'
+import { StateHistory } from '@/features/states/StateHistory'
 import { useStateDetail, useStates, useStatesEngine, useSystemInfo } from '@/api/queries'
 import { HealthStrip } from '@/components/HealthStrip'
 import { statusColor } from '@/lib/status'
@@ -269,6 +272,7 @@ function Copy({ value, label }: { value: string; label: string }) {
 function Detail({ id, limits, onClose, onEdit }: { id: string | null; limits?: Limits; onClose: () => void; onEdit: (s: AdminState) => void }) {
   const detail = useStateDetail(id)
   const sys = useSystemInfo()
+  const canEvents = useCan('events.read')
   const qc = useQueryClient()
   const s = detail.data
   const [resetting, setResetting] = useState(false)
@@ -305,167 +309,182 @@ function Detail({ id, limits, onClose, onEdit }: { id: string | null; limits?: L
     <Drawer opened={id !== null} onClose={onClose} position="right" size="xl" title={s ? `State · ${s.name}` : 'State'}>
       <ErrorAlert error={detail.error} />
       {s && cur && (
-        <Stack gap="sm" data-testid="state-detail">
-          {s.description && <Text size="sm">{s.description}</Text>}
-          <Group gap={6}>
-            <Badge variant="light" color={statusColor(stateStatus(s))} data-testid="state-status">
-              {stateStatus(s)}
-            </Badge>
-            <Badge variant="light" color={visibilityTone(s.visibility)}>
-              {s.visibility}
-            </Badge>
-          </Group>
-          <div>
-            <Text size="xs" c="dimmed">
-              Current value
-            </Text>
-            <Text component="pre" ff="monospace" size="sm" m={0} p="xs" style={{ background: 'var(--mantine-color-default-hover)', borderRadius: 4, whiteSpace: 'pre-wrap' }} data-testid="state-value">
-              {JSON.stringify(cur.value ?? null, null, 2)}
-            </Text>
-          </div>
-          <Table withRowBorders={false} fz="sm">
-            <Table.Tbody>
-              <Table.Tr>
-                <Table.Td c="dimmed">Since</Table.Td>
-                <Table.Td>{cur.since ? `${formatTime(cur.since)} (${timeAgo(cur.since)})` : '—'}</Table.Td>
-              </Table.Tr>
-              <Table.Tr>
-                <Table.Td c="dimmed">Changed</Table.Td>
-                <Table.Td>{cur.changed_at ? formatTime(cur.changed_at) : '—'}</Table.Td>
-              </Table.Tr>
-              {cur.expires_at && (
-                <Table.Tr>
-                  <Table.Td c="dimmed">Expires</Table.Td>
-                  <Table.Td>{formatTime(cur.expires_at)}</Table.Td>
-                </Table.Tr>
-              )}
-              <Table.Tr>
-                <Table.Td c="dimmed">Events</Table.Td>
-                <Table.Td>
-                  {formatNumber(cur.matched)} evaluated, {formatNumber(cur.errors)} errors
-                </Table.Td>
-              </Table.Tr>
-              <Table.Tr>
-                <Table.Td c="dimmed">Source event</Table.Td>
-                <Table.Td>
-                  {cur.source_seq ? (
-                    <Link to="/explorer" search={{ start_seq: cur.source_seq, dir: 'forward', limit: 1 }} data-testid="state-source">
-                      #{cur.source_seq} {cur.source_subject}
-                    </Link>
-                  ) : (
-                    '—'
-                  )}
-                </Table.Td>
-              </Table.Tr>
-              {cur.backfill_note && (
-                <Table.Tr>
-                  <Table.Td c="dimmed">Backfill</Table.Td>
-                  <Table.Td>{cur.backfill_note}</Table.Td>
-                </Table.Tr>
-              )}
-            </Table.Tbody>
-          </Table>
-          {cur.last_error && (
-            <Alert color="danger" variant="light" title="Last error" data-testid="state-last-error">
-              <Text size="xs" ff="monospace">
-                {cur.last_error}
-              </Text>
-              {cur.last_error_at && <Text size="xs" c="dimmed">{timeAgo(cur.last_error_at)}</Text>}
-            </Alert>
-          )}
-          {(s.window_status ?? []).length > 0 && (
-            <div>
-              <Text size="sm" fw={500} mb={4}>
-                Windows
-              </Text>
-              <Table fz="xs" data-testid="state-windows">
-                <Table.Thead>
-                  <Table.Tr>
-                    <Table.Th>Name</Table.Th>
-                    <Table.Th>Duration</Table.Th>
-                    <Table.Th ta="right">Count</Table.Th>
-                    <Table.Th ta="right">Sum</Table.Th>
-                    <Table.Th ta="right">Min</Table.Th>
-                    <Table.Th ta="right">Max</Table.Th>
-                    <Table.Th ta="right">Avg</Table.Th>
-                    <Table.Th ta="right">Distinct</Table.Th>
-                    <Table.Th />
-                  </Table.Tr>
-                </Table.Thead>
+        <Tabs key={s.id} defaultValue="overview" keepMounted={false}>
+          <Tabs.List mb="sm">
+            <Tabs.Tab value="overview">Overview</Tabs.Tab>
+            {canEvents && <Tabs.Tab value="history">History</Tabs.Tab>}
+            <Tabs.Tab value="actions">Actions</Tabs.Tab>
+          </Tabs.List>
+          <Tabs.Panel value="history">
+            <StateHistory id={s.id} changeEvents={s.change_events} />
+          </Tabs.Panel>
+          <Tabs.Panel value="actions">
+            <StateActions stateId={s.id} stateName={s.name} />
+          </Tabs.Panel>
+          <Tabs.Panel value="overview">
+            <Stack gap="sm" data-testid="state-detail">
+              {s.description && <Text size="sm">{s.description}</Text>}
+              <Group gap={6}>
+                <Badge variant="light" color={statusColor(stateStatus(s))} data-testid="state-status">
+                  {stateStatus(s)}
+                </Badge>
+                <Badge variant="light" color={visibilityTone(s.visibility)}>
+                  {s.visibility}
+                </Badge>
+              </Group>
+              <div>
+                <Text size="xs" c="dimmed">
+                  Current value
+                </Text>
+                <Text component="pre" ff="monospace" size="sm" m={0} p="xs" style={{ background: 'var(--mantine-color-default-hover)', borderRadius: 4, whiteSpace: 'pre-wrap' }} data-testid="state-value">
+                  {JSON.stringify(cur.value ?? null, null, 2)}
+                </Text>
+              </div>
+              <Table withRowBorders={false} fz="sm">
                 <Table.Tbody>
-                  {(s.window_status ?? []).map((w) => (
-                    <Table.Tr key={w.name}>
-                      <Table.Td ff="monospace">{w.name}</Table.Td>
-                      <Table.Td>{formatDuration(w.duration_seconds)}</Table.Td>
-                      <Table.Td ta="right">{formatNumber(w.count)}</Table.Td>
-                      <Table.Td ta="right">{w.sum}</Table.Td>
-                      <Table.Td ta="right">{w.min ?? '—'}</Table.Td>
-                      <Table.Td ta="right">{w.max ?? '—'}</Table.Td>
-                      <Table.Td ta="right">{w.avg === null ? '—' : Number(w.avg.toFixed(3))}</Table.Td>
-                      <Table.Td ta="right">{w.distinct}</Table.Td>
-                      <Table.Td>
-                        <Group gap={4} wrap="nowrap">
-                          {w.partial && (
-                            <Tooltip label={w.complete_from ? `Complete from ${formatTime(w.complete_from)}` : 'Not complete yet'}>
-                              <Badge size="xs" color="warn" variant="light">
-                                partial
-                              </Badge>
-                            </Tooltip>
-                          )}
-                          {w.overflow > 0 && (
-                            <Tooltip label={`${w.overflow} distinct keys evicted (cap reached)`}>
-                              <Badge size="xs" color="warn" variant="light">
-                                overflow
-                              </Badge>
-                            </Tooltip>
-                          )}
-                          {!w.live && (
-                            <Badge size="xs" color="info" variant="light">
-                              backfilling
-                            </Badge>
-                          )}
-                        </Group>
-                      </Table.Td>
+                  <Table.Tr>
+                    <Table.Td c="dimmed">Since</Table.Td>
+                    <Table.Td>{cur.since ? `${formatTime(cur.since)} (${timeAgo(cur.since)})` : '—'}</Table.Td>
+                  </Table.Tr>
+                  <Table.Tr>
+                    <Table.Td c="dimmed">Changed</Table.Td>
+                    <Table.Td>{cur.changed_at ? formatTime(cur.changed_at) : '—'}</Table.Td>
+                  </Table.Tr>
+                  {cur.expires_at && (
+                    <Table.Tr>
+                      <Table.Td c="dimmed">Expires</Table.Td>
+                      <Table.Td>{formatTime(cur.expires_at)}</Table.Td>
                     </Table.Tr>
-                  ))}
+                  )}
+                  <Table.Tr>
+                    <Table.Td c="dimmed">Events</Table.Td>
+                    <Table.Td>
+                      {formatNumber(cur.matched)} evaluated, {formatNumber(cur.errors)} errors
+                    </Table.Td>
+                  </Table.Tr>
+                  <Table.Tr>
+                    <Table.Td c="dimmed">Source event</Table.Td>
+                    <Table.Td>
+                      {cur.source_seq ? (
+                        <Link to="/explorer" search={{ start_seq: cur.source_seq, dir: 'forward', limit: 1 }} data-testid="state-source">
+                          #{cur.source_seq} {cur.source_subject}
+                        </Link>
+                      ) : (
+                        '—'
+                      )}
+                    </Table.Td>
+                  </Table.Tr>
+                  {cur.backfill_note && (
+                    <Table.Tr>
+                      <Table.Td c="dimmed">Backfill</Table.Td>
+                      <Table.Td>{cur.backfill_note}</Table.Td>
+                    </Table.Tr>
+                  )}
                 </Table.Tbody>
               </Table>
-            </div>
-          )}
-          <div>
-            <Text size="xs" c="dimmed">
-              Read it with
-            </Text>
-            <Group gap={4} wrap="nowrap">
-              <Text size="xs" ff="monospace" style={{ wordBreak: 'break-all' }} data-testid="state-curl">
-                {curl}
-              </Text>
-              <Copy value={curl} label="Copy curl command" />
-            </Group>
-          </div>
-          <Can perm="states.write">
-            <Group>
-              <Button size="xs" variant="default" leftSection={<IconEdit size={14} />} onClick={() => onEdit(s)}>
-                Edit
-              </Button>
-              <Button size="xs" variant="default" leftSection={<IconRestore size={14} />} onClick={() => setResetting(true)}>
-                Reset
-              </Button>
-              <Button size="xs" variant="default" leftSection={<IconRefresh size={14} />} loading={backfill.isPending} onClick={() => backfill.mutate(s.id)}>
-                Backfill
-              </Button>
-              <Button size="xs" color="danger" variant="light" leftSection={<IconTrash size={14} />} onClick={() => setDeleting(true)}>
-                Delete
-              </Button>
-            </Group>
-          </Can>
-          <ConfirmModal opened={resetting} onClose={() => setResetting(false)} title={`Reset ${s.name}`} confirmText={s.name} action="Reset" loading={reset.isPending} onConfirm={() => reset.mutate(s.id)}>
-            <Text size="sm">Clears the state to its initial value now. The next matching event sets it again.</Text>
-          </ConfirmModal>
-          <ConfirmModal opened={deleting} onClose={() => setDeleting(false)} title={`Delete ${s.name}`} confirmText={s.name} loading={del.isPending} onConfirm={() => del.mutate(s)}>
-            <Text size="sm">Readers of this state get 404. Change events already published stay in EVENTS.</Text>
-          </ConfirmModal>
-        </Stack>
+              {cur.last_error && (
+                <Alert color="danger" variant="light" title="Last error" data-testid="state-last-error">
+                  <Text size="xs" ff="monospace">
+                    {cur.last_error}
+                  </Text>
+                  {cur.last_error_at && <Text size="xs" c="dimmed">{timeAgo(cur.last_error_at)}</Text>}
+                </Alert>
+              )}
+              {(s.window_status ?? []).length > 0 && (
+                <div>
+                  <Text size="sm" fw={500} mb={4}>
+                    Windows
+                  </Text>
+                  <Table fz="xs" data-testid="state-windows">
+                    <Table.Thead>
+                      <Table.Tr>
+                        <Table.Th>Name</Table.Th>
+                        <Table.Th>Duration</Table.Th>
+                        <Table.Th ta="right">Count</Table.Th>
+                        <Table.Th ta="right">Sum</Table.Th>
+                        <Table.Th ta="right">Min</Table.Th>
+                        <Table.Th ta="right">Max</Table.Th>
+                        <Table.Th ta="right">Avg</Table.Th>
+                        <Table.Th ta="right">Distinct</Table.Th>
+                        <Table.Th />
+                      </Table.Tr>
+                    </Table.Thead>
+                    <Table.Tbody>
+                      {(s.window_status ?? []).map((w) => (
+                        <Table.Tr key={w.name}>
+                          <Table.Td ff="monospace">{w.name}</Table.Td>
+                          <Table.Td>{formatDuration(w.duration_seconds)}</Table.Td>
+                          <Table.Td ta="right">{formatNumber(w.count)}</Table.Td>
+                          <Table.Td ta="right">{w.sum}</Table.Td>
+                          <Table.Td ta="right">{w.min ?? '—'}</Table.Td>
+                          <Table.Td ta="right">{w.max ?? '—'}</Table.Td>
+                          <Table.Td ta="right">{w.avg === null ? '—' : Number(w.avg.toFixed(3))}</Table.Td>
+                          <Table.Td ta="right">{w.distinct}</Table.Td>
+                          <Table.Td>
+                            <Group gap={4} wrap="nowrap">
+                              {w.partial && (
+                                <Tooltip label={w.complete_from ? `Complete from ${formatTime(w.complete_from)}` : 'Not complete yet'}>
+                                  <Badge size="xs" color="warn" variant="light">
+                                    partial
+                                  </Badge>
+                                </Tooltip>
+                              )}
+                              {w.overflow > 0 && (
+                                <Tooltip label={`${w.overflow} distinct keys evicted (cap reached)`}>
+                                  <Badge size="xs" color="warn" variant="light">
+                                    overflow
+                                  </Badge>
+                                </Tooltip>
+                              )}
+                              {!w.live && (
+                                <Badge size="xs" color="info" variant="light">
+                                  backfilling
+                                </Badge>
+                              )}
+                            </Group>
+                          </Table.Td>
+                        </Table.Tr>
+                      ))}
+                    </Table.Tbody>
+                  </Table>
+                </div>
+              )}
+              <div>
+                <Text size="xs" c="dimmed">
+                  Read it with
+                </Text>
+                <Group gap={4} wrap="nowrap">
+                  <Text size="xs" ff="monospace" style={{ wordBreak: 'break-all' }} data-testid="state-curl">
+                    {curl}
+                  </Text>
+                  <Copy value={curl} label="Copy curl command" />
+                </Group>
+              </div>
+              <Can perm="states.write">
+                <Group>
+                  <Button size="xs" variant="default" leftSection={<IconEdit size={14} />} onClick={() => onEdit(s)}>
+                    Edit
+                  </Button>
+                  <Button size="xs" variant="default" leftSection={<IconRestore size={14} />} onClick={() => setResetting(true)}>
+                    Reset
+                  </Button>
+                  <Button size="xs" variant="default" leftSection={<IconRefresh size={14} />} loading={backfill.isPending} onClick={() => backfill.mutate(s.id)}>
+                    Backfill
+                  </Button>
+                  <Button size="xs" color="danger" variant="light" leftSection={<IconTrash size={14} />} onClick={() => setDeleting(true)}>
+                    Delete
+                  </Button>
+                </Group>
+              </Can>
+              <ConfirmModal opened={resetting} onClose={() => setResetting(false)} title={`Reset ${s.name}`} confirmText={s.name} action="Reset" loading={reset.isPending} onConfirm={() => reset.mutate(s.id)}>
+                <Text size="sm">Clears the state to its initial value now. The next matching event sets it again.</Text>
+              </ConfirmModal>
+              <ConfirmModal opened={deleting} onClose={() => setDeleting(false)} title={`Delete ${s.name}`} confirmText={s.name} loading={del.isPending} onConfirm={() => del.mutate(s)}>
+                <Text size="sm">Readers of this state get 404. Change events already published stay in EVENTS.</Text>
+              </ConfirmModal>
+            </Stack>
+          </Tabs.Panel>
+        </Tabs>
       )}
     </Drawer>
   )

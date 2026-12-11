@@ -1,5 +1,5 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { admin, unwrap, type EventsPage, type Schemas } from './client'
+import { admin, check, unwrap, type EventsPage, type Schemas } from './client'
 import { statesRefetchInterval } from '@/lib/states'
 
 /** Query parameters of GET /events, as kept in the explorer URL. */
@@ -329,10 +329,93 @@ export function useStateDetail(id: string | null) {
   })
 }
 
+/** A state's past values from its change events, newest first, within a range; pages go back in time. */
+export function useStateHistory(id: string | null, range: { start?: string; end?: string }, enabled = true) {
+  return useInfiniteQuery({
+    queryKey: ['states', 'history', id, range.start ?? '', range.end ?? ''] as const,
+    enabled: enabled && id !== null,
+    initialPageParam: undefined as string | undefined,
+    queryFn: async ({ pageParam }) =>
+      unwrap(
+        await admin.GET('/states/{id}/history', {
+          params: { path: { id: id ?? '' }, query: { cursor: pageParam, limit: 50, start_time: range.start, end_time: range.end } },
+        }),
+      ),
+    getNextPageParam: (last) => last.next || undefined,
+    retry: false,
+  })
+}
+
+/** A state's actions with their counters. */
+export function useStateActions(id: string | null) {
+  return useQuery({
+    queryKey: ['states', 'actions', id] as const,
+    enabled: id !== null,
+    queryFn: async () => unwrap(await admin.GET('/states/{id}/actions', { params: { path: { id: id ?? '' } } })),
+    refetchInterval: 5_000,
+  })
+}
+
 export function useMCPApps() {
   return useQuery({
     queryKey: ['mcp-apps'],
     refetchInterval: 30_000,
     queryFn: async () => unwrap(await admin.GET('/mcp/apps')),
   })
+}
+
+export type ExplorerView = Schemas['ExplorerView']
+export type ReplayJob = Schemas['ReplayJob']
+export type ReplayInput = Schemas['ReplayInput']
+
+const viewsKey = ['explorer', 'views'] as const
+
+/** The signed-in user's saved Explorer views, stored in pulsed. */
+export function useExplorerViews() {
+  return useQuery({ queryKey: viewsKey, queryFn: async () => unwrap(await admin.GET('/explorer/views')), staleTime: 30_000 })
+}
+
+export function useExplorerViewMutations() {
+  const qc = useQueryClient()
+  const done = () => qc.invalidateQueries({ queryKey: viewsKey })
+  return {
+    create: useMutation({
+      mutationFn: async (body: { name: string; query: ExplorerView['query']; preset?: string }) => unwrap(await admin.POST('/explorer/views', { body })),
+      onSuccess: done,
+    }),
+    update: useMutation({
+      mutationFn: async ({ id, ...body }: { id: string; name?: string; query?: ExplorerView['query']; preset?: string }) =>
+        unwrap(await admin.PUT('/explorer/views/{id}', { params: { path: { id } }, body })),
+      onSuccess: done,
+    }),
+    remove: useMutation({
+      mutationFn: async (id: string) => check(await admin.DELETE('/explorer/views/{id}', { params: { path: { id } } })),
+      onSuccess: done,
+    }),
+  }
+}
+
+/** The replay jobs of an outbound hook, newest first; polled quickly while one runs. */
+export function useReplays(hookId: string | null) {
+  return useQuery({
+    queryKey: ['hooks', 'out', hookId, 'replays'],
+    enabled: !!hookId,
+    queryFn: async () => unwrap(await admin.GET('/hooks/outbound/{id}/replays', { params: { path: { id: hookId! } } })),
+    refetchInterval: (q) => (q.state.data?.some((j) => j.state === 'running') ? 1_000 : 5_000),
+  })
+}
+
+export function useReplayMutations(hookId: string | null) {
+  const qc = useQueryClient()
+  const done = () => qc.invalidateQueries({ queryKey: ['hooks', 'out', hookId, 'replays'] })
+  return {
+    start: useMutation({
+      mutationFn: async (body: ReplayInput) => unwrap(await admin.POST('/hooks/outbound/{id}/replays', { params: { path: { id: hookId! } }, body })),
+      onSuccess: done,
+    }),
+    cancel: useMutation({
+      mutationFn: async (job: string) => unwrap(await admin.POST('/hooks/replays/{job}/cancel', { params: { path: { job } } })),
+      onSuccess: done,
+    }),
+  }
 }

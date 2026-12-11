@@ -7,6 +7,29 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ### Added
 
+- State actions: call an outbound webhook or send an alert when a state is set, cleared or changes, or has held its value
+  for a while, with an optional condition, a cooldown and a switch to leave the value out. Firings are queued in the same
+  transaction as the change, so a crash or restart neither loses nor repeats one; backfills, and changes more than 5 minutes
+  old when processed, never fire. Webhook actions use the hook's signing, destination checks, retries and delivery log
+  (`Pulse-Event-Id` for de-duplication); alert actions use the alert history and notifiers, and resolve when the state next
+  changes. Admin API `/states/{id}/actions`, metric `pulse_state_actions_total`, database migration 0018. See ADR-0054.
+- State history: `GET /states/{id}/history` and a timeline on the state's page list its past values from its change events,
+  with a time range and paging.
+- Dashboard: the state drawer has Overview, History and Actions tabs. Actions show a dropped counter and mark an action
+  whose hook was deleted.
+- Explorer saved views are kept in pulsed, per user (`/explorer/views`: list, save, rename, replace, delete; at most 50
+  per user), so they follow you across browsers; views kept in the browser by earlier versions can be imported once. See
+  ADR-0052.
+- Explorer export streams from the server (`GET /events/export`, NDJSON or CSV) for the applied filters instead of the loaded rows,
+  within the Explorer's read budgets and hard caps (10,000 events by default, at most 50,000; 1,000,000 scanned messages, 64 MiB,
+  60 s). A stopped export ends with a marker line and the dashboard says why and where to continue. CSV cells that could run as
+  spreadsheet formulas are quoted. A client that stops reading is dropped by a per-write deadline and frees its export slot. Every export is audited
+  (`events.export`).
+- Replay stored events to an outbound webhook (`POST /hooks/outbound/{id}/replays`; Webhooks page and Explorer, administrators
+  only through the new `webhooks.replay` permission): filters and time range, oldest first, through the normal delivery path
+  (signature, SSRF guard, delivery log), marked with `Pulse-Replay` headers and a `replay_job` in the log, capped (10,000
+  events), rate limited (50 a second), cancellable, with visible progress and audit entries. See ADR-0053.
+
 - MCP server (`PULSE_MCP`, off by default): AI apps read events and states over the Model Context Protocol at
   `/api/v1/mcp` on the public listener, with the same grant checks as the HTTP API. HTTP tokens work as bearer tokens;
   with `PULSE_MCP_OAUTH`, remote apps such as Claude and ChatGPT connect with OAuth 2.1 (metadata, dynamic registration,
@@ -19,6 +42,13 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   at consent. See the "AI apps (MCP)" guide and ADR-0049 and ADR-0050.
 - Dashboard: an MCP apps page (connection snippets, the tools and the grant each needs, OAuth status, connected apps with
   disconnect and delete) and the consent page for apps connecting with OAuth.
+- MCP tool allowlists: an operator can limit an OAuth app or an HTTP token to some MCP tools, on the MCP apps page
+  (**Limit tools**) or, for an app, on the consent page. Tools outside the list are hidden from `tools/list` and refused on
+  every call (audited as denied); the grants still apply to the tools that are allowed. The default stays every tool.
+  Admin API: `PUT /mcp/apps/{id}/tools`, `PUT /mcp/tokens/{id}/tools`, `tools` on `/mcp/requests/approve`; `/mcp/apps` also
+  lists the tools, prompts and active HTTP tokens. See ADR-0055.
+- MCP prompts: `summarize_events`, `state_changes_today` and `explain_alert`, offered only to apps that may use the tools
+  they need, rate limited and audited like tool calls.
 - Python and TypeScript SDKs verify state change signatures, as the Go SDK does: subscriptions on `evt.pulse.state.>` drop and
   report events that fail (`state_keys`/`stateKeys`, `state_keys_func`/`stateKeysFunc`, opt-out `unverified_state_changes`/
   `unverifiedStateChanges`), with `verify_state_change`/`verifyStateChange` and `fetch_state_keys`/`fetchStateKeys` for direct use.
@@ -110,6 +140,12 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 - `pulsed banagent` no longer logs a WARN when pulsed is still starting: failed polls of the ban feed before the first
   success (for up to 30 seconds) log at INFO. A feed that is lost after it has worked, or that stays down past that,
   still warns.
+- MCP consent: approving a consent page no longer puts back a tool list that an operator narrowed after the page was opened;
+  the page sends its tools only when the operator changed them there. A stored tool list that is corrupt (a JSON `null`)
+  now allows no tools instead of every tool.
+- MCP: deleting an app no longer makes its old tokens look like guessed ones. The tokens are remembered (as hashes) until a
+  day after they would have expired, so a deleted app that keeps calling gets 401 `invalid_token` without feeding the ban
+  detector.
 - Client account updates that shrink the account (for example after a revocation) are always applied, even when the
   account is over the size limit, so the sync no longer fails on the size guard in that state.
 - The Explorer, the replay API and the dashboard no longer fail a whole page because one stored event has an unreadable

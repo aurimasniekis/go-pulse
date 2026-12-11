@@ -73,8 +73,15 @@ The sequence fields are **From seq** (oldest first: the first sequence to read, 
 A strip above the table shows how far the scan got: the last scanned sequence, its share of the stream, the matches loaded and the
 seconds spent (timed by the browser). A page that scanned its budget without a match reads "No match yet", not "No events match":
 **Continue scan** goes on, **Scan to end** loops until the end of the range. The range has a start and an end, either optional,
-and works newest first and oldest first. **Export NDJSON** downloads the loaded rows, and **Views** keeps the current filters
-under a name in this browser.
+and works newest first and oldest first. **Export** (NDJSON or CSV) streams the whole range the filters select from
+`pulsed`, not just the rows loaded in the table: within the Explorer's scan budgets and never more than 10,000 events, 64 MiB or
+60 s. When it stops early the dashboard says why and which sequence to continue from, and the file itself ends with a marker line
+(see [the admin API](/reference/admin-api)). CSV cells that could run as a spreadsheet formula are prefixed with a quote. Every
+export is recorded in the audit log. **Views** keeps the current filters (stream, subjects, order, range, type, headers, payload)
+under a name in your account, so they follow you across browsers; open, rename or delete them from the menu. A relative range such as
+"last 24 hours" is recomputed when you open the view. Views kept in the browser by earlier versions can be imported once from the
+same menu. Administrators also get **Replay to webhook**, which re-sends the events matching the current filters to an outbound
+webhook (see [Webhooks](#webhooks)).
 
 Click a row (or focus the table and use the arrow keys and Enter) to dock the event beside the table: envelope, headers, payload
 as JSON, text or hex, previous and next, **Copy** (a curl command with a `$PULSE_TOKEN` placeholder, the event as JSON, the
@@ -93,7 +100,7 @@ Edit the filters while the tail runs and it follows them. **Pause** holds new ev
 shows how many are waiting and **Resume** shows them all; the list also stands still while the pointer is over it. Sampled-out
 events appear as gap rows and in the sampling meter. The chip shows the connection (live, reconnecting, stopped, failed); after
 a stop or a failure **Fill the gap** replays what was stored since the last event you saw, at the same 200 events per second (the excess shows as gap rows) and only as far back as the stream's retention keeps events. Open a row's details, then
-**Explorer**, to see it in the Explorer at its sequence. Filters can be saved as views in the browser. The **Keys** button lists the shortcuts.
+**Explorer**, to see it in the Explorer at its sequence. Filters can be saved as views in the Explorer. The **Keys** button lists the shortcuts.
 
 <Shot name="tail" alt="Live tail of incoming events" caption="Live tail" />
 
@@ -105,9 +112,17 @@ their limits, the memory the windows hold, and the errors since start. Each stat
 
 <Shot name="states" themed alt="The States page with its engine strip and a table of states, each with a status pill" caption="States" />
 
-A detail view has
+A detail view has three tabs. **Overview** has
 the current value, the source event, per-window aggregates with partial, overflow and backfilling badges and a copyable
-`curl` for the read URL, with reset, backfill and delete. The editor covers filters, expressions, windows, TTL,
+`curl` for the read URL, with reset, backfill and delete. **History** is a timeline of the state's past values for a time
+range, read from its change events (with **Load older** for earlier pages; unverified entries are marked, and a state with
+change events off says there is nothing to show; needs `events.read`). **Actions** lists the webhooks and alerts the state
+triggers (on set, clear, change or held for a while) with how often each fired, and adds, edits and deletes them.
+
+<Shot name="state-history" themed alt="A state's History tab: a timeline of past values with times and causes" caption="A state's history" />
+
+<Shot name="state-actions" themed alt="A state's Actions tab with a held-for alert and a webhook action and their counters" caption="A state's actions" />
+ The editor covers filters, expressions, windows, TTL,
 visibility, change events and backfill; it warns when a state is public or publishes its value into `EVENTS`, and its
 **Test** panel dry-runs the unsaved definition against the newest matching events (at most 20). It needs
 `states.read`; changing needs `states.write`, and creating a public state, editing one that is or stays public, or changing a state's visibility, asks you to confirm it is you. See
@@ -168,13 +183,13 @@ with the reason. Such tokens show **Never** in the Expires column until you revo
 
 ### MCP apps
 
-Under Access. With `PULSE_MCP` on, this page is where you connect AI apps such as Claude and ChatGPT to Pulse (see [AI apps
-(MCP)](/clients/mcp)). **Connect with a token** shows ready-made snippets with the MCP URL for apps that accept a header;
-**Server** lists the URL, whether OAuth and self-registration are on, and the scopes an app can ask for. **Tools** lists
-what an app can call and the grant each tool needs. With `PULSE_MCP_OAUTH`, **Connected apps** lists every app that
-registered itself, the grants you approved, who approved it, when it was last used and when the connection expires.
-**Disconnect** ends one connection and **Delete app** removes the app; either stops its tokens at once. The page is
-marked off, with the settings to turn on, when `PULSE_MCP` is not set. Disconnecting and deleting need `clients.write`.
+How AI apps connect over the [Model Context Protocol](/clients/mcp): the MCP URL with snippets for apps that take a
+bearer token, whether OAuth is on, the tools with the grant each needs, and the prompts with the tools they use. The
+**HTTP tokens** card and the **Connected apps** table show which tools each token or app may use (**All tools** or, for
+example, **3 of 12 tools**). **Limit tools** opens a dialog: turn off **Every tool** and tick the tools it may use; it
+also lists the prompts the app will get. Connected apps can be disconnected or deleted. When an app connects with OAuth,
+the consent page shows what it asks for, the grants you type, and the same tool choice, starting from the app's current
+setting.
 
 <Shot name="mcp-apps" themed alt="The MCP apps page with connection snippets, the server settings and the tools" caption="MCP apps" />
 
@@ -185,7 +200,7 @@ marked off, with the settings to turn on, when `PULSE_MCP` is not set. Disconnec
 When a remote app connects with OAuth, it sends you to `/connect` on the dashboard. Sign in if you are not signed in. The
 page names the app as it registered itself (anyone can register under any name, so it is marked unverified), shows
 where it will send you back to and what it asks for, and offers a row per kind of access it asked for. Nothing is
-pre-filled: type the event subjects and state names it may use, and approve, or deny. Approving needs `clients.write` and
+pre-filled: type the event subjects and state names it may use, optionally limit the tools it may call, and approve, or deny. Approving needs `clients.write` and
 may ask you to confirm your password; the request expires after a few minutes if you do nothing.
 
 <Shot name="connect" themed alt="The consent page for an app that asks to read events and states and to publish, with the grants filled in" caption="Approving an app: you type the grants" />
@@ -194,7 +209,10 @@ may ask you to confirm your password; the request expires after a few minutes if
 
 **Inbound** hooks turn signed requests from GitHub, Stripe or any HMAC sender into events. **Outbound** hooks deliver
 events matching a filter to a URL, signed and retried, with a delivery log, pause and resume, test deliveries and
-manual retries. See [Webhooks in and out](/clients/webhooks).
+manual retries. Administrators can also **replay** stored events to an outbound hook (the replay button on its row, or
+**Replay to webhook** in the Explorer): choose the filters and time range, an event cap and a rate, and watch the job's
+progress and cancel it from the same dialog. Replayed deliveries carry `Pulse-Replay` headers and a **replay** badge in the
+delivery log. See [Webhooks in and out](/clients/webhooks#replaying-stored-events).
 
 <Shot name="webhooks" alt="Inbound webhooks with their URLs, subjects and accepted and rejected counts" caption="Inbound webhooks" />
 

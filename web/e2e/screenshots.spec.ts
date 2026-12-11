@@ -38,7 +38,12 @@ const pick = <T,>(xs: T[]): T => xs[Math.floor(Math.random() * xs.length)]
 // Three states, one per kind of rule, so the States page shows a value, a cleared state and a matched count.
 async function seedStates(request: APIRequestContext): Promise<void> {
   const common = { description: '', ttl_seconds: 0, visibility: 'protected', public_times: false, change_events: true, backfill: 'last', backfill_seconds: 0, enabled: true, windows: [] }
-  await admin(request, 'POST', '/states', { ...common, name: 'home.door.open', description: 'Set while a door is open', filters: ['evt.home.door.>'], set: "type == 'home.door.opened.v1'", clear: "type == 'home.door.closed.v1'", value: '{open: true}', initial: { open: false } })
+  const door = await admin<{ id: string }>(request, 'POST', '/states', { ...common, name: 'home.door.open', description: 'Set while a door is open', filters: ['evt.home.door.>'], set: "type == 'home.door.opened.v1'", clear: "type == 'home.door.closed.v1'", value: '{open: true}', initial: { open: false } })
+  // Its actions (the state's Actions tab): an alert when a door stays open, and the door automations webhook on every change.
+  const hooks = await admin<{ id: string; name: string }[]>(request, 'GET', '/hooks/outbound')
+  const hook = hooks.find((h) => h.name === 'door-automations')
+  await admin(request, 'POST', `/states/${door.id}/actions`, { name: 'door-open-long', trigger: 'held', held_seconds: 600, target: 'alert', severity: 'warning', cooldown_seconds: 1800 })
+  if (hook) await admin(request, 'POST', `/states/${door.id}/actions`, { name: 'notify-automations', trigger: 'change', target: 'webhook', hook_id: hook.id, include_value: true })
   await admin(request, 'POST', '/states', { ...common, name: 'weather.station.reading', description: 'The latest balcony reading', filters: ['evt.weather.>'], set: "type == 'weather.station.observed.v1'", value: '{observed: true}', initial: { observed: false } })
   await admin(request, 'POST', '/states', { ...common, name: 'car.driving', description: 'Set between ignition on and off', filters: ['evt.car.>'], set: "type == 'car.ignition.on.v1'", clear: "type == 'car.ignition.off.v1'", value: '{driving: true}', initial: { driving: false } })
 }
@@ -500,6 +505,13 @@ test('documentation screenshots', async ({ browser, request }) => {
       await p.getByTestId('mcp-apps').scrollIntoViewIfNeeded()
     })
     await shoot(browser, scheme, '/states', `states-${scheme}.png`, (p) => expect(p.getByTestId('states-table').getByRole('row').nth(1)).toBeVisible())
+    const stateTab = (tab: string, ready: string) => async (p: Page) => {
+      await p.getByRole('button', { name: 'Open home.door.open', exact: true }).click()
+      await p.getByRole('tab', { name: tab }).click()
+      await expect(p.getByTestId(ready).first()).toBeVisible()
+    }
+    await shoot(browser, scheme, '/states', `state-history-${scheme}.png`, stateTab('History', 'history-entry'))
+    await shoot(browser, scheme, '/states', `state-actions-${scheme}.png`, stateTab('Actions', 'state-actions-table'))
     await shoot(browser, scheme, '/security', `security-${scheme}.png`)
     await shoot(browser, scheme, '/system', `system-${scheme}.png`)
   }

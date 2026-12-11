@@ -64,6 +64,8 @@ var (
 		Help: "Committed state changes (active or value), by cause (event, tick, ttl, reset, backfill)."}, []string{"cause"})
 	StateEvalErrors = f.NewCounter(prometheus.CounterOpts{Name: "pulse_state_eval_errors_total",
 		Help: "State evaluations that failed (expression errors, limits, values that are not valid); the state is left unchanged."})
+	StateActions = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_state_actions_total",
+		Help: "State action firings and deliveries, by outcome (queued, suppressed, skipped, error, dropped, delivered, retry, dead)."}, []string{"outcome"})
 	StateChangeEvents = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_state_change_events_total",
 		Help: "State change events published into EVENTS, by result (published, duplicate, error)."}, []string{"result"})
 	StateChangeEventsCoalesced = f.NewCounter(prometheus.CounterOpts{Name: "pulse_state_change_events_coalesced_total",

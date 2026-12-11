@@ -69,6 +69,153 @@
         ],
         "type": "object"
       },
+      "Action": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/admin/v1/schemas/Action.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "alert_firing": {
+            "description": "An alert action's alert is firing until the state's next change",
+            "type": "boolean"
+          },
+          "armed_at": {
+            "description": "Created or last enabled: earlier changes never fire",
+            "format": "date-time",
+            "type": "string"
+          },
+          "condition": {
+            "type": "string"
+          },
+          "cooldown_seconds": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "dropped": {
+            "description": "Firings lost because the delivery queue was full, not sent and not counted as fired",
+            "format": "int64",
+            "type": "integer"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "errors": {
+            "description": "Condition evaluations that failed",
+            "format": "int64",
+            "type": "integer"
+          },
+          "fired": {
+            "description": "Firings queued for delivery",
+            "format": "int64",
+            "type": "integer"
+          },
+          "held_seconds": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "hook_id": {
+            "type": "string"
+          },
+          "hook_missing": {
+            "description": "A webhook action whose outbound hook was deleted: its deliveries are dropped",
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "include_value": {
+            "type": "boolean"
+          },
+          "last_error": {
+            "type": "string"
+          },
+          "last_fired_at": {
+            "description": "Engine time of the last firing",
+            "format": "date-time",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "pending": {
+            "description": "Deliveries queued or being retried",
+            "format": "int64",
+            "type": "integer"
+          },
+          "severity": {
+            "type": "string"
+          },
+          "skipped": {
+            "description": "Changes older than 5 minutes when processed (a backlog), not sent",
+            "format": "int64",
+            "type": "integer"
+          },
+          "state_id": {
+            "type": "string"
+          },
+          "suppressed": {
+            "description": "Firings within the cooldown, not sent",
+            "format": "int64",
+            "type": "integer"
+          },
+          "target": {
+            "enum": [
+              "webhook",
+              "alert"
+            ],
+            "type": "string"
+          },
+          "trigger": {
+            "enum": [
+              "set",
+              "clear",
+              "change",
+              "held"
+            ],
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "state_id",
+          "name",
+          "enabled",
+          "trigger",
+          "held_seconds",
+          "condition",
+          "target",
+          "hook_id",
+          "severity",
+          "include_value",
+          "cooldown_seconds",
+          "armed_at",
+          "fired",
+          "suppressed",
+          "skipped",
+          "dropped",
+          "errors",
+          "hook_missing",
+          "alert_firing",
+          "pending",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
       "Add-allowRequest": {
         "additionalProperties": false,
         "properties": {
@@ -511,6 +658,13 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "tools": {
+            "description": "The only MCP tools the app may list and call; absent means every tool",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -548,6 +702,10 @@
             "maxLength": 100,
             "minLength": 20,
             "type": "string"
+          },
+          "tools": {
+            "$ref": "#/components/schemas/ToolAccess",
+            "description": "The MCP tools the app may use; absent keeps the app's current setting (every tool for a new app)"
           }
         },
         "required": [
@@ -2227,6 +2385,10 @@
             ],
             "type": "string"
           },
+          "replay_job": {
+            "description": "Set when a replay job made the delivery: the job's ID",
+            "type": "string"
+          },
           "response_excerpt": {
             "type": "string"
           },
@@ -2694,6 +2856,77 @@
           "last_seq",
           "scanned_seq"
         ],
+        "type": "object"
+      },
+      "ExplorerView": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/admin/v1/schemas/ExplorerView.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "preset": {
+            "description": "A relative range such as 24h: opening the view recomputes the start instead of reusing the saved instant",
+            "type": "string"
+          },
+          "query": {
+            "$ref": "#/components/schemas/ViewQuery"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "query",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
+      "ExplorerViewInput": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/admin/v1/schemas/ExplorerViewInput.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 60,
+            "minLength": 0,
+            "type": "string"
+          },
+          "preset": {
+            "maxLength": 16,
+            "pattern": "^[a-z0-9]*$",
+            "type": "string"
+          },
+          "query": {
+            "$ref": "#/components/schemas/ViewQuery"
+          }
+        },
         "type": "object"
       },
       "Failure": {
@@ -3733,6 +3966,13 @@
             "description": "Remote apps can connect with OAuth",
             "type": "boolean"
           },
+          "prompts": {
+            "description": "Every MCP prompt with the tools it uses",
+            "items": {
+              "$ref": "#/components/schemas/MCPPromptInfo"
+            },
+            "type": "array"
+          },
           "registration_enabled": {
             "description": "Apps can register themselves (dynamic client registration)",
             "type": "boolean"
@@ -3743,6 +3983,20 @@
               "$ref": "#/components/schemas/Scope"
             },
             "type": "array"
+          },
+          "tokens": {
+            "description": "Active HTTP tokens, which can also be used as MCP bearer tokens",
+            "items": {
+              "$ref": "#/components/schemas/MCPToken"
+            },
+            "type": "array"
+          },
+          "tools": {
+            "description": "Every MCP tool; an allowlist names some of these",
+            "items": {
+              "$ref": "#/components/schemas/MCPToolInfo"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -3751,7 +4005,10 @@
           "registration_enabled",
           "mcp_url",
           "scopes",
-          "apps"
+          "tools",
+          "prompts",
+          "apps",
+          "tokens"
         ],
         "type": "object"
       },
@@ -3777,6 +4034,30 @@
         ],
         "type": "object"
       },
+      "MCPPromptInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "tools": {
+            "description": "The tools it uses; an app sees it only if it may call all of them",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "tools"
+        ],
+        "type": "object"
+      },
       "MCPRequest": {
         "additionalProperties": false,
         "properties": {
@@ -3788,6 +4069,13 @@
             "format": "uri",
             "readOnly": true,
             "type": "string"
+          },
+          "available_tools": {
+            "description": "Every MCP tool, to choose the app's tools from",
+            "items": {
+              "$ref": "#/components/schemas/MCPToolInfo"
+            },
+            "type": "array"
           },
           "can_approve": {
             "description": "Whether you may approve it (approving needs clients.write)",
@@ -3821,16 +4109,77 @@
               "$ref": "#/components/schemas/Scope"
             },
             "type": "array"
+          },
+          "tools": {
+            "description": "The MCP tools the app is limited to now, if an operator limited it; absent means every tool",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
           "can_approve",
+          "available_tools",
           "client_id",
           "client_name",
           "redirect_uri",
           "redirect_host",
           "scopes",
           "expires_at"
+        ],
+        "type": "object"
+      },
+      "MCPToken": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "last_used_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "tools": {
+            "description": "The only MCP tools the token may list and call; absent means every tool",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "prefix"
+        ],
+        "type": "object"
+      },
+      "MCPToolInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "does": {
+            "description": "What it does",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "needs": {
+            "description": "The grant it needs",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "does",
+          "needs"
         ],
         "type": "object"
       },
@@ -4856,6 +5205,193 @@
         ],
         "type": "object"
       },
+      "ReplayFilter": {
+        "additionalProperties": false,
+        "properties": {
+          "contains": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "end_time": {
+            "description": "Stream time, inclusive",
+            "format": "date-time",
+            "type": "string"
+          },
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "json_path": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "json_value": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "start_seq": {
+            "description": "First sequence to read (not with start_time)",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "start_time": {
+            "description": "Stream time, inclusive",
+            "format": "date-time",
+            "type": "string"
+          },
+          "subjects": {
+            "description": "Subject filters (wildcards allowed); empty means the hook's own filter",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "to_seq": {
+            "description": "Last sequence to read, inclusive",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": {
+            "description": "Exact ce-type, or (untyped)",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "ReplayInput": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/admin/v1/schemas/ReplayInput.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "filter": {
+            "$ref": "#/components/schemas/ReplayFilter"
+          },
+          "max_events": {
+            "description": "Cap on events sent; default 1000, at most 10000",
+            "format": "int64",
+            "maximum": 10000,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "rate": {
+            "description": "Events per second; default 10, at most 50",
+            "format": "int64",
+            "maximum": 50,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "ReplayJob": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/admin/v1/schemas/ReplayJob.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "failed": {
+            "description": "Events no attempt delivered",
+            "format": "int64",
+            "type": "integer"
+          },
+          "filter": {
+            "$ref": "#/components/schemas/ReplayFilter"
+          },
+          "finished_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "hook_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "max_events": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "rate": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "reason": {
+            "description": "Why the job ended before reading everything: max_events, scanned, time, canceled, hook_paused",
+            "type": "string"
+          },
+          "scanned": {
+            "description": "Stored messages read",
+            "format": "int64",
+            "type": "integer"
+          },
+          "sent": {
+            "description": "Events the hook accepted (2xx)",
+            "format": "int64",
+            "type": "integer"
+          },
+          "skipped": {
+            "description": "Matches the hook does not take: outside its own filter, undecodable, or a state change that failed verification",
+            "format": "int64",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "running",
+              "completed",
+              "canceled",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "hook_id",
+          "state",
+          "filter",
+          "max_events",
+          "rate",
+          "scanned",
+          "sent",
+          "failed",
+          "skipped",
+          "created_by",
+          "created_at",
+          "updated_at"
+        ],
+        "type": "object"
+      },
       "Reset-passwordRequest": {
         "additionalProperties": false,
         "properties": {
@@ -5652,6 +6188,109 @@
         ],
         "type": "object"
       },
+      "StateActionBody": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/admin/v1/schemas/StateActionBody.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "condition": {
+            "description": "Optional expression (bool) over state, prev, trigger and cause; the action fires only when it is true",
+            "type": "string"
+          },
+          "cooldown_seconds": {
+            "description": "Firings within this long after the previous one are suppressed",
+            "format": "int64",
+            "maximum": 86400,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "enabled": {
+            "description": "Fire the action (default true). Enabling a disabled action re-arms it: it fires only for changes from then on",
+            "type": "boolean"
+          },
+          "held_seconds": {
+            "description": "For held only: 10 s to 7 d",
+            "format": "int64",
+            "type": "integer"
+          },
+          "hook_id": {
+            "description": "For webhook: the outbound hook's ID",
+            "type": "string"
+          },
+          "include_value": {
+            "description": "Include the state's value in the delivery or alert text (default true)",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "1–48 characters of [a-z0-9_-], unique per state",
+            "type": "string"
+          },
+          "severity": {
+            "description": "For alert (default warning)",
+            "enum": [
+              "info",
+              "warning",
+              "critical"
+            ],
+            "type": "string"
+          },
+          "target": {
+            "description": "webhook: deliver to an outbound hook; alert: notify through the alert notifiers and history",
+            "enum": [
+              "webhook",
+              "alert"
+            ],
+            "type": "string"
+          },
+          "trigger": {
+            "description": "set: cleared to set; clear: set to cleared; change: every change of active or value; held: set with the same value for held_seconds",
+            "enum": [
+              "set",
+              "clear",
+              "change",
+              "held"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "trigger",
+          "target"
+        ],
+        "type": "object"
+      },
+      "StateActionsList": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/admin/v1/schemas/StateActionsList.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "actions": {
+            "items": {
+              "$ref": "#/components/schemas/Action"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "actions"
+        ],
+        "type": "object"
+      },
       "StateBody": {
         "additionalProperties": false,
         "properties": {
@@ -5743,6 +6382,102 @@
         "required": [
           "name",
           "filters"
+        ],
+        "type": "object"
+      },
+      "StateHistory": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/admin/v1/schemas/StateHistory.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "change_events": {
+            "description": "The state stores change events; when false there is no new history (older events may remain)",
+            "type": "boolean"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/StateHistoryEntry"
+            },
+            "type": "array"
+          },
+          "next": {
+            "description": "Pass as cursor for the next (older) page; absent on the last",
+            "type": "string"
+          },
+          "partial": {
+            "description": "The explorer's scan budget ended the page early; next continues the scan",
+            "type": "boolean"
+          },
+          "subject": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "change_events",
+          "subject",
+          "entries",
+          "partial"
+        ],
+        "type": "object"
+      },
+      "StateHistoryEntry": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "cause": {
+            "type": "string"
+          },
+          "changed_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "revision": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "seq": {
+            "description": "Sequence of the change event in EVENTS",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "since": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "source_seq": {
+            "description": "The event that caused the change (cause event)",
+            "format": "int64",
+            "type": "integer"
+          },
+          "time": {
+            "description": "When the change event was stored",
+            "format": "date-time",
+            "type": "string"
+          },
+          "value": {},
+          "verified": {
+            "description": "pulsed's signature verified; do not rely on an unverified entry",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "seq",
+          "time",
+          "verified",
+          "active",
+          "value",
+          "cause",
+          "revision"
         ],
         "type": "object"
       },
@@ -6819,6 +7554,13 @@
           "last_used_ip": {
             "type": "string"
           },
+          "mcp_tools": {
+            "description": "The only MCP tools this token may list and call; absent means every tool",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "name": {
             "type": "string"
           },
@@ -6905,6 +7647,36 @@
         },
         "required": [
           "name"
+        ],
+        "type": "object"
+      },
+      "ToolAccess": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/admin/v1/schemas/ToolAccess.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "all": {
+            "description": "Every tool (the default). The grants still decide what each tool may read or publish.",
+            "type": "boolean"
+          },
+          "tools": {
+            "description": "With all false: the only tools the app may list and call",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "type": "array"
+          }
+        },
+        "required": [
+          "all"
         ],
         "type": "object"
       },
@@ -7148,6 +7920,75 @@
           "version",
           "created_at"
         ],
+        "type": "object"
+      },
+      "ViewQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "contains": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "dir": {
+            "enum": [
+              "forward",
+              "backward"
+            ],
+            "type": "string"
+          },
+          "end_time": {
+            "description": "Stream time (RFC 3339), inclusive",
+            "format": "date-time",
+            "type": "string"
+          },
+          "header": {
+            "description": "key=value filters",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "json_path": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "json_value": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "start_seq": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "start_time": {
+            "description": "Stream time (RFC 3339), inclusive",
+            "format": "date-time",
+            "type": "string"
+          },
+          "stream": {
+            "pattern": "^[A-Za-z0-9_-]{1,64}$",
+            "type": "string"
+          },
+          "subject": {
+            "description": "Subject filters (wildcards allowed)",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 20,
+            "type": "array"
+          },
+          "to_seq": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": {
+            "maxLength": 256,
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "Window": {
@@ -9470,6 +10311,198 @@
         ]
       }
     },
+    "/events/export": {
+      "get": {
+        "description": "Streams the events the Explorer filters select, oldest or newest first as asked, within the Explorer's scan budgets. Never unbounded: it stops at max events (at most 50000), 1000000 scanned messages, 64 MiB or 60 s, and a stopped export ends with a marker, a final `{\"_pulse_export\":{\"truncated\":true,...}}` line (NDJSON) or `# truncated: ...` line (CSV), naming the reason and the last sequence exported, so a complete export has none. CSV cells that could run as spreadsheet formulas are prefixed with a quote. Audited (events.export).",
+        "operationId": "export-events",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "stream",
+            "schema": {
+              "default": "EVENTS",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Subject filter; repeat for several (wildcards allowed)",
+            "explode": true,
+            "in": "query",
+            "name": "subject",
+            "schema": {
+              "description": "Subject filter; repeat for several (wildcards allowed)",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "description": "backward = newest first",
+            "explode": false,
+            "in": "query",
+            "name": "dir",
+            "schema": {
+              "default": "backward",
+              "description": "backward = newest first",
+              "enum": [
+                "forward",
+                "backward"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "forward: first sequence; backward: the newest sequence to read, inclusive",
+            "explode": false,
+            "in": "query",
+            "name": "start_seq",
+            "schema": {
+              "description": "forward: first sequence; backward: the newest sequence to read, inclusive",
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Stream time (RFC 3339), inclusive",
+            "explode": false,
+            "in": "query",
+            "name": "start_time",
+            "schema": {
+              "description": "Stream time (RFC 3339), inclusive",
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Stream time (RFC 3339), inclusive: nothing newer is read",
+            "explode": false,
+            "in": "query",
+            "name": "end_time",
+            "schema": {
+              "description": "Stream time (RFC 3339), inclusive: nothing newer is read",
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Last sequence to read, inclusive, in either direction",
+            "explode": false,
+            "in": "query",
+            "name": "to_seq",
+            "schema": {
+              "description": "Last sequence to read, inclusive, in either direction",
+              "format": "int64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Exact ce-type, or (untyped)",
+            "explode": false,
+            "in": "query",
+            "name": "type",
+            "schema": {
+              "description": "Exact ce-type, or (untyped)",
+              "type": "string"
+            }
+          },
+          {
+            "description": "key=value, repeatable",
+            "explode": true,
+            "in": "query",
+            "name": "header",
+            "schema": {
+              "description": "key=value, repeatable",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "contains",
+            "schema": {
+              "maxLength": 256,
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "json_path",
+            "schema": {
+              "maxLength": 256,
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "json_value",
+            "schema": {
+              "maxLength": 256,
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "format",
+            "schema": {
+              "default": "ndjson",
+              "enum": [
+                "ndjson",
+                "csv"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "description": "Cap on exported events",
+            "explode": false,
+            "in": "query",
+            "name": "max",
+            "schema": {
+              "default": 10000,
+              "description": "Cap on exported events",
+              "format": "int64",
+              "maximum": 50000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/x-ndjson": {},
+              "text/csv": {}
+            },
+            "description": "The events"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Export events as NDJSON or CSV",
+        "tags": [
+          "events"
+        ]
+      }
+    },
     "/events/{stream}/{seq}": {
       "get": {
         "operationId": "get-event",
@@ -9517,6 +10550,166 @@
           }
         },
         "summary": "Get one event by sequence",
+        "tags": [
+          "events"
+        ]
+      }
+    },
+    "/explorer/views": {
+      "get": {
+        "operationId": "list-explorer-views",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ExplorerView"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List your saved Explorer views",
+        "tags": [
+          "events"
+        ]
+      },
+      "post": {
+        "description": "Views belong to the signed-in user; names are unique per user (case-insensitive); at most 50 per user.",
+        "operationId": "create-explorer-view",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExplorerViewInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExplorerView"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Save the current Explorer filters under a name",
+        "tags": [
+          "events"
+        ]
+      }
+    },
+    "/explorer/views/{id}": {
+      "delete": {
+        "operationId": "delete-explorer-view",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]{6,32}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Delete a saved view",
+        "tags": [
+          "events"
+        ]
+      },
+      "put": {
+        "description": "Fields left out keep their value.",
+        "operationId": "update-explorer-view",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]{6,32}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExplorerViewInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExplorerView"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Rename a view or replace its filters",
         "tags": [
           "events"
         ]
@@ -10031,6 +11224,114 @@
         ]
       }
     },
+    "/hooks/outbound/{id}/replays": {
+      "get": {
+        "operationId": "list-replays",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]{6,32}$",
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 20,
+              "format": "int64",
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ReplayJob"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Replay jobs of a hook",
+        "tags": [
+          "webhooks-out"
+        ]
+      },
+      "post": {
+        "description": "Starts a job that re-sends stored EVENTS matching the filter to the hook, oldest first, through the normal delivery path (signature, SSRF guard, delivery log) with Pulse-Replay headers. Capped (max_events), rate limited (rate), one job per hook. Administrators only; audited.",
+        "operationId": "start-replay",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]{6,32}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplayInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReplayJob"
+                }
+              }
+            },
+            "description": "Accepted"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Replay stored events to a hook",
+        "tags": [
+          "webhooks-out"
+        ]
+      }
+    },
     "/hooks/outbound/{id}/resume": {
       "post": {
         "operationId": "resume-outbound-hook",
@@ -10110,6 +11411,91 @@
           }
         },
         "summary": "Send a test event",
+        "tags": [
+          "webhooks-out"
+        ]
+      }
+    },
+    "/hooks/replays/{job}": {
+      "get": {
+        "operationId": "get-replay",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]{6,32}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReplayJob"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Replay job progress",
+        "tags": [
+          "webhooks-out"
+        ]
+      }
+    },
+    "/hooks/replays/{job}/cancel": {
+      "post": {
+        "description": "Events already sent stay sent.",
+        "operationId": "cancel-replay",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]{6,32}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReplayJob"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Cancel a running replay",
         "tags": [
           "webhooks-out"
         ]
@@ -10720,6 +12106,52 @@
         ]
       }
     },
+    "/mcp/apps/{id}/tools": {
+      "put": {
+        "description": "Sets the MCP tools an app may list and call, for every connection of it from its next call. This only narrows what the app can do: each tool still checks the connection's grants.",
+        "operationId": "set-mcp-app-tools",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]{26}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolAccess"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Limit the tools of an app",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
     "/mcp/connections/{id}/revoke": {
       "post": {
         "description": "Ends the connection and its tokens at once. The app can ask to connect again.",
@@ -10805,7 +12237,7 @@
     },
     "/mcp/requests/approve": {
       "post": {
-        "description": "Connects the app with exactly these grants, within the scopes it asked for. Needs a recent sign-in.",
+        "description": "Connects the app with exactly these grants, within the scopes it asked for, and optionally limits the MCP tools it may use. Needs a recent sign-in.",
         "operationId": "approve-mcp-request",
         "requestBody": {
           "content": {
@@ -10882,6 +12314,52 @@
           }
         },
         "summary": "Deny an app",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/mcp/tokens/{id}/tools": {
+      "put": {
+        "description": "Sets the MCP tools an HTTP token may list and call when it is used as an MCP bearer token, from its next request. It does not change what the token may do on the token API.",
+        "operationId": "set-mcp-token-tools",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]{26}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolAccess"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Limit the MCP tools of an HTTP token",
         "tags": [
           "mcp"
         ]
@@ -12267,6 +13745,205 @@
         ]
       }
     },
+    "/states/{id}/actions": {
+      "get": {
+        "description": "The webhook and alert actions of a state with their counters (fired, suppressed, skipped, errors) and queued deliveries.",
+        "operationId": "list-state-actions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]{6,32}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StateActionsList"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "List a state's actions",
+        "tags": [
+          "states"
+        ]
+      },
+      "post": {
+        "description": "Adds a webhook or alert action. Needs webhooks.write for a webhook action and alerts.write for an alert action, besides states.write. The action fires only for changes from now on; a backfill never fires it, and changes older than 5 minutes when processed (a backlog after downtime) are skipped. 422 for an invalid trigger, condition or target, 409 for a name in use.",
+        "operationId": "create-state-action",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]{6,32}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StateActionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "Created"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Add an action to a state",
+        "tags": [
+          "states"
+        ]
+      }
+    },
+    "/states/{id}/actions/{action}": {
+      "delete": {
+        "description": "Deletes an action and its queued deliveries. Needs the write permission of its target.",
+        "operationId": "delete-state-action",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]{6,32}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "action",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]{6,32}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Delete a state action",
+        "tags": [
+          "states"
+        ]
+      },
+      "put": {
+        "description": "Replaces an action. Needs the write permission of both the current and the new target. Queued deliveries are kept; disabling an alert action ends its firing alert without a notification.",
+        "operationId": "update-state-action",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]{6,32}$",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "action",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]{6,32}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StateActionBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Action"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Replace a state action",
+        "tags": [
+          "states"
+        ]
+      }
+    },
     "/states/{id}/backfill": {
       "post": {
         "description": "Records a backfill request; the engine runs it in the background (the state reads backfilling: true until it has finished) and keeps serving the value it had. A disabled state is refused (422).",
@@ -12305,6 +13982,93 @@
           }
         },
         "summary": "Re-derive a state from history",
+        "tags": [
+          "states"
+        ]
+      }
+    },
+    "/states/{id}/history": {
+      "get": {
+        "description": "The state's change events stored in EVENTS, newest first, within an optional stream time range, read under the explorer's budgets (needs events.read too). Change events are coalesced to at most one per second, so intermediate values can be missing. With change_events off nothing new is stored.",
+        "operationId": "get-state-history",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]{6,32}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Oldest stream time wanted (inclusive)",
+            "explode": false,
+            "in": "query",
+            "name": "start_time",
+            "schema": {
+              "description": "Oldest stream time wanted (inclusive)",
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Newest stream time wanted (inclusive)",
+            "explode": false,
+            "in": "query",
+            "name": "end_time",
+            "schema": {
+              "description": "Newest stream time wanted (inclusive)",
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "format": "int64",
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "From the previous page's next",
+            "explode": false,
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "description": "From the previous page's next",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StateHistory"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "A state's past values",
         "tags": [
           "states"
         ]

@@ -60,6 +60,8 @@ type Token struct {
 	LastUsedIP   string    `json:"last_used_ip,omitempty"`
 	RevokedAt    time.Time `json:"revoked_at,omitzero"`
 	Status       string    `json:"status" enum:"active,revoked,expired"`
+	// MCPTools is the token's MCP tool allowlist (ADR-0055); nil is every tool.
+	MCPTools []string `json:"mcp_tools,omitempty" doc:"The only MCP tools this token may list and call; absent means every tool"`
 }
 
 // Service manages tokens.
@@ -272,6 +274,38 @@ func (s *Service) Revoke(ctx context.Context, id string, actor audit.Actor) erro
 	})
 }
 
+// SetMCPTools sets the MCP tools a token may list and call: nil is every tool. The names are checked by the caller (the
+// MCP server knows its tools). It takes effect on the token's next MCP request.
+func (s *Service) SetMCPTools(ctx context.Context, id string, tools []string, actor audit.Actor) error {
+	return s.db.Write(ctx, func(tx *sql.Tx) error {
+		var name string
+		var prev sql.NullString
+		err := tx.QueryRowContext(ctx, "SELECT name, mcp_tools FROM http_tokens WHERE id = ?", id).Scan(&name, &prev)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		var v any // NULL: every tool
+		detail := any("all")
+		if tools != nil {
+			b, _ := json.Marshal(tools)
+			v, detail = string(b), tools
+		}
+		previous := any("all")
+		if prev.Valid {
+			var p []string
+			_ = json.Unmarshal([]byte(prev.String), &p)
+			previous = p
+		}
+		if _, err := tx.ExecContext(ctx, "UPDATE http_tokens SET mcp_tools = ? WHERE id = ?", v, id); err != nil {
+			return err
+		}
+		return audit.Insert(ctx, tx, actor, "token.mcp_tools", id, audit.OK, map[string]any{"name": name, "tools": detail, "previous": previous})
+	})
+}
+
 // Delete removes a revoked or expired token so its name can be reused. An active token, including a never-expiring one
 // that is not revoked, returns ErrActive.
 func (s *Service) Delete(ctx context.Context, id string, actor audit.Actor) error {
@@ -295,15 +329,24 @@ func (s *Service) Delete(ctx context.Context, id string, actor audit.Actor) erro
 	})
 }
 
-const cols = `id, name, description, prefix, grants, cidrs, expires_at, created_at, last_used_at, last_used_ip, COALESCE(revoked_at, 0)`
+const cols = `id, name, description, prefix, grants, cidrs, expires_at, created_at, last_used_at, last_used_ip, COALESCE(revoked_at, 0), mcp_tools`
 
 func (s *Service) scan(row interface{ Scan(...any) error }) (*Token, error) {
 	var t Token
 	var g, c string
 	var exp sql.NullInt64 // NULL: never expires
 	var created, used, revoked int64
-	if err := row.Scan(&t.ID, &t.Name, &t.Description, &t.Prefix, &g, &c, &exp, &created, &used, &t.LastUsedIP, &revoked); err != nil {
+	var tools sql.NullString // NULL: every MCP tool
+	if err := row.Scan(&t.ID, &t.Name, &t.Description, &t.Prefix, &g, &c, &exp, &created, &used, &t.LastUsedIP, &revoked, &tools); err != nil {
 		return nil, err
+	}
+	if tools.Valid {
+		// A stored value that is not a list (JSON null included, which would decode to nil) fails closed: no tools.
+		var list []string
+		if err := json.Unmarshal([]byte(tools.String), &list); err != nil || list == nil {
+			list = []string{}
+		}
+		t.MCPTools = list
 	}
 	_ = json.Unmarshal([]byte(g), &t.Grants)
 	_ = json.Unmarshal([]byte(c), &t.CIDRs)

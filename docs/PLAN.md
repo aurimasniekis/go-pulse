@@ -343,6 +343,10 @@ E browser E2E · C CI/static check · S spike/perf · R restore drill · X exter
 - [ ] `PL-STATE-016` Window rebuild — M17 — ◐ implemented and tested (S5): internal/states TestBackfillWindowChangeRebuildsOnlyThatWindow, TestBackfillWindowOnlyChangeExactlyOnce (incl. a crash mid-catch-up), TestBackfillDiscardedHistory, TestBackfillMessageCap, TestBackfillTimeCapFallback, TestBackfillResaveCancels, TestBackfillOneCatchUpAtATime
 - [ ] `PL-STATE-017` Change events in EVENTS — M17 — ◐ implemented and tested (S4): internal/states TestEngineNotificationsAfterCommit, TestEngineChangeEventsCoalesced, TestEngineSkipsOwnChangeEvents, TestEngineChangeEventsAfterCrash ; signatures (ADR-0043 amendment): pkg/pulse/statesig TestChangeEventSignature/TestChangeEventSignatureRotation, internal/states TestEngineChangeEventsSignedAcrossKeyRotation, internal/api TestUnverifiedChangeEventsIgnored, internal/bootstrap TestStateSigningKeyUpgrade, internal/app TestStartAddsStateSigningKey, internal/alerts TestStateUnverifiedRule ; reserved subject: internal/natsauth TestReservedStateEvents, internal/clients TestReservedStateEventsDenied/TestReservedStateGrantsRefused/TestReservedLegacyGrantStillPushes, internal/api TestReservedStateSubjects, state filters internal/states TestValidation
 - [ ] `PL-STATE-018` Limits — M17 — ◐ window memory at the default limit measured (S4W): internal/states TestWindowMemoryAtDefaultLimits (26.7 MiB at 1 024 windows), estimates in `pulse_state_memory_bytes` and `pulse_state_window_memory_bytes` ; the per-state worst case with expressions at the node cap is open (DECISIONS R-07)
+- [ ] `PL-STATE-019` Actions — v0.2.0 — ◐ implemented and tested (ADR-0054): internal/states TestActionValidation, internal/api TestStateActionsAPI, TestStateActionsRoles, TestEveryOperation ; dashboard Actions tab (web/src/lib/stateActions.test.ts, e2e state-actions.spec.ts) ; not yet verified on a live deployment
+- [ ] `PL-STATE-020` Action semantics — v0.2.0 — ◐ implemented and tested: internal/states TestActionTriggers, TestActionCooldown, TestActionHeld, TestActionRestart, TestActionCrashExactlyOnce, TestActionBackfillDoesNotFire, TestActionBacklogSkipped
+- [ ] `PL-STATE-021` Action delivery — v0.2.0 — ◐ implemented and tested: internal/states TestActionDispatch, TestActionDispatchPausedAndGone, internal/outbound TestDeliverActionSignedAndLogged, TestDeliverActionDeadLetter, TestDeliverActionSSRFGuard, internal/alerts TestRecordStateAlert, internal/api TestStateActionsAPI (end to end with HMAC) ; live notifier delivery not verified (X)
+- [ ] `PL-STATE-022` History — v0.2.0 — ◐ implemented and tested: internal/api TestStateHistoryAPI (paging, range, verification, change events off, re-created name) ; dashboard History tab (e2e state-actions.spec.ts)
 
 #### PL-MCP — MCP server (ADR-0049)
 
@@ -356,6 +360,9 @@ E browser E2E · C CI/static check · S spike/perf · R restore drill · X exter
 - [ ] `PL-MCP-008` Limits and metrics — M18, M19 — ◐ tested: internal/oauth TestRegisterLimits, TestLimiterKeysIPv6ByPrefix, TestOnePrefixCannotExhaustTheCeiling, TestPendingRequestsAreCappedAndPurged, internal/api TestMCPRateLimit
 - [ ] `PL-MCP-009` Tool set — M19 — ◐ tested: internal/api TestMCPToolSet, TestMCPSearchEvents, TestMCPGetEvent, TestMCPStateVerify, TestMCPStreamsAndSystem, TestMCPAlerts, TestMCPEndToEnd (official client library); live apps pending (X)
 - [ ] `PL-MCP-010` Publishing and scopes — M19 — ◐ tested: internal/api TestMCPPublish, TestMCPToolsOAuthGrants; internal/oauth TestConsentRequest
+- [ ] `PL-MCP-011` Tool allowlists — v0.2.0 — ◐ tested: internal/api TestMCPToolAllowlistToken, TestMCPToolAllowlistOAuth, TestMCPToolCatalog; internal/oauth TestToolAllowlist; internal/tokens TestMCPTools; web ConsentView.test.tsx, mcp.test.ts, e2e/mcp.spec.ts
+- [ ] `PL-MCP-012` Prompts — v0.2.0 — ◐ tested: internal/api TestMCPPrompts, TestMCPToolAllowlistToken, TestMCPToolAllowlistOAuth; live apps pending (X)
+- [ ] `PL-MCP-013` Deleted apps' tokens — v0.2.0 — ◐ tested: internal/oauth TestDeletedAppTokensStayKnown; internal/api TestMCPDeletedAppTokenDoesNotFeedBans
 
 #### PL-BAK — Backups
 

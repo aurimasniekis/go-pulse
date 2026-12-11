@@ -736,6 +736,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/events/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export events as NDJSON or CSV
+         * @description Streams the events the Explorer filters select, oldest or newest first as asked, within the Explorer's scan budgets. Never unbounded: it stops at max events (at most 50000), 1000000 scanned messages, 64 MiB or 60 s, and a stopped export ends with a marker, a final `{"_pulse_export":{"truncated":true,...}}` line (NDJSON) or `# truncated: ...` line (CSV), naming the reason and the last sequence exported, so a complete export has none. CSV cells that could run as spreadsheet formulas are prefixed with a quote. Audited (events.export).
+         */
+        get: operations["export-events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/events/{stream}/{seq}": {
         parameters: {
             query?: never;
@@ -748,6 +768,48 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/explorer/views": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List your saved Explorer views */
+        get: operations["list-explorer-views"];
+        put?: never;
+        /**
+         * Save the current Explorer filters under a name
+         * @description Views belong to the signed-in user; names are unique per user (case-insensitive); at most 50 per user.
+         */
+        post: operations["create-explorer-view"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/explorer/views/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Rename a view or replace its filters
+         * @description Fields left out keep their value.
+         */
+        put: operations["update-explorer-view"];
+        post?: never;
+        /** Delete a saved view */
+        delete: operations["delete-explorer-view"];
         options?: never;
         head?: never;
         patch?: never;
@@ -880,6 +942,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/hooks/outbound/{id}/replays": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Replay jobs of a hook */
+        get: operations["list-replays"];
+        put?: never;
+        /**
+         * Replay stored events to a hook
+         * @description Starts a job that re-sends stored EVENTS matching the filter to the hook, oldest first, through the normal delivery path (signature, SSRF guard, delivery log) with Pulse-Replay headers. Capped (max_events), rate limited (rate), one job per hook. Administrators only; audited.
+         */
+        post: operations["start-replay"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/hooks/outbound/{id}/resume": {
         parameters: {
             query?: never;
@@ -908,6 +991,43 @@ export interface paths {
         put?: never;
         /** Send a test event */
         post: operations["test-outbound-hook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hooks/replays/{job}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Replay job progress */
+        get: operations["get-replay"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hooks/replays/{job}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a running replay
+         * @description Events already sent stay sent.
+         */
+        post: operations["cancel-replay"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1081,6 +1201,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/mcp/apps/{id}/tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Limit the tools of an app
+         * @description Sets the MCP tools an app may list and call, for every connection of it from its next call. This only narrows what the app can do: each tool still checks the connection's grants.
+         */
+        put: operations["set-mcp-app-tools"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/mcp/connections/{id}/revoke": {
         parameters: {
             query?: never;
@@ -1132,7 +1272,7 @@ export interface paths {
         put?: never;
         /**
          * Approve an app
-         * @description Connects the app with exactly these grants, within the scopes it asked for. Needs a recent sign-in.
+         * @description Connects the app with exactly these grants, within the scopes it asked for, and optionally limits the MCP tools it may use. Needs a recent sign-in.
          */
         post: operations["approve-mcp-request"];
         delete?: never;
@@ -1155,6 +1295,26 @@ export interface paths {
          * @description The app is told the request was denied. Nothing is shared.
          */
         post: operations["deny-mcp-request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mcp/tokens/{id}/tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Limit the MCP tools of an HTTP token
+         * @description Sets the MCP tools an HTTP token may list and call when it is used as an MCP bearer token, from its next request. It does not change what the token may do on the token API.
+         */
+        put: operations["set-mcp-token-tools"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1592,6 +1752,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/states/{id}/actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a state's actions
+         * @description The webhook and alert actions of a state with their counters (fired, suppressed, skipped, errors) and queued deliveries.
+         */
+        get: operations["list-state-actions"];
+        put?: never;
+        /**
+         * Add an action to a state
+         * @description Adds a webhook or alert action. Needs webhooks.write for a webhook action and alerts.write for an alert action, besides states.write. The action fires only for changes from now on; a backfill never fires it, and changes older than 5 minutes when processed (a backlog after downtime) are skipped. 422 for an invalid trigger, condition or target, 409 for a name in use.
+         */
+        post: operations["create-state-action"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/states/{id}/actions/{action}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Replace a state action
+         * @description Replaces an action. Needs the write permission of both the current and the new target. Queued deliveries are kept; disabling an alert action ends its firing alert without a notification.
+         */
+        put: operations["update-state-action"];
+        post?: never;
+        /**
+         * Delete a state action
+         * @description Deletes an action and its queued deliveries. Needs the write permission of its target.
+         */
+        delete: operations["delete-state-action"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/states/{id}/backfill": {
         parameters: {
             query?: never;
@@ -1606,6 +1814,26 @@ export interface paths {
          * @description Records a backfill request; the engine runs it in the background (the state reads backfilling: true until it has finished) and keeps serving the value it had. A disabled state is refused (422).
          */
         post: operations["backfill-state"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/states/{id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A state's past values
+         * @description The state's change events stored in EVENTS, newest first, within an optional stream time range, read under the explorer's budgets (needs events.read too). Change events are coalesced to at most one per second, so intermediate values can be missing. With change_events off nothing new is stored.
+         */
+        get: operations["get-state-history"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2096,6 +2324,79 @@ export interface components {
             display_name?: string;
             password: string;
         };
+        Action: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/Action.json
+             */
+            readonly $schema?: string;
+            /** @description An alert action's alert is firing until the state's next change */
+            alert_firing: boolean;
+            /**
+             * Format: date-time
+             * @description Created or last enabled: earlier changes never fire
+             */
+            armed_at: string;
+            condition: string;
+            /** Format: int64 */
+            cooldown_seconds: number;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: int64
+             * @description Firings lost because the delivery queue was full, not sent and not counted as fired
+             */
+            dropped: number;
+            enabled: boolean;
+            /**
+             * Format: int64
+             * @description Condition evaluations that failed
+             */
+            errors: number;
+            /**
+             * Format: int64
+             * @description Firings queued for delivery
+             */
+            fired: number;
+            /** Format: int64 */
+            held_seconds: number;
+            hook_id: string;
+            /** @description A webhook action whose outbound hook was deleted: its deliveries are dropped */
+            hook_missing: boolean;
+            id: string;
+            include_value: boolean;
+            last_error?: string;
+            /**
+             * Format: date-time
+             * @description Engine time of the last firing
+             */
+            last_fired_at?: string;
+            name: string;
+            /**
+             * Format: int64
+             * @description Deliveries queued or being retried
+             */
+            pending: number;
+            severity: string;
+            /**
+             * Format: int64
+             * @description Changes older than 5 minutes when processed (a backlog), not sent
+             */
+            skipped: number;
+            state_id: string;
+            /**
+             * Format: int64
+             * @description Firings within the cooldown, not sent
+             */
+            suppressed: number;
+            /** @enum {string} */
+            target: "webhook" | "alert";
+            /** @enum {string} */
+            trigger: "set" | "clear" | "change" | "held";
+            /** Format: date-time */
+            updated_at: string;
+        };
         "Add-allowRequest": {
             /**
              * Format: uri
@@ -2245,6 +2546,8 @@ export interface components {
             /** @description The name the app gave itself (not verified) */
             name: string;
             redirect_uris: string[];
+            /** @description The only MCP tools the app may list and call; absent means every tool */
+            tools?: string[];
         };
         "Approve-mcp-requestRequest": {
             /**
@@ -2257,6 +2560,8 @@ export interface components {
             grants: components["schemas"]["Grant"][];
             /** @description The req parameter of the consent page */
             req: string;
+            /** @description The MCP tools the app may use; absent keeps the app's current setting (every tool for a new app) */
+            tools?: components["schemas"]["ToolAccess"];
         };
         AuditPage: {
             /**
@@ -2894,6 +3199,8 @@ export interface components {
             latency_ms: number;
             /** @enum {string} */
             outcome: "delivered" | "retry" | "dead" | "manual" | "test";
+            /** @description Set when a replay job made the delivery: the job's ID */
+            replay_job?: string;
             response_excerpt?: string;
             /** Format: int64 */
             seq: number;
@@ -3077,6 +3384,34 @@ export interface components {
              * @description The last sequence the scan covered, in scan direction (highest going forward, lowest newest first); 0 when nothing was scanned. On a partial page it shows how far the scan got
              */
             scanned_seq: number;
+        };
+        ExplorerView: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/ExplorerView.json
+             */
+            readonly $schema?: string;
+            /** Format: date-time */
+            created_at: string;
+            id: string;
+            name: string;
+            /** @description A relative range such as 24h: opening the view recomputes the start instead of reusing the saved instant */
+            preset?: string;
+            query: components["schemas"]["ViewQuery"];
+            /** Format: date-time */
+            updated_at: string;
+        };
+        ExplorerViewInput: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/ExplorerViewInput.json
+             */
+            readonly $schema?: string;
+            name?: string;
+            preset?: string;
+            query?: components["schemas"]["ViewQuery"];
         };
         Failure: {
             detail?: string;
@@ -3459,10 +3794,16 @@ export interface components {
             mcp_url: string;
             /** @description Remote apps can connect with OAuth */
             oauth_enabled: boolean;
+            /** @description Every MCP prompt with the tools it uses */
+            prompts: components["schemas"]["MCPPromptInfo"][];
             /** @description Apps can register themselves (dynamic client registration) */
             registration_enabled: boolean;
             /** @description What an app can ask for */
             scopes: components["schemas"]["Scope"][];
+            /** @description Active HTTP tokens, which can also be used as MCP bearer tokens */
+            tokens: components["schemas"]["MCPToken"][];
+            /** @description Every MCP tool; an allowlist names some of these */
+            tools: components["schemas"]["MCPToolInfo"][];
         };
         MCPDecision: {
             /**
@@ -3474,6 +3815,12 @@ export interface components {
             /** @description Send the browser here to return to the app */
             redirect_to: string;
         };
+        MCPPromptInfo: {
+            name: string;
+            title: string;
+            /** @description The tools it uses; an app sees it only if it may call all of them */
+            tools: string[];
+        };
         MCPRequest: {
             /**
              * Format: uri
@@ -3481,6 +3828,8 @@ export interface components {
              * @example /api/admin/v1/schemas/MCPRequest.json
              */
             readonly $schema?: string;
+            /** @description Every MCP tool, to choose the app's tools from */
+            available_tools: components["schemas"]["MCPToolInfo"][];
             /** @description Whether you may approve it (approving needs clients.write) */
             can_approve: boolean;
             client_id: string;
@@ -3495,6 +3844,24 @@ export interface components {
             redirect_uri: string;
             /** @description What the app asks for; the operator chooses the grants within these */
             scopes: components["schemas"]["Scope"][];
+            /** @description The MCP tools the app is limited to now, if an operator limited it; absent means every tool */
+            tools?: string[];
+        };
+        MCPToken: {
+            id: string;
+            /** Format: date-time */
+            last_used_at?: string;
+            name: string;
+            prefix: string;
+            /** @description The only MCP tools the token may list and call; absent means every tool */
+            tools?: string[];
+        };
+        MCPToolInfo: {
+            /** @description What it does */
+            does: string;
+            name: string;
+            /** @description The grant it needs */
+            needs: string;
         };
         Mapping: {
             /**
@@ -3885,6 +4252,104 @@ export interface components {
             readonly $schema?: string;
             network: string;
         };
+        ReplayFilter: {
+            contains?: string;
+            /**
+             * Format: date-time
+             * @description Stream time, inclusive
+             */
+            end_time?: string;
+            headers?: {
+                [key: string]: string;
+            };
+            json_path?: string;
+            json_value?: string;
+            /**
+             * Format: int64
+             * @description First sequence to read (not with start_time)
+             */
+            start_seq?: number;
+            /**
+             * Format: date-time
+             * @description Stream time, inclusive
+             */
+            start_time?: string;
+            /** @description Subject filters (wildcards allowed); empty means the hook's own filter */
+            subjects?: string[];
+            /**
+             * Format: int64
+             * @description Last sequence to read, inclusive
+             */
+            to_seq?: number;
+            /** @description Exact ce-type, or (untyped) */
+            type?: string;
+        };
+        ReplayInput: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/ReplayInput.json
+             */
+            readonly $schema?: string;
+            filter?: components["schemas"]["ReplayFilter"];
+            /**
+             * Format: int64
+             * @description Cap on events sent; default 1000, at most 10000
+             */
+            max_events?: number;
+            /**
+             * Format: int64
+             * @description Events per second; default 10, at most 50
+             */
+            rate?: number;
+        };
+        ReplayJob: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/ReplayJob.json
+             */
+            readonly $schema?: string;
+            /** Format: date-time */
+            created_at: string;
+            created_by: string;
+            error?: string;
+            /**
+             * Format: int64
+             * @description Events no attempt delivered
+             */
+            failed: number;
+            filter: components["schemas"]["ReplayFilter"];
+            /** Format: date-time */
+            finished_at?: string;
+            hook_id: string;
+            id: string;
+            /** Format: int64 */
+            max_events: number;
+            /** Format: int64 */
+            rate: number;
+            /** @description Why the job ended before reading everything: max_events, scanned, time, canceled, hook_paused */
+            reason?: string;
+            /**
+             * Format: int64
+             * @description Stored messages read
+             */
+            scanned: number;
+            /**
+             * Format: int64
+             * @description Events the hook accepted (2xx)
+             */
+            sent: number;
+            /**
+             * Format: int64
+             * @description Matches the hook does not take: outside its own filter, undecodable, or a state change that failed verification
+             */
+            skipped: number;
+            /** @enum {string} */
+            state: "running" | "completed" | "canceled" | "failed";
+            /** Format: date-time */
+            updated_at: string;
+        };
         "Reset-passwordRequest": {
             /**
              * Format: uri
@@ -4197,6 +4662,58 @@ export interface components {
             listener: string;
             user_agent: string;
         };
+        StateActionBody: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/StateActionBody.json
+             */
+            readonly $schema?: string;
+            /** @description Optional expression (bool) over state, prev, trigger and cause; the action fires only when it is true */
+            condition?: string;
+            /**
+             * Format: int64
+             * @description Firings within this long after the previous one are suppressed
+             */
+            cooldown_seconds?: number;
+            /** @description Fire the action (default true). Enabling a disabled action re-arms it: it fires only for changes from then on */
+            enabled?: boolean;
+            /**
+             * Format: int64
+             * @description For held only: 10 s to 7 d
+             */
+            held_seconds?: number;
+            /** @description For webhook: the outbound hook's ID */
+            hook_id?: string;
+            /** @description Include the state's value in the delivery or alert text (default true) */
+            include_value?: boolean;
+            /** @description 1–48 characters of [a-z0-9_-], unique per state */
+            name: string;
+            /**
+             * @description For alert (default warning)
+             * @enum {string}
+             */
+            severity?: "info" | "warning" | "critical";
+            /**
+             * @description webhook: deliver to an outbound hook; alert: notify through the alert notifiers and history
+             * @enum {string}
+             */
+            target: "webhook" | "alert";
+            /**
+             * @description set: cleared to set; clear: set to cleared; change: every change of active or value; held: set with the same value for held_seconds
+             * @enum {string}
+             */
+            trigger: "set" | "clear" | "change" | "held";
+        };
+        StateActionsList: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/StateActionsList.json
+             */
+            readonly $schema?: string;
+            actions: components["schemas"]["Action"][];
+        };
         StateBody: {
             /**
              * Format: uri
@@ -4245,6 +4762,50 @@ export interface components {
             visibility?: "protected" | "public";
             /** @description Up to 4 sliding aggregates the expressions can read */
             windows?: components["schemas"]["Window"][];
+        };
+        StateHistory: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/StateHistory.json
+             */
+            readonly $schema?: string;
+            /** @description The state stores change events; when false there is no new history (older events may remain) */
+            change_events: boolean;
+            entries: components["schemas"]["StateHistoryEntry"][];
+            /** @description Pass as cursor for the next (older) page; absent on the last */
+            next?: string;
+            /** @description The explorer's scan budget ended the page early; next continues the scan */
+            partial: boolean;
+            subject: string;
+        };
+        StateHistoryEntry: {
+            active: boolean;
+            cause: string;
+            /** Format: date-time */
+            changed_at?: string;
+            /** Format: int64 */
+            revision: number;
+            /**
+             * Format: int64
+             * @description Sequence of the change event in EVENTS
+             */
+            seq: number;
+            /** Format: date-time */
+            since?: string;
+            /**
+             * Format: int64
+             * @description The event that caused the change (cause event)
+             */
+            source_seq?: number;
+            /**
+             * Format: date-time
+             * @description When the change event was stored
+             */
+            time: string;
+            value: unknown;
+            /** @description pulsed's signature verified; do not rely on an unverified entry */
+            verified: boolean;
         };
         StateKey: {
             /** @enum {string} */
@@ -4695,6 +5256,8 @@ export interface components {
             /** Format: date-time */
             last_used_at?: string;
             last_used_ip?: string;
+            /** @description The only MCP tools this token may list and call; absent means every tool */
+            mcp_tools?: string[];
             name: string;
             /** @description The token has no expiry and stays active until revoked */
             never_expires: boolean;
@@ -4724,6 +5287,18 @@ export interface components {
             name: string;
             /** @description No expiry; the token stays active until revoked. Exclusive with expires_in_days. Only narrow grants qualify (422 otherwise): publish grants on subjects starting with literal evt.<domain>.<entity>, with at least 4 tokens, no '>' and '*' only from the 4th token; and state grants on one state name or a pattern without '>' whose first token is literal and not pulse. */
             never_expires?: boolean;
+        };
+        ToolAccess: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/ToolAccess.json
+             */
+            readonly $schema?: string;
+            /** @description Every tool (the default). The grants still decide what each tool may read or publish. */
+            all: boolean;
+            /** @description With all false: the only tools the app may list and call */
+            tools?: string[];
         };
         "Update-client-grantsRequest": {
             /**
@@ -4822,6 +5397,33 @@ export interface components {
             roles: string[];
             /** Format: int64 */
             version: number;
+        };
+        ViewQuery: {
+            contains?: string;
+            /** @enum {string} */
+            dir?: "forward" | "backward";
+            /**
+             * Format: date-time
+             * @description Stream time (RFC 3339), inclusive
+             */
+            end_time?: string;
+            /** @description key=value filters */
+            header?: string[];
+            json_path?: string;
+            json_value?: string;
+            /** Format: int64 */
+            start_seq?: number;
+            /**
+             * Format: date-time
+             * @description Stream time (RFC 3339), inclusive
+             */
+            start_time?: string;
+            stream?: string;
+            /** @description Subject filters (wildcards allowed) */
+            subject?: string[];
+            /** Format: int64 */
+            to_seq?: number;
+            type?: string;
         };
         Window: {
             /** Format: int64 */
@@ -6417,6 +7019,60 @@ export interface operations {
             };
         };
     };
+    "export-events": {
+        parameters: {
+            query?: {
+                stream?: string;
+                /** @description Subject filter; repeat for several (wildcards allowed) */
+                subject?: string[];
+                /** @description backward = newest first */
+                dir?: "forward" | "backward";
+                /** @description forward: first sequence; backward: the newest sequence to read, inclusive */
+                start_seq?: number;
+                /** @description Stream time (RFC 3339), inclusive */
+                start_time?: string;
+                /** @description Stream time (RFC 3339), inclusive: nothing newer is read */
+                end_time?: string;
+                /** @description Last sequence to read, inclusive, in either direction */
+                to_seq?: number;
+                /** @description Exact ce-type, or (untyped) */
+                type?: string;
+                /** @description key=value, repeatable */
+                header?: string[];
+                contains?: string;
+                json_path?: string;
+                json_value?: string;
+                format?: "ndjson" | "csv";
+                /** @description Cap on exported events */
+                max?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The events */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-ndjson": unknown;
+                    "text/csv": unknown;
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "get-event": {
         parameters: {
             query?: never;
@@ -6437,6 +7093,132 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["EventDTO"];
                 };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-explorer-views": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExplorerView"][];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "create-explorer-view": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExplorerViewInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExplorerView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "update-explorer-view": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExplorerViewInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExplorerView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "delete-explorer-view": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Error */
             default: {
@@ -6828,6 +7610,74 @@ export interface operations {
             };
         };
     };
+    "list-replays": {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReplayJob"][];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "start-replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplayInput"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReplayJob"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "resume-outbound-hook": {
         parameters: {
             query?: never;
@@ -6877,6 +7727,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Delivery"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReplayJob"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "cancel-replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReplayJob"];
                 };
             };
             /** @description Error */
@@ -7335,6 +8247,39 @@ export interface operations {
             };
         };
     };
+    "set-mcp-app-tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToolAccess"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "revoke-mcp-connection": {
         parameters: {
             query?: never;
@@ -7450,6 +8395,39 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["MCPDecision"];
                 };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "set-mcp-token-tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToolAccess"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Error */
             default: {
@@ -8511,6 +9489,138 @@ export interface operations {
             };
         };
     };
+    "list-state-actions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StateActionsList"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "create-state-action": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StateActionBody"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Action"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "update-state-action": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                action: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StateActionBody"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Action"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "delete-state-action": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                action: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "backfill-state": {
         parameters: {
             query?: never;
@@ -8529,6 +9639,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminState"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-state-history": {
+        parameters: {
+            query?: {
+                /** @description Oldest stream time wanted (inclusive) */
+                start_time?: string;
+                /** @description Newest stream time wanted (inclusive) */
+                end_time?: string;
+                limit?: number;
+                /** @description From the previous page's next */
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StateHistory"];
                 };
             };
             /** @description Error */

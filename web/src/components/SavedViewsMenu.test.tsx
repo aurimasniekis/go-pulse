@@ -5,12 +5,13 @@ import type { SavedView } from '@/lib/savedViews'
 import { SavedViewsMenu } from './SavedViewsMenu'
 
 const views: SavedView[] = [{ id: 'a', name: 'Door events', query: { subject: ['evt.home.door.>'] } }]
+const noop = () => {}
 
 describe('SavedViewsMenu', () => {
   it('lists, applies and deletes views', async () => {
     const onApply = vi.fn()
     const onDelete = vi.fn()
-    renderWithTheme(<SavedViewsMenu views={views} onApply={onApply} onSave={() => {}} onDelete={onDelete} />)
+    renderWithTheme(<SavedViewsMenu views={views} onApply={onApply} onSave={noop} onDelete={onDelete} />)
     fireEvent.click(screen.getByRole('button', { name: 'Saved views' }))
     fireEvent.click(await screen.findByRole('menuitem', { name: /Door events/ }))
     expect(onApply).toHaveBeenCalledWith(views[0])
@@ -20,9 +21,23 @@ describe('SavedViewsMenu', () => {
     expect(onApply).toHaveBeenCalledTimes(1)
   })
 
+  it('renames a view without applying it', async () => {
+    const onApply = vi.fn()
+    const onRename = vi.fn()
+    renderWithTheme(<SavedViewsMenu views={views} onApply={onApply} onSave={noop} onRename={onRename} onDelete={noop} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Saved views' }))
+    fireEvent.click(await screen.findByLabelText('Rename view Door events'))
+    const input = await screen.findByLabelText('New name')
+    expect(input).toHaveValue('Door events')
+    fireEvent.change(input, { target: { value: '  Doors  ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Rename' }))
+    expect(onRename).toHaveBeenCalledWith(views[0], '  Doors  ')
+    expect(onApply).not.toHaveBeenCalled()
+  })
+
   it('saves the current filters under a name and ignores an empty name', async () => {
     const onSave = vi.fn()
-    renderWithTheme(<SavedViewsMenu views={[]} onApply={() => {}} onSave={onSave} onDelete={() => {}} />)
+    renderWithTheme(<SavedViewsMenu views={[]} onApply={noop} onSave={onSave} onDelete={noop} />)
     fireEvent.click(screen.getByRole('button', { name: 'Save view' }))
     const name = await screen.findByLabelText('View name')
     expect(screen.getByRole('button', { name: /^Save$/, hidden: true })).toBeDisabled()
@@ -32,8 +47,16 @@ describe('SavedViewsMenu', () => {
   })
 
   it('tells how views work when there are none', async () => {
-    renderWithTheme(<SavedViewsMenu views={[]} onApply={() => {}} onSave={() => {}} onDelete={() => {}} />)
+    renderWithTheme(<SavedViewsMenu views={[]} onApply={noop} onSave={noop} onDelete={noop} />)
     fireEvent.click(screen.getByRole('button', { name: 'Saved views' }))
-    expect(await screen.findByText(/stay in this browser/)).toBeInTheDocument()
+    expect(await screen.findByText(/belong to your account/)).toBeInTheDocument()
+  })
+
+  it('offers to import the views an earlier version kept in the browser', async () => {
+    const onImport = vi.fn()
+    renderWithTheme(<SavedViewsMenu views={[]} onApply={noop} onSave={noop} onDelete={noop} legacyCount={2} onImport={onImport} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Saved views' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Import 2 views from this browser/ }))
+    expect(onImport).toHaveBeenCalled()
   })
 })

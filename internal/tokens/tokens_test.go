@@ -268,3 +268,63 @@ func TestTokenStateNotifyGrants(t *testing.T) {
 		t.Errorf("subscribe on _sys.state.>: %v", err)
 	}
 }
+
+// The MCP tool allowlist: every tool by default (nil), a list once set, read back by Authenticate, Get and List.
+func TestMCPTools(t *testing.T) {
+	s := svc(t)
+	ctx := context.Background()
+	tok, secret, err := s.Create(ctx, CreateInput{Name: "agent", Grants: []natsauth.Grant{{Action: natsauth.ActSubscribe, Subject: "evt.>"}}}, audit.System)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Authenticate(ctx, secret, "192.0.2.1"); got.MCPTools != nil {
+		t.Fatalf("default: %v", got.MCPTools)
+	}
+	if err := s.SetMCPTools(ctx, tok.ID, []string{"read_events", "whoami"}, audit.System); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.Authenticate(ctx, secret, "192.0.2.1")
+	if strings.Join(got.MCPTools, ",") != "read_events,whoami" {
+		t.Fatalf("after set: %v", got.MCPTools)
+	}
+	if l, _ := s.List(ctx); len(l) != 1 || len(l[0].MCPTools) != 2 {
+		t.Fatalf("list: %+v", l)
+	}
+	if err := s.SetMCPTools(ctx, tok.ID, nil, audit.System); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ := s.Get(ctx, tok.ID); g.MCPTools != nil {
+		t.Fatalf("every tool again: %v", g.MCPTools)
+	}
+	if err := s.SetMCPTools(ctx, "nope", nil, audit.System); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown: %v", err)
+	}
+}
+
+// A stored value that is not a list fails closed: a JSON null (or garbage) in mcp_tools is no tools, never every tool.
+func TestMCPToolsCorruptStoredFailsClosed(t *testing.T) {
+	s := svc(t)
+	ctx := context.Background()
+	tok, secret, err := s.Create(ctx, CreateInput{Name: "agent", Grants: []natsauth.Grant{{Action: natsauth.ActSubscribe, Subject: "evt.>"}}}, audit.System)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{"null", "{}", "not json"} {
+		if err := s.db.Write(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, "UPDATE http_tokens SET mcp_tools = ? WHERE id = ?", raw, tok.ID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.Authenticate(ctx, secret, "192.0.2.1")
+		if err != nil {
+			t.Fatalf("%s: authenticate: %v", raw, err)
+		}
+		if got.MCPTools == nil || len(got.MCPTools) != 0 {
+			t.Fatalf("%s: want no tools, got %#v", raw, got.MCPTools)
+		}
+		if g, _ := s.Get(ctx, tok.ID); g.MCPTools == nil || len(g.MCPTools) != 0 {
+			t.Fatalf("%s: Get want no tools, got %#v", raw, g.MCPTools)
+		}
+	}
+}

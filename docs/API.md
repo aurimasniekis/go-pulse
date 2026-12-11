@@ -61,6 +61,9 @@ Administration: `/users`, `/users/{id}` (+ `/reset-link`, `/sessions`, `/identit
 | DELETE | `/streams/{name}/consumers/{consumer}` | Delete a consumer (`?confirm=`) |
 | GET | `/events` | Explorer page (see below) |
 | GET | `/events/{stream}/{seq}` | One event |
+| GET | `/events/export` | Export the Explorer's filtered events as NDJSON or CSV, capped and audited (ADR-0052) |
+| GET, POST | `/explorer/views` | Saved Explorer views of the signed-in user (ADR-0052) |
+| PUT, DELETE | `/explorer/views/{id}` | Rename or replace a view; delete it |
 | GET | `/tail` | Live tail (SSE) |
 | POST | `/events` | Publish one event as the operator (subject grammar enforced, audited) |
 | GET | `/overview` | KPIs, top domains/types/subjects, disk forecast, subject index stats |
@@ -90,10 +93,12 @@ Administration: `/users`, `/users/{id}` (+ `/reset-link`, `/sessions`, `/identit
 |---|---|---|
 | GET | `/mcp/apps` | Whether MCP and OAuth are on, the MCP URL, the scopes apps can ask for, and the registered apps with their active connections (`clients.read`) |
 | GET | `/mcp/requests?req=` | An app's pending authorization request for the consent page: app name and URI (self-asserted), redirect host, requested scopes, expiry, `can_approve` (any signed-in user; 404 when unknown or expired) |
-| POST | `/mcp/requests/approve` | `{req, grants}`: approve with grants within the requested scopes; returns `redirect_to` with the code (`clients.write` and recent authentication; 422 for grants beyond the scopes) |
+| POST | `/mcp/requests/approve` | `{req, grants, tools?}`: approve with grants within the requested scopes, and optionally set the app's tool allowlist (`{all: true}` or `{all: false, tools: [...]}`; absent keeps it); returns `redirect_to` with the code (`clients.write` and recent authentication; 422 for grants beyond the scopes or unknown tools) |
 | POST | `/mcp/requests/deny` | `{req}`: deny; returns `redirect_to` with `error=access_denied` |
 | POST | `/mcp/connections/{id}/revoke` | Disconnect one connection; its tokens stop at once (`clients.write`) |
-| DELETE | `/mcp/apps/{id}` | Delete an app and end all its connections (`clients.write`) |
+| DELETE | `/mcp/apps/{id}` | Delete an app and end all its connections; its tokens are kept as tombstones, refused without feeding the ban detector, until they would have expired (`clients.write`) |
+| PUT | `/mcp/apps/{id}/tools` | `{all}` or `{all: false, tools}`: the MCP tools the app may list and call, from its next call (`clients.write`; ADR-0055) |
+| PUT | `/mcp/tokens/{id}/tools` | The same for an HTTP token used as an MCP bearer token; the token API is unaffected (`clients.write`) |
 
 ### Explorer (`GET /events`)
 
@@ -228,8 +233,10 @@ after a refresh). Tools (ADR-0050), all run through the token API's checks: `who
 (`subscribe` grant on the subject); `publish_event` (`publish` grant, reserved subjects refused, 64 KiB); `list_states` and
 `read_state` (`state` grants, ungranted states read as not found; `verify` adds the signed latest change event);
 `list_streams` and `stream_stats` (`subscribe` grant on the stream); `list_alerts` and `alert_history` (`subscribe` grant on
-`_sys.alert.>`). Resources: `pulse://whoami`, `pulse://states`, `pulse://guide`. Each call is audited as `mcp.call` and limited to
-2/s (burst 60) per identity.
+`_sys.alert.>`). Resources: `pulse://whoami`, `pulse://states`, `pulse://guide`. Prompts (ADR-0055): `summarize_events`, `state_changes_today`,
+`explain_alert`. Each call, resource read and prompt get is audited as `mcp.call` and limited to 2/s (burst 60) per identity. An app or
+token limited to some tools (ADR-0055) sees only those in `tools/list` (and only the prompts and resources whose tools it may use) and
+gets a tool error, audited as denied, for any other. A deleted app's OAuth token gets 401 `invalid_token` without the ban feed.
 
 OAuth endpoints (only with `PULSE_MCP_OAUTH=true`):
 
@@ -269,7 +276,9 @@ on `Pulse-Event-Id`. Destinations that resolve to loopback, private, link-local,
 are refused unless allowlisted with `PULSE_OUTBOUND_ALLOW`.
 
 Admin endpoints: `/hooks/inbound` (CRUD, `rotate_secret`), `/hooks/outbound` (CRUD, `/pause`, `/resume`, `/test`,
-`/deliveries`), `/hooks/deliveries/{id}/retry`. Secrets are returned only when created or rotated.
+`/deliveries`), `/hooks/deliveries/{id}/retry`. Secrets are returned only when created or rotated. Replay jobs (ADR-0053, `webhooks.replay`,
+administrators only): `POST /hooks/outbound/{id}/replays` (202), `GET /hooks/outbound/{id}/replays`, `GET /hooks/replays/{job}`,
+`POST /hooks/replays/{job}/cancel`; replayed deliveries carry `Pulse-Replay: true` and `Pulse-Replay-Job`, and `replay_job` in the log.
 
 ## Edge
 

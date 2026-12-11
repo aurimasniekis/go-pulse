@@ -512,8 +512,18 @@ func oauthPending(t *testing.T, pub, clientID, redirect string) string {
 // oauthConnectWith runs authorize (asking for scope), approve (with the grants JSON) and the code exchange.
 func (h *harness) oauthConnectWith(t *testing.T, pub, adminBase, clientID, redirect, scope, grants string) string {
 	t.Helper()
+	return h.oauthConnectWithTools(t, pub, adminBase, clientID, redirect, scope, grants, "")
+}
+
+// oauthConnectWithTools is oauthConnectWith with a tool allowlist (JSON) on the approval; "" sends none.
+func (h *harness) oauthConnectWithTools(t *testing.T, pub, adminBase, clientID, redirect, scope, grants, tools string) string {
+	t.Helper()
 	handle, verifier := oauthAuthorize(t, pub, clientID, redirect, scope)
-	r, body := do(t, http.MethodPost, adminBase+"/mcp/requests/approve", `{"req":"`+handle+`","grants":`+grants+`}`, nil)
+	extra := ""
+	if tools != "" {
+		extra = `,"tools":` + tools
+	}
+	r, body := do(t, http.MethodPost, adminBase+"/mcp/requests/approve", `{"req":"`+handle+`","grants":`+grants+extra+`}`, nil)
 	if r.StatusCode != http.StatusOK {
 		t.Fatalf("approve: %d %s", r.StatusCode, body)
 	}

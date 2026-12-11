@@ -41,15 +41,22 @@ var opRules = map[string]opRule{
 	"list-state-keys":  rule(rbac.StatesRead),
 	// states: creating or changing a public state needs recent authentication too, which depends on the definition and is
 	// checked in the handler (statesadmin.go)
-	"list-states":          rule(rbac.StatesRead),
-	"get-states-engine":    rule(rbac.StatesRead),
-	"get-state":            rule(rbac.StatesRead),
-	"test-state":           rule(rbac.StatesRead),
-	"create-state":         rule(rbac.StatesWrite),
-	"update-state":         rule(rbac.StatesWrite),
-	"delete-state":         rule(rbac.StatesWrite),
-	"reset-state":          rule(rbac.StatesWrite),
-	"backfill-state":       rule(rbac.StatesWrite),
+	"list-states":       rule(rbac.StatesRead),
+	"get-states-engine": rule(rbac.StatesRead),
+	"get-state":         rule(rbac.StatesRead),
+	"test-state":        rule(rbac.StatesRead),
+	"create-state":      rule(rbac.StatesWrite),
+	"update-state":      rule(rbac.StatesWrite),
+	"delete-state":      rule(rbac.StatesWrite),
+	"reset-state":       rule(rbac.StatesWrite),
+	"backfill-state":    rule(rbac.StatesWrite),
+	// state actions also need the target's write permission (webhooks.write, alerts.write), checked in the handler;
+	// the history reads EVENTS and also needs events.read
+	"list-state-actions":   rule(rbac.StatesRead),
+	"create-state-action":  rule(rbac.StatesWrite),
+	"update-state-action":  rule(rbac.StatesWrite),
+	"delete-state-action":  rule(rbac.StatesWrite),
+	"get-state-history":    rule(rbac.StatesRead),
 	"list-buckets":         rule(rbac.DashboardRead),
 	"list-kv-keys":         rule(rbac.DashboardRead),
 	"get-kv-entry":         rule(rbac.EventsRead),
@@ -76,6 +83,8 @@ var opRules = map[string]opRule{
 	"deny-mcp-request":      rule(rbac.Session),
 	"revoke-mcp-connection": rule(rbac.ClientsWrite),
 	"delete-mcp-app":        rule(rbac.ClientsWrite),
+	"set-mcp-app-tools":     rule(rbac.ClientsWrite),
+	"set-mcp-token-tools":   rule(rbac.ClientsWrite),
 
 	// clients and HTTP tokens (credentials are shown once: recent authentication)
 	"list-clients":         rule(rbac.ClientsRead),
@@ -108,6 +117,18 @@ var opRules = map[string]opRule{
 	"test-outbound-hook":   rule(rbac.WebhooksWrite),
 	"list-deliveries":      rule(rbac.WebhooksRead),
 	"retry-delivery":       rule(rbac.WebhooksWrite),
+	// replays re-send stored events to a hook's URL: administrators only; reading a job needs only webhooks.read
+	"start-replay":  rule(rbac.WebhooksReplay),
+	"cancel-replay": rule(rbac.WebhooksReplay),
+	"list-replays":  rule(rbac.WebhooksRead),
+	"get-replay":    rule(rbac.WebhooksRead),
+
+	// explorer: saved views (own, per user) and the export (audited)
+	"list-explorer-views":  rule(rbac.EventsRead),
+	"create-explorer-view": rule(rbac.EventsRead),
+	"update-explorer-view": rule(rbac.EventsRead),
+	"delete-explorer-view": rule(rbac.EventsRead),
+	"export-events":        rule(rbac.EventsRead),
 
 	// security, alerts, audit
 	"get-security":       rule(rbac.SecurityRead),
