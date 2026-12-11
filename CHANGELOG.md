@@ -140,6 +140,7 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 - `pulsed banagent` no longer logs a WARN when pulsed is still starting: failed polls of the ban feed before the first
   success (for up to 30 seconds) log at INFO. A feed that is lost after it has worked, or that stays down past that,
   still warns.
+- MCP: an allowlist that names no tools is now reported as `[]` by the admin API (apps, pending requests, tokens, and `mcp_tools` of an HTTP token) instead of being left out, which read as "every tool". The access check already allowed no tools; only the report was wrong.
 - MCP consent: approving a consent page no longer puts back a tool list that an operator narrowed after the page was opened;
   the page sends its tools only when the operator changed them there. A stored tool list that is corrupt (a JSON `null`)
   now allows no tools instead of every tool.

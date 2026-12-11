@@ -61,7 +61,7 @@ type Token struct {
 	RevokedAt    time.Time `json:"revoked_at,omitzero"`
 	Status       string    `json:"status" enum:"active,revoked,expired"`
 	// MCPTools is the token's MCP tool allowlist (ADR-0055); nil is every tool.
-	MCPTools []string `json:"mcp_tools,omitempty" doc:"The only MCP tools this token may list and call; absent means every tool"`
+	MCPTools []string `json:"mcp_tools,omitzero" doc:"The only MCP tools this token may list and call; absent means every tool, an empty list no tool"`
 }
 
 // Service manages tokens.

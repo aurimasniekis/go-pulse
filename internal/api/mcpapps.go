@@ -33,7 +33,7 @@ type MCPToken struct {
 	ID         string    `json:"id"`
 	Name       string    `json:"name"`
 	Prefix     string    `json:"prefix"`
-	Tools      []string  `json:"tools,omitempty" doc:"The only MCP tools the token may list and call; absent means every tool"`
+	Tools      []string  `json:"tools,omitzero" doc:"The only MCP tools the token may list and call; absent means every tool, an empty list no tool"`
 	LastUsedAt time.Time `json:"last_used_at,omitzero"`
 }
 
