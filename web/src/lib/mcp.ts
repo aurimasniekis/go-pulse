@@ -68,6 +68,11 @@ export function normalizeToolAccess(a: ToolAccess): ToolAccess {
   return a.all ? { all: true } : { all: false, tools: [...new Set(a.tools ?? [])].sort() }
 }
 
+/** Whether an allowlist differs from the stored one it was opened with (absent means every tool). */
+export function toolAccessChanged(stored: string[] | null | undefined, a: ToolAccess): boolean {
+  return JSON.stringify(normalizeToolAccess(toolAccessOf(stored))) !== JSON.stringify(normalizeToolAccess(a))
+}
+
 /** Why the allowlist cannot be saved yet, or null. */
 export function toolAccessProblem(a: ToolAccess): string | null {
   return !a.all && (a.tools ?? []).length === 0 ? 'Choose at least one tool, or allow every tool.' : null

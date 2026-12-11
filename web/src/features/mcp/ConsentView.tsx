@@ -5,7 +5,7 @@ import type { Grant } from '@/api/client'
 import { GrantsEditor } from '@/components/GrantsEditor'
 import { KeyValueList } from '@/components/KeyValueList'
 import { formatTime } from '@/lib/format'
-import { allowedActions, consentProblem, grantsToApprove, initialGrants, normalizeToolAccess, toolAccessOf, toolAccessProblem, type MCPRequest, type ToolAccess } from '@/lib/mcp'
+import { allowedActions, consentProblem, grantsToApprove, initialGrants, normalizeToolAccess, toolAccessChanged, toolAccessOf, toolAccessProblem, type MCPRequest, type ToolAccess } from '@/lib/mcp'
 import { ToolsPicker } from './ToolsPicker'
 
 /**
@@ -21,7 +21,8 @@ export function ConsentView({
 }: {
   request: MCPRequest
   busy?: 'approve' | 'deny' | null
-  onApprove: (grants: Grant[], tools: ToolAccess) => void
+  /** tools is sent only when the operator changed it on this page; absent keeps the app's stored list. */
+  onApprove: (grants: Grant[], tools?: ToolAccess) => void
   onDeny: () => void
 }) {
   const [grants, setGrants] = useState<Grant[]>(() => initialGrants(request.scopes))
@@ -99,7 +100,7 @@ export function ConsentView({
         <Button variant="default" onClick={onDeny} loading={busy === 'deny'} disabled={busy === 'approve'}>
           Deny
         </Button>
-        <Button onClick={() => onApprove(grantsToApprove(grants), normalizeToolAccess(tools))} loading={busy === 'approve'} disabled={!request.can_approve || problem !== null || busy === 'deny'}>
+        <Button onClick={() => onApprove(grantsToApprove(grants), toolAccessChanged(request.tools, tools) ? normalizeToolAccess(tools) : undefined)} loading={busy === 'approve'} disabled={!request.can_approve || problem !== null || busy === 'deny'}>
           Approve
         </Button>
       </Group>
