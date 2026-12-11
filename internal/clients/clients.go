@@ -558,7 +558,8 @@ func (s *Service) Sync(ctx context.Context, force bool) (bool, error) {
 }
 
 // sync is Sync. shrinking skips the size guard for updates that remove a client (revocation): they never grow the
-// JWT, so the guard must not keep them from taking effect.
+// JWT, so the guard must not keep them from taking effect. Independently of that flag, an update no larger than the
+// server's current copy is never refused by the guard.
 func (s *Service) sync(ctx context.Context, force, shrinking bool) (bool, error) {
 	if s.sys == nil {
 		return false, errors.New("clients: no system connection")
@@ -570,16 +571,16 @@ func (s *Service) sync(ctx context.Context, force, shrinking bool) (bool, error)
 		return false, err
 	}
 	limit := s.limitLocked()
-	if !force {
-		cur, err := s.sys.ClaimsLookup(ctx, s.ks.Pub(s.ks.AppAccount))
-		if err != nil {
-			return false, err
-		}
-		if cur != "" && natsauth.AccountEquivalent(cur, desired) {
-			return false, nil
-		}
+	cur, err := s.sys.ClaimsLookup(ctx, s.ks.Pub(s.ks.AppAccount))
+	if err != nil {
+		return false, err
 	}
-	if !shrinking && len(desired) > limit {
+	if !force && cur != "" && natsauth.AccountEquivalent(cur, desired) {
+		return false, nil
+	}
+	// The size guard only refuses growth: an update that is not larger than the copy the server already holds
+	// always applies, so an account that is over the limit (for example after the limit was lowered) can still shrink.
+	if !shrinking && len(desired) > limit && (cur == "" || len(desired) > len(cur)) {
 		return false, fmt.Errorf("%w: %d bytes, limit %d", ErrAccountTooLarge, len(desired), limit)
 	}
 	if err := s.sys.ClaimsUpdate(ctx, desired); err != nil {

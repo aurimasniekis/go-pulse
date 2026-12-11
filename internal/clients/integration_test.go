@@ -3,6 +3,7 @@ package clients
 import (
 	"context"
 	"crypto/tls"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -296,6 +297,52 @@ func TestAccountJWTSizeGuard(t *testing.T) {
 	// The sync loop does not get stuck on the over-limit state once the server holds the account.
 	if _, err := f.svc.Sync(ctx, false); err != nil {
 		t.Fatalf("sync after revoke: %v", err)
+	}
+}
+
+// An account that is over the size limit can still shrink: when the server copy differs from the database (a
+// revocation whose push did not happen) the sync loop applies it instead of failing on the guard forever.
+func TestSyncAppliesShrinkOverLimit(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	grants := []natsauth.Grant{{Action: natsauth.ActReply, Subject: "svc.shrink.>"}, {Action: natsauth.ActRequest, Subject: "svc.shrink.>"}}
+	a, credsA, err := f.svc.Create(ctx, CreateInput{Name: "shrink-a", Grants: grants}, admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.svc.Create(ctx, CreateInput{Name: "shrink-b", Grants: grants}, admin); err != nil {
+		t.Fatal(err)
+	}
+	nc, err := f.env.ConnectCreds(credsA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nc.Close()
+
+	// Record the revocation in the database only, as if the push after it had failed.
+	now := time.Now()
+	if err := f.db.Write(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE clients SET status = 'revoked', revoked_at = ?, updated_at = ?, version = version + 1 WHERE id = ?`,
+			store.Ms(now), store.Ms(now), a.ID); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO client_revocations(user_key, client_id, revoked_at, jwt_expires_at) VALUES (?, ?, ?, ?)`,
+			a.UserKey, a.ID, store.Ms(now), store.Ms(a.ExpiresAt))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// The server still holds the old copy and the database copy is over the limit.
+	f.svc.SetMaxAccountJWT(1)
+	if _, err := f.env.ConnectCreds(credsA); err != nil {
+		t.Fatalf("creds before sync: %v", err)
+	}
+	pushed, err := f.svc.Sync(ctx, false)
+	if err != nil || !pushed {
+		t.Fatalf("sync over the limit: pushed=%v err=%v", pushed, err)
+	}
+	if _, err := f.env.ConnectCreds(credsA); !natstest.IsAuthErr(err) {
+		t.Fatalf("revoked creds after sync: %v", err)
 	}
 }
 
