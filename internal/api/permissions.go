@@ -110,6 +110,18 @@ var opRules = map[string]opRule{
 	"test-outbound-hook":   rule(rbac.WebhooksWrite),
 	"list-deliveries":      rule(rbac.WebhooksRead),
 	"retry-delivery":       rule(rbac.WebhooksWrite),
+	// replays re-send stored events to a hook's URL: administrators only; reading a job needs only webhooks.read
+	"start-replay":  rule(rbac.WebhooksReplay),
+	"cancel-replay": rule(rbac.WebhooksReplay),
+	"list-replays":  rule(rbac.WebhooksRead),
+	"get-replay":    rule(rbac.WebhooksRead),
+
+	// explorer: saved views (own, per user) and the export (audited)
+	"list-explorer-views":  rule(rbac.EventsRead),
+	"create-explorer-view": rule(rbac.EventsRead),
+	"update-explorer-view": rule(rbac.EventsRead),
+	"delete-explorer-view": rule(rbac.EventsRead),
+	"export-events":        rule(rbac.EventsRead),
 
 	// security, alerts, audit
 	"get-security":       rule(rbac.SecurityRead),

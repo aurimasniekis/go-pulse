@@ -7,6 +7,19 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ### Added
 
+- Explorer saved views are kept in pulsed, per user (`/explorer/views`: list, save, rename, replace, delete; at most 50
+  per user), so they follow you across browsers; views kept in the browser by earlier versions can be imported once. See
+  ADR-0052.
+- Explorer export streams from the server (`GET /events/export`, NDJSON or CSV) for the applied filters instead of the loaded rows,
+  within the Explorer's read budgets and hard caps (10,000 events by default, at most 50,000; 1,000,000 scanned messages, 64 MiB,
+  60 s). A stopped export ends with a marker line and the dashboard says why and where to continue. CSV cells that could run as
+  spreadsheet formulas are quoted. A client that stops reading is dropped by a per-write deadline and frees its export slot. Every export is audited
+  (`events.export`).
+- Replay stored events to an outbound webhook (`POST /hooks/outbound/{id}/replays`; Webhooks page and Explorer, administrators
+  only through the new `webhooks.replay` permission): filters and time range, oldest first, through the normal delivery path
+  (signature, SSRF guard, delivery log), marked with `Pulse-Replay` headers and a `replay_job` in the log, capped (10,000
+  events), rate limited (50 a second), cancellable, with visible progress and audit entries. See ADR-0053.
+
 - MCP server (`PULSE_MCP`, off by default): AI apps read events and states over the Model Context Protocol at
   `/api/v1/mcp` on the public listener, with the same grant checks as the HTTP API. HTTP tokens work as bearer tokens;
   with `PULSE_MCP_OAUTH`, remote apps such as Claude and ChatGPT connect with OAuth 2.1 (metadata, dynamic registration,

@@ -40,6 +40,8 @@ import (
 var (
 	ErrNotFound = errors.New("outbound hook not found")
 	ErrInvalid  = errors.New("invalid outbound hook")
+	// ErrConflict is a request that the hook's or job's current state refuses (a second replay, a paused hook).
+	ErrConflict = errors.New("outbound hook conflict")
 )
 
 // DefaultBackoff holds the delays between attempts: 12 attempts, waiting 1 s … 1 h between them (PL-HOOK-006).
@@ -83,6 +85,7 @@ type Delivery struct {
 	Error           string    `json:"error,omitempty"`
 	LatencyMs       int64     `json:"latency_ms"`
 	ResponseExcerpt string    `json:"response_excerpt,omitempty"`
+	Replay          string    `json:"replay_job,omitempty" doc:"Set when a replay job made the delivery: the job's ID"`
 }
 
 // Options configure the service.
@@ -111,6 +114,8 @@ type Service struct {
 
 	mu      sync.Mutex
 	runners map[string]*runner
+	replays map[string]*replayRun // running replay jobs by job ID
+	replayQ *query.Engine
 	ctx     context.Context
 	wg      sync.WaitGroup
 }
@@ -128,7 +133,8 @@ func New(db *store.DB, js jetstream.JetStream, master []byte, o Options) (*Servi
 		o.Log = slog.Default()
 	}
 	return &Service{db: db, js: js, master: master, guard: g, client: g.Client(deliveryTimeout), backoff: o.Backoff,
-		ua: "pulse-webhooks/" + o.Version, log: o.Log.With("component", "outbound"), now: store.Now, runners: map[string]*runner{}, keys: o.StateKeys}, nil
+		ua: "pulse-webhooks/" + o.Version, log: o.Log.With("component", "outbound"), now: store.Now, runners: map[string]*runner{}, keys: o.StateKeys,
+		replays: map[string]*replayRun{}, replayQ: query.New(js, 2, query.DefaultBudget)}, nil
 }
 
 // MaxAttempts is the number of delivery attempts before a dead letter (one more than the delays between them).
@@ -287,6 +293,7 @@ func (s *Service) SetPaused(ctx context.Context, id string, paused bool, actor a
 // Delete stops delivery and removes the hook, its consumer and its delivery log.
 func (s *Service) Delete(ctx context.Context, id string, actor audit.Actor) error {
 	s.stop(id)
+	s.stopReplays(id)
 	err := s.db.Write(ctx, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, "DELETE FROM hooks_out WHERE id = ?", id)
 		if err != nil {
@@ -296,6 +303,9 @@ func (s *Service) Delete(ctx context.Context, id string, actor audit.Actor) erro
 			return ErrNotFound
 		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM deliveries WHERE hook_id = ?", id); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM replay_jobs WHERE hook_id = ?", id); err != nil {
 			return err
 		}
 		return audit.Insert(ctx, tx, actor, "hook_out.delete", id, audit.OK, nil)
@@ -394,7 +404,7 @@ func (s *Service) Deliveries(ctx context.Context, hookID string, beforeID int64,
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	q := `SELECT id, hook_id, ts, seq, subject, event_id, attempt, outcome, status_code, error, latency_ms, response_excerpt
+	q := `SELECT id, hook_id, ts, seq, subject, event_id, attempt, outcome, status_code, error, latency_ms, response_excerpt, replay_id
 		FROM deliveries WHERE hook_id = ?`
 	args := []any{hookID}
 	if beforeID > 0 {
@@ -413,7 +423,7 @@ func (s *Service) Deliveries(ctx context.Context, hookID string, beforeID int64,
 		var d Delivery
 		var ts int64
 		if err := rows.Scan(&d.ID, &d.HookID, &ts, &d.Seq, &d.Subject, &d.EventID, &d.Attempt, &d.Outcome, &d.StatusCode, &d.Error,
-			&d.LatencyMs, &d.ResponseExcerpt); err != nil {
+			&d.LatencyMs, &d.ResponseExcerpt, &d.Replay); err != nil {
 			return nil, err
 		}
 		d.Time = store.FromMs(ts)
@@ -436,9 +446,9 @@ func (s *Service) record(ctx context.Context, d Delivery) {
 		d.ResponseExcerpt = d.ResponseExcerpt[:excerptLimit]
 	}
 	if err := s.db.Write(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `INSERT INTO deliveries(hook_id, ts, seq, subject, event_id, attempt, outcome, status_code, error, latency_ms, response_excerpt)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, d.HookID, store.Ms(s.now()), d.Seq, d.Subject, d.EventID, d.Attempt, d.Outcome, d.StatusCode,
-			d.Error, d.LatencyMs, d.ResponseExcerpt)
+		_, err := tx.ExecContext(ctx, `INSERT INTO deliveries(hook_id, ts, seq, subject, event_id, attempt, outcome, status_code, error, latency_ms, response_excerpt, replay_id)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, d.HookID, store.Ms(s.now()), d.Seq, d.Subject, d.EventID, d.Attempt, d.Outcome, d.StatusCode,
+			d.Error, d.LatencyMs, d.ResponseExcerpt, d.Replay)
 		return err
 	}); err != nil {
 		s.log.Warn("record delivery", "hook", d.HookID, "err", err)
@@ -454,9 +464,10 @@ func Sign(secret, body []byte, t time.Time) string {
 	return "t=" + ts + ",v1=" + hex.EncodeToString(m.Sum(nil))
 }
 
-// attempt performs one HTTP delivery and returns the delivery record (Outcome unset).
-func (s *Service) attempt(ctx context.Context, r *row, e envelope.Event, attempt int) Delivery {
-	d := Delivery{HookID: r.ID, Seq: e.Sequence, Subject: e.Subject, EventID: e.ID, Attempt: attempt}
+// attempt performs one HTTP delivery and returns the delivery record (Outcome unset). A non-empty replayID marks it as
+// made by that replay job: the request carries Pulse-Replay headers and the log row the job ID.
+func (s *Service) attempt(ctx context.Context, r *row, e envelope.Event, attempt int, replayID string) Delivery {
+	d := Delivery{HookID: r.ID, Seq: e.Sequence, Subject: e.Subject, EventID: e.ID, Attempt: attempt, Replay: replayID}
 	ct := e.ContentType
 	if ct == "" {
 		ct = envelope.ContentBinary
@@ -477,6 +488,10 @@ func (s *Service) attempt(ctx context.Context, r *row, e envelope.Event, attempt
 	req.Header.Set("Pulse-Subject", e.Subject)
 	req.Header.Set("Pulse-Stream-Seq", strconv.FormatUint(e.Sequence, 10))
 	req.Header.Set("Pulse-Delivery-Attempt", strconv.Itoa(attempt))
+	if replayID != "" {
+		req.Header.Set("Pulse-Replay", "true")
+		req.Header.Set("Pulse-Replay-Job", replayID)
+	}
 	for k, v := range map[string]string{"Pulse-Event-Id": e.ID, "Pulse-Event-Type": e.Type, "Pulse-Event-Source": e.Source} {
 		if v != "" {
 			req.Header.Set(k, v)
@@ -549,7 +564,7 @@ func (s *Service) Retry(ctx context.Context, deliveryID int64, actor audit.Actor
 	}
 	e := envelope.Decode(subject, m.Header, m.Data)
 	e.Sequence, e.Stream = seq, stream
-	d := s.attempt(ctx, r, e, 1)
+	d := s.attempt(ctx, r, e, 1, "")
 	d.Outcome = "manual"
 	s.record(ctx, d)
 	_ = audit.Write(ctx, s.db, actor, "hook_out.retry", hookID, audit.OK, map[string]any{"seq": seq, "status": d.StatusCode})
@@ -565,7 +580,7 @@ func (s *Service) Test(ctx context.Context, id string, actor audit.Actor) (*Deli
 	body, _ := json.Marshal(map[string]any{"test": true, "hook": r.Name, "time": s.now()})
 	e := envelope.Event{Subject: "evt.pulse.webhook.test", ID: envelope.NewID(), Type: "pulse.webhook.test.v1", Source: "pulsed",
 		Time: s.now(), ContentType: envelope.ContentJSON, Data: body}
-	d := s.attempt(ctx, r, e, 1)
+	d := s.attempt(ctx, r, e, 1, "")
 	d.Outcome = "test"
 	s.record(ctx, d)
 	_ = audit.Write(ctx, s.db, actor, "hook_out.test", id, audit.OK, map[string]any{"status": d.StatusCode})

@@ -736,6 +736,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/events/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export events as NDJSON or CSV
+         * @description Streams the events the Explorer filters select, oldest or newest first as asked, within the Explorer's scan budgets. Never unbounded: it stops at max events (at most 50000), 1000000 scanned messages, 64 MiB or 60 s, and a stopped export ends with a marker, a final `{"_pulse_export":{"truncated":true,...}}` line (NDJSON) or `# truncated: ...` line (CSV), naming the reason and the last sequence exported, so a complete export has none. CSV cells that could run as spreadsheet formulas are prefixed with a quote. Audited (events.export).
+         */
+        get: operations["export-events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/events/{stream}/{seq}": {
         parameters: {
             query?: never;
@@ -748,6 +768,48 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/explorer/views": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List your saved Explorer views */
+        get: operations["list-explorer-views"];
+        put?: never;
+        /**
+         * Save the current Explorer filters under a name
+         * @description Views belong to the signed-in user; names are unique per user (case-insensitive); at most 50 per user.
+         */
+        post: operations["create-explorer-view"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/explorer/views/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Rename a view or replace its filters
+         * @description Fields left out keep their value.
+         */
+        put: operations["update-explorer-view"];
+        post?: never;
+        /** Delete a saved view */
+        delete: operations["delete-explorer-view"];
         options?: never;
         head?: never;
         patch?: never;
@@ -880,6 +942,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/hooks/outbound/{id}/replays": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Replay jobs of a hook */
+        get: operations["list-replays"];
+        put?: never;
+        /**
+         * Replay stored events to a hook
+         * @description Starts a job that re-sends stored EVENTS matching the filter to the hook, oldest first, through the normal delivery path (signature, SSRF guard, delivery log) with Pulse-Replay headers. Capped (max_events), rate limited (rate), one job per hook. Administrators only; audited.
+         */
+        post: operations["start-replay"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/hooks/outbound/{id}/resume": {
         parameters: {
             query?: never;
@@ -908,6 +991,43 @@ export interface paths {
         put?: never;
         /** Send a test event */
         post: operations["test-outbound-hook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hooks/replays/{job}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Replay job progress */
+        get: operations["get-replay"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hooks/replays/{job}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a running replay
+         * @description Events already sent stay sent.
+         */
+        post: operations["cancel-replay"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2938,6 +3058,8 @@ export interface components {
             latency_ms: number;
             /** @enum {string} */
             outcome: "delivered" | "retry" | "dead" | "manual" | "test";
+            /** @description Set when a replay job made the delivery: the job's ID */
+            replay_job?: string;
             response_excerpt?: string;
             /** Format: int64 */
             seq: number;
@@ -3121,6 +3243,34 @@ export interface components {
              * @description The last sequence the scan covered, in scan direction (highest going forward, lowest newest first); 0 when nothing was scanned. On a partial page it shows how far the scan got
              */
             scanned_seq: number;
+        };
+        ExplorerView: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/ExplorerView.json
+             */
+            readonly $schema?: string;
+            /** Format: date-time */
+            created_at: string;
+            id: string;
+            name: string;
+            /** @description A relative range such as 24h: opening the view recomputes the start instead of reusing the saved instant */
+            preset?: string;
+            query: components["schemas"]["ViewQuery"];
+            /** Format: date-time */
+            updated_at: string;
+        };
+        ExplorerViewInput: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/ExplorerViewInput.json
+             */
+            readonly $schema?: string;
+            name?: string;
+            preset?: string;
+            query?: components["schemas"]["ViewQuery"];
         };
         Failure: {
             detail?: string;
@@ -3960,6 +4110,104 @@ export interface components {
              */
             readonly $schema?: string;
             network: string;
+        };
+        ReplayFilter: {
+            contains?: string;
+            /**
+             * Format: date-time
+             * @description Stream time, inclusive
+             */
+            end_time?: string;
+            headers?: {
+                [key: string]: string;
+            };
+            json_path?: string;
+            json_value?: string;
+            /**
+             * Format: int64
+             * @description First sequence to read (not with start_time)
+             */
+            start_seq?: number;
+            /**
+             * Format: date-time
+             * @description Stream time, inclusive
+             */
+            start_time?: string;
+            /** @description Subject filters (wildcards allowed); empty means the hook's own filter */
+            subjects?: string[];
+            /**
+             * Format: int64
+             * @description Last sequence to read, inclusive
+             */
+            to_seq?: number;
+            /** @description Exact ce-type, or (untyped) */
+            type?: string;
+        };
+        ReplayInput: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/ReplayInput.json
+             */
+            readonly $schema?: string;
+            filter?: components["schemas"]["ReplayFilter"];
+            /**
+             * Format: int64
+             * @description Cap on events sent; default 1000, at most 10000
+             */
+            max_events?: number;
+            /**
+             * Format: int64
+             * @description Events per second; default 10, at most 50
+             */
+            rate?: number;
+        };
+        ReplayJob: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/ReplayJob.json
+             */
+            readonly $schema?: string;
+            /** Format: date-time */
+            created_at: string;
+            created_by: string;
+            error?: string;
+            /**
+             * Format: int64
+             * @description Events no attempt delivered
+             */
+            failed: number;
+            filter: components["schemas"]["ReplayFilter"];
+            /** Format: date-time */
+            finished_at?: string;
+            hook_id: string;
+            id: string;
+            /** Format: int64 */
+            max_events: number;
+            /** Format: int64 */
+            rate: number;
+            /** @description Why the job ended before reading everything: max_events, scanned, time, canceled, hook_paused */
+            reason?: string;
+            /**
+             * Format: int64
+             * @description Stored messages read
+             */
+            scanned: number;
+            /**
+             * Format: int64
+             * @description Events the hook accepted (2xx)
+             */
+            sent: number;
+            /**
+             * Format: int64
+             * @description Matches the hook does not take: outside its own filter, undecodable, or a state change that failed verification
+             */
+            skipped: number;
+            /** @enum {string} */
+            state: "running" | "completed" | "canceled" | "failed";
+            /** Format: date-time */
+            updated_at: string;
         };
         "Reset-passwordRequest": {
             /**
@@ -4912,6 +5160,33 @@ export interface components {
             roles: string[];
             /** Format: int64 */
             version: number;
+        };
+        ViewQuery: {
+            contains?: string;
+            /** @enum {string} */
+            dir?: "forward" | "backward";
+            /**
+             * Format: date-time
+             * @description Stream time (RFC 3339), inclusive
+             */
+            end_time?: string;
+            /** @description key=value filters */
+            header?: string[];
+            json_path?: string;
+            json_value?: string;
+            /** Format: int64 */
+            start_seq?: number;
+            /**
+             * Format: date-time
+             * @description Stream time (RFC 3339), inclusive
+             */
+            start_time?: string;
+            stream?: string;
+            /** @description Subject filters (wildcards allowed) */
+            subject?: string[];
+            /** Format: int64 */
+            to_seq?: number;
+            type?: string;
         };
         Window: {
             /** Format: int64 */
@@ -6507,6 +6782,60 @@ export interface operations {
             };
         };
     };
+    "export-events": {
+        parameters: {
+            query?: {
+                stream?: string;
+                /** @description Subject filter; repeat for several (wildcards allowed) */
+                subject?: string[];
+                /** @description backward = newest first */
+                dir?: "forward" | "backward";
+                /** @description forward: first sequence; backward: the newest sequence to read, inclusive */
+                start_seq?: number;
+                /** @description Stream time (RFC 3339), inclusive */
+                start_time?: string;
+                /** @description Stream time (RFC 3339), inclusive: nothing newer is read */
+                end_time?: string;
+                /** @description Last sequence to read, inclusive, in either direction */
+                to_seq?: number;
+                /** @description Exact ce-type, or (untyped) */
+                type?: string;
+                /** @description key=value, repeatable */
+                header?: string[];
+                contains?: string;
+                json_path?: string;
+                json_value?: string;
+                format?: "ndjson" | "csv";
+                /** @description Cap on exported events */
+                max?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The events */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-ndjson": unknown;
+                    "text/csv": unknown;
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "get-event": {
         parameters: {
             query?: never;
@@ -6527,6 +6856,132 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["EventDTO"];
                 };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-explorer-views": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExplorerView"][];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "create-explorer-view": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExplorerViewInput"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExplorerView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "update-explorer-view": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExplorerViewInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExplorerView"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "delete-explorer-view": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Error */
             default: {
@@ -6918,6 +7373,74 @@ export interface operations {
             };
         };
     };
+    "list-replays": {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReplayJob"][];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "start-replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplayInput"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReplayJob"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "resume-outbound-hook": {
         parameters: {
             query?: never;
@@ -6967,6 +7490,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Delivery"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "get-replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReplayJob"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "cancel-replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReplayJob"];
                 };
             };
             /** @description Error */
