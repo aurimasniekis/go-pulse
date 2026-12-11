@@ -9,7 +9,6 @@ import (
 	"io"
 	"strconv"
 	"strings"
-	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -205,19 +204,21 @@ func oneLine(e pulse.Event) string {
 }
 
 // With --until the subscription ends on a server signal, never on a quiet period: once the local clock is past the
-// bound, it stops when the last delivered event had nothing pending or, when nothing arrives, when the consumer's
-// info says nothing is pending and everything it delivered has been handled. untilPoll is how often that is checked;
-// untilBackstop is how long past the bound (or the last event) the run may make no progress before it fails, so a
-// wedged connection cannot hang it forever. The backstop is far above the 10 s state-key fetch and reconnects.
+// bound, it stops when an event received after the bound had nothing pending or, otherwise, when the subscription
+// reports that every matching event the server has is delivered and handled (or dropped by verification). untilPoll is
+// how often that is checked; untilBackstop is how long past the bound (or the last event) the run may make no progress
+// before it fails, so a wedged connection cannot hang it forever. The backstop is far above the 10 s state-key fetch
+// and reconnects. untilPending is the check itself, a variable only so tests can make it never succeed.
 var (
 	untilPoll     = 500 * time.Millisecond
 	untilBackstop = 2 * time.Minute
+	untilPending  = func(ctx context.Context, s *pulse.Subscription) (uint64, error) { return s.Pending(ctx) }
 )
 
-// untilDrained reports whether a subscription past its --until bound has delivered everything: the server has nothing
-// pending and the last stream sequence it delivered is one the handler loop has already processed.
-func untilDrained(pending, delivered, processed uint64) bool {
-	return pending == 0 && delivered <= processed
+// received is an event with the time the handler got it.
+type received struct {
+	pulse.Event
+	at time.Time
 }
 
 func newSubCmd() *cobra.Command {
@@ -283,12 +284,11 @@ func newSubCmd() *cobra.Command {
 			n := 0
 			done := make(chan struct{})
 			var loopErr error
-			var lastSeen atomic.Uint64 // highest stream sequence handed to the handler
-			events := make(chan pulse.Event, 256)
+			events := make(chan received, 256)
 			handler := func(_ context.Context, e pulse.Event) error {
-				lastSeen.Store(e.Sequence)
+				// Returns only once the loop can see the event, so Pending never counts an event the loop missed.
 				select {
-				case events <- e:
+				case events <- received{e, time.Now()}:
 				case <-ctx.Done():
 				}
 				return nil
@@ -311,7 +311,6 @@ func newSubCmd() *cobra.Command {
 					defer tk.Stop()
 					tick = tk.C
 				}
-				var processed uint64
 				progress := time.Now()
 				for {
 					select {
@@ -322,9 +321,9 @@ func newSubCmd() *cobra.Command {
 							continue
 						}
 						ictx, icancel := context.WithTimeout(ctx, 5*time.Second)
-						pending, delivered, err := s.Pending(ictx)
+						pending, err := untilPending(ictx, s)
 						icancel()
-						if err == nil && untilDrained(pending, delivered, processed) {
+						if err == nil && pending == 0 {
 							cancel()
 							return
 						}
@@ -337,8 +336,9 @@ func newSubCmd() *cobra.Command {
 							cancel()
 							return
 						}
-					case e := <-events:
-						processed, progress = e.Sequence, time.Now()
+					case r := <-events:
+						e := r.Event
+						progress = time.Now()
 						if !untilT.IsZero() && e.StreamTime.After(untilT) {
 							cancel()
 							return
@@ -353,7 +353,9 @@ func newSubCmd() *cobra.Command {
 							cancel()
 							return
 						}
-						if !untilT.IsZero() && e.Pending == 0 && !time.Now().Before(untilT) {
+						// Nothing was pending when the server sent it. Only proof of a complete window when it arrived
+						// after the bound; before it, more events may still be stored in time, so the ticker decides.
+						if !untilT.IsZero() && e.Pending == 0 && !r.at.Before(untilT) {
 							cancel()
 							return
 						}

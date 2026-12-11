@@ -67,24 +67,6 @@ func TestSubUntilFlags(t *testing.T) {
 	}
 }
 
-func TestUntilDrained(t *testing.T) {
-	cases := []struct {
-		name                          string
-		pending, delivered, processed uint64
-		want                          bool
-	}{
-		{"caught up", 0, 7, 7, true},
-		{"nothing delivered", 0, 0, 0, true},
-		{"events still pending", 3, 7, 7, false},
-		{"delivered but not yet handled (stalled state-key fetch)", 0, 8, 7, false},
-	}
-	for _, c := range cases {
-		if got := untilDrained(c.pending, c.delivered, c.processed); got != c.want {
-			t.Errorf("%s: %v", c.name, got)
-		}
-	}
-}
-
 func TestSubUntilRejects(t *testing.T) {
 	for _, c := range []struct {
 		args []string
@@ -191,5 +173,102 @@ func TestCLIPubSubFlow(t *testing.T) {
 	out = run(t, "sub", "evt.test.>", "--seq", "1", "--until", first.StreamTime.Format(time.RFC3339Nano))
 	if strings.Count(out, "\n") != 1 || !strings.HasPrefix(out, "1 ") {
 		t.Fatalf("until exactly at event 1: %q", out)
+	}
+}
+
+// runTimed runs the CLI and returns its output, run time and error, without failing the test.
+func runTimed(args ...string) (string, time.Duration, error) {
+	cmd := newRootCmd()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs(args)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	start := time.Now()
+	err := cmd.ExecuteContext(ctx)
+	return out.String(), time.Since(start), err
+}
+
+// --until ends on the subscription's pending count, which is in consumer sequences: windows with nothing to print,
+// start positions past the end, filters that match nothing and events dropped by verification all end at once (exit
+// 0), and a check that never succeeds fails at the backstop.
+func TestCLISubUntilDrain(t *testing.T) {
+	env := natstest.Start(t)
+	ctx := context.Background()
+	db, err := store.Open(ctx, store.Options{Path: env.Layout.DatabaseFile()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	svc := clients.New(db, env.Keys, sysapi.New(env.SysConn()), nil)
+	if _, err := svc.Sync(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	app, _ := pulse.New(env.AppConn(), "test")
+	if _, err := streams.EnsureEvents(ctx, app.JetStream(), 256<<20, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	_, creds, err := svc.Create(ctx, clients.CreateInput{Name: "cli", Grants: []natsauth.Grant{
+		{Action: natsauth.ActPublish, Subject: "evt.test.>"}, {Action: natsauth.ActSubscribe, Subject: "evt.test.>"},
+		{Action: natsauth.ActSubscribe, Subject: "evt.other.>"}, {Action: natsauth.ActSubscribe, Subject: natsauth.ReservedStateEvents},
+	}}, audit.System)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	credsPath, caPath := filepath.Join(dir, "cli.creds"), filepath.Join(dir, "ca.crt")
+	_ = os.WriteFile(credsPath, creds, 0o600)
+	_ = os.WriteFile(caPath, []byte(env.Keys.CACert), 0o600)
+	t.Setenv("PULSE_CONFIG", filepath.Join(dir, "config.json"))
+	run(t, "context", "add", "local", "--url", env.ClientURL, "--creds", credsPath, "--ca", caPath)
+
+	for range 3 {
+		run(t, "pub", "evt.test.thing.created", "{}")
+	}
+	var last jsonEvent
+	if err := json.Unmarshal([]byte(strings.TrimSpace(run(t, "sub", "evt.test.>", "--seq", "3", "-n", "1", "--json"))), &last); err != nil {
+		t.Fatal(err)
+	}
+
+	// Far below the 2-minute backstop: each of these used to wait for it.
+	const quick = 10 * time.Second
+	for _, c := range []struct {
+		name  string
+		args  []string
+		lines int
+	}{
+		{"empty window, no later match", []string{"sub", "evt.test.>", "--since", last.StreamTime.Add(time.Nanosecond).Format(time.RFC3339Nano), "--until", "0s"}, 0},
+		{"--seq past the end", []string{"sub", "evt.test.>", "--seq", "1000", "--until", "0s"}, 0},
+		{"--seq 5 on three events", []string{"sub", "evt.test.>", "--seq", "5", "--until", "0s"}, 0},
+		{"filter matching nothing, other subjects stored", []string{"sub", "evt.other.>", "--seq", "1", "--until", "0s"}, 0},
+		{"whole window", []string{"sub", "evt.test.>", "--seq", "2", "--until", "0s"}, 2},
+	} {
+		out, took, err := runTimed(c.args...)
+		if err != nil || took > quick || strings.Count(out, "\n") != c.lines {
+			t.Errorf("%s: err %v after %s, output %q", c.name, err, took, out)
+		}
+	}
+
+	// State change events this client cannot verify (it has no state keys) are dropped by the SDK: they still count as
+	// finished, so a window whose last events are dropped ends at once too.
+	for range 2 {
+		if _, err := app.JetStream().Publish(ctx, "evt.pulse.state.door", []byte(`{"value":"open"}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, took, err := runTimed("sub", "evt.pulse.state.>", "--seq", "1", "--until", "0s")
+	if err != nil || took > quick || !strings.Contains(out, "error:") || strings.Contains(out, "evt.pulse.state.door") {
+		t.Errorf("dropped state events: err %v after %s, output %q", err, took, out)
+	}
+
+	// A drain check that never succeeds fails at the backstop, non-zero.
+	poll, backstop, pending := untilPoll, untilBackstop, untilPending
+	t.Cleanup(func() { untilPoll, untilBackstop, untilPending = poll, backstop, pending })
+	untilPoll, untilBackstop = 20*time.Millisecond, 500*time.Millisecond
+	untilPending = func(context.Context, *pulse.Subscription) (uint64, error) { return 1, nil }
+	out, took, err = runTimed("sub", "evt.test.>", "--seq", "1000", "--until", "0s") // nothing arrives: only the check can end it
+	if err == nil || !strings.Contains(err.Error(), "no progress") || took > quick || strings.Contains(out, "evt.test") {
+		t.Errorf("backstop: err %v after %s, output %q", err, took, out)
 	}
 }
