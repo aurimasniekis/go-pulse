@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { allowedActions, consentProblem, grantSummary, grantsToApprove, initialGrants, mcpSnippets, type MCPScope } from './mcp'
+import { allowedActions, consentProblem, grantSummary, grantsToApprove, initialGrants, mcpSnippets, mcpTools, type MCPScope } from './mcp'
 
 const events: MCPScope = { scope: 'events:read', action: 'subscribe', description: 'Read stored events' }
 const states: MCPScope = { scope: 'states:read', action: 'state', description: 'Read states' }
@@ -20,7 +20,7 @@ test('grants outside the requested scopes are refused before the server sees the
 
 test('only filled rows are sent, trimmed, without extra fields', () => {
   expect(grantsToApprove([{ action: 'state', subject: ' car.* ' }, { action: 'subscribe', subject: '' }])).toEqual([{ action: 'state', subject: 'car.*' }])
-  expect(grantSummary([{ action: 'state', subject: 'car.*' }, { action: 'subscribe', subject: 'evt.home.>' }])).toBe('states car.*, events evt.home.>')
+  expect(grantSummary([{ action: 'state', subject: 'car.*' }, { action: 'subscribe', subject: 'evt.home.>' }])).toBe('states car.*, read events evt.home.>')
 })
 
 test('snippets use the server URL and a token placeholder, never a real token', () => {
@@ -31,4 +31,12 @@ test('snippets use the server URL and a token placeholder, never a real token', 
     expect(v).toContain('pulse_<prefix>_<secret>')
   }
   expect(JSON.parse(s['JSON config']).mcpServers.pulse.type).toBe('http')
+})
+
+test('every tool is listed once with the grant it needs', () => {
+  const names = mcpTools.map((t) => t.name)
+  expect(new Set(names).size).toBe(names.length)
+  expect(names).toEqual(expect.arrayContaining(['search_events', 'get_event', 'publish_event', 'list_streams', 'stream_stats', 'system_info', 'list_alerts']))
+  expect(mcpTools.every((t) => t.does !== '' && t.needs !== '')).toBe(true)
+  expect(grantSummary([{ action: 'publish', subject: 'evt.home.>' }])).toBe('publish evt.home.>')
 })

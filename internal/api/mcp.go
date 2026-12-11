@@ -17,7 +17,10 @@ import (
 	"github.com/aurimasniekis/go-pulse/internal/metrics"
 	"github.com/aurimasniekis/go-pulse/internal/natsauth"
 	"github.com/aurimasniekis/go-pulse/internal/oauth"
+	"github.com/aurimasniekis/go-pulse/internal/query"
 	"github.com/aurimasniekis/go-pulse/internal/states"
+	"github.com/aurimasniekis/go-pulse/internal/streams"
+	"github.com/aurimasniekis/go-pulse/pkg/pulse/statesig"
 )
 
 // MCPPath is the streamable HTTP MCP endpoint on the public listener (ADR-0049).
@@ -52,7 +55,9 @@ type mcpServer struct {
 
 const mcpInstructions = "Pulse is an event bus. Events are stored on NATS subjects such as evt.<domain>.<entity>.<action>; states are named " +
 	"values derived from events (for example car.driving). Your access is limited to the grants the operator gave you: call whoami first " +
-	"to see them, then list_states, read_state and read_events within them. Every call is written to Pulse's audit log."
+	"to see them. Read with search_events (time ranges, filters, newest first), get_event, read_events, list_states and read_state; " +
+	"publish_event needs a publish grant; list_streams, stream_stats, system_info, list_alerts and alert_history describe the server. " +
+	"Results are small pages: follow next to continue. Every call is written to Pulse's audit log."
 
 // mcpHandler serves MCP over streamable HTTP (stateless, JSON responses). A request needs Authorization: Bearer with
 // an HTTP token or, when OAuth is on, an app's access token.
@@ -60,6 +65,9 @@ func (d *Deps) mcpHandler() http.Handler {
 	m := &mcpServer{d: d, reads: &stateReads{d: d, reader: d.States, public: d.StatesPublic}, limit: newIPLimiter(mcpCallRate, mcpCallBurst)}
 	m.srv = sdk.NewServer(&sdk.Implementation{Name: "pulse", Title: "Pulse", Version: d.Version}, &sdk.ServerOptions{Instructions: mcpInstructions})
 	m.addTools()
+	m.addEventTools()
+	m.addSystemTools()
+	m.addResources()
 	stream := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return m.srv }, &sdk.StreamableHTTPOptions{
 		Stateless: true, JSONResponse: true,
 		// The endpoint takes no ambient credentials (no cookies), only a bearer token, so a DNS-rebound page gains
@@ -105,26 +113,29 @@ func (m *mcpServer) authenticate(r *http.Request) (*mcpIdentity, error) {
 	if raw == "" {
 		return nil, errMCPNoToken
 	}
-	fail := func() (*mcpIdentity, error) {
-		if m.d.OnAuthFailure != nil {
+	// fail answers 401 invalid_token. feed adds the address to the ban detector's count: it is for a value that is no
+	// credential at all (guessing), not for a known token that has expired, was replaced by a refresh or was revoked,
+	// which a well-behaved app meets as a matter of routine.
+	fail := func(feed bool) (*mcpIdentity, error) {
+		if feed && m.d.OnAuthFailure != nil {
 			m.d.OnAuthFailure(ip, "http_token")
 		}
 		return nil, errMCPBadToken
 	}
 	if oauth.IsToken(raw) {
 		if m.d.OAuth == nil {
-			return fail()
+			return fail(true)
 		}
 		c, err := m.d.OAuth.Authenticate(ctx, raw, ip)
 		if err != nil {
-			return fail()
+			return fail(errors.Is(err, oauth.ErrUnknownToken) || !errors.Is(err, oauth.ErrInvalidToken))
 		}
 		return &mcpIdentity{via: "oauth", id: c.GrantID, name: c.ClientName, grants: c.Grants, scope: c.Scope, expires: c.ExpiresAt,
 			actor: oauth.Actor(c.GrantID, ip)}, nil
 	}
 	t, err := m.d.Tokens.Authenticate(ctx, raw, ip)
 	if err != nil {
-		return fail()
+		return fail(true)
 	}
 	return &mcpIdentity{via: "token", id: t.ID, name: t.Name, grants: t.Grants, expires: t.ExpiresAt, actor: audit.Actor{Name: "token:" + t.Name, IP: ip}}, nil
 }
@@ -183,28 +194,44 @@ func addTool[In any](m *mcpServer, t *sdk.Tool, target func(In) string, run func
 				outcome, result = "error", audit.Error
 			}
 		}
-		details := map[string]any{"via": id.via, "tool": t.Name}
-		if id.via == "oauth" {
-			details["app"] = id.name
-		} else {
-			details["token_id"] = id.id
-		}
-		if tg := target(in); tg != "" {
-			details["target"] = tg
-		}
-		if msg != "" {
-			details["error"] = msg
-		}
-		// The audit write uses its own context: a client that hangs up must not drop the record.
-		if aerr := audit.Write(context.WithoutCancel(ctx), m.d.DB, id.actor, "mcp.call", t.Name, result, details); aerr != nil {
-			m.d.log().Error("mcp audit", "err", aerr)
-		}
+		m.auditCall(ctx, id, t.Name, target(in), result, msg)
 		metrics.MCPCalls.WithLabelValues(t.Name, outcome).Inc()
 		if err != nil {
 			return nil, nil, errors.New(msg)
 		}
 		return nil, out, nil
 	})
+}
+
+// auditCall writes the mcp.call record of a tool call or resource read.
+func (m *mcpServer) auditCall(ctx context.Context, id *mcpIdentity, tool, target, result, msg string) {
+	details := map[string]any{"via": id.via, "tool": tool}
+	if id.via == "oauth" {
+		details["app"] = id.name
+	} else {
+		details["token_id"] = id.id
+	}
+	if target != "" {
+		details["target"] = target
+	}
+	if msg != "" {
+		details["error"] = msg
+	}
+	// The audit write uses its own context: a client that hangs up must not drop the record.
+	if err := audit.Write(context.WithoutCancel(ctx), m.d.DB, id.actor, "mcp.call", tool, result, details); err != nil {
+		m.d.log().Error("mcp audit", "err", err)
+	}
+}
+
+func whoamiOf(id *mcpIdentity) map[string]any {
+	out := map[string]any{"via": id.via, "name": id.name, "grants": id.grants}
+	if id.scope != "" {
+		out["scope"] = id.scope
+	}
+	if !id.expires.IsZero() {
+		out["expires_at"] = id.expires
+	}
+	return out
 }
 
 func readOnly(title string) *sdk.ToolAnnotations {
@@ -222,7 +249,8 @@ type ListStatesInput struct {
 
 // ReadStateInput names a state.
 type ReadStateInput struct {
-	Name string `json:"name" jsonschema:"The state name, for example car.driving"`
+	Name   string `json:"name" jsonschema:"The state name, for example car.driving"`
+	Verify bool   `json:"verify,omitempty" jsonschema:"Also return the state's latest change event with its signature check (needs a subscribe grant on evt.pulse.state.changed.<name>)"`
 }
 
 // ReadEventsInput is a replay request.
@@ -245,47 +273,26 @@ func (m *mcpServer) addTools() {
 	addTool(m, &sdk.Tool{Name: "whoami", Description: "Describe this connection: who it is and the grants that limit what it may read.",
 		Annotations: readOnly("Who am I")}, func(WhoamiInput) string { return "" },
 		func(_ context.Context, id *mcpIdentity, _ WhoamiInput) (any, error) {
-			out := map[string]any{"via": id.via, "name": id.name, "grants": id.grants}
-			if id.scope != "" {
-				out["scope"] = id.scope
-			}
-			if !id.expires.IsZero() {
-				out["expires_at"] = id.expires
-			}
-			return out, nil
+			return whoamiOf(id), nil
 		})
 	addTool(m, &sdk.Tool{Name: "list_states", Description: "List the states this connection may read (its state grants, and public states when the server serves them), " +
 		"with their current values. At most 200.", Annotations: readOnly("List states")},
 		func(in ListStatesInput) string { return in.Prefix },
 		func(_ context.Context, id *mcpIdentity, in ListStatesInput) (any, error) {
-			l, ok := m.reads.reader.(stateLister)
-			out := []StateDoc{}
-			if ok {
-				for _, en := range l.Entries() {
-					if !strings.HasPrefix(en.Name, in.Prefix) {
-						continue
-					}
-					if doc, _, ok := m.reads.resolve(id.grants, en.Name); ok {
-						out = append(out, doc)
-					}
-				}
-			}
-			slices.SortFunc(out, func(a, b StateDoc) int { return strings.Compare(a.Name, b.Name) })
-			truncated := len(out) > maxListedStates
-			if truncated {
-				out = out[:maxListedStates]
-			}
-			return map[string]any{"states": out, "truncated": truncated}, nil
+			return m.listStates(id, in.Prefix), nil
 		})
 	addTool(m, &sdk.Tool{Name: "read_state", Description: "Read one state's current value. Needs a state grant matching the name (or a public state). " +
 		"A missing state and one you may not read give the same 'state not found'.", Annotations: readOnly("Read a state")},
 		func(in ReadStateInput) string { return in.Name },
-		func(_ context.Context, id *mcpIdentity, in ReadStateInput) (any, error) {
+		func(ctx context.Context, id *mcpIdentity, in ReadStateInput) (any, error) {
 			doc, _, ok := m.reads.resolve(id.grants, in.Name)
 			if !ok {
 				return nil, errStateNotFound()
 			}
-			return doc, nil
+			if !in.Verify {
+				return doc, nil
+			}
+			return m.withLastChange(ctx, id, doc)
 		})
 	addTool(m, &sdk.Tool{Name: "read_events", Description: "Read stored events on a subject, oldest first, from since or seq. Needs a subscribe grant covering the subject. " +
 		"Page with cursor.", Annotations: readOnly("Read events")},
@@ -319,4 +326,51 @@ func (m *mcpServer) addTools() {
 			}
 			return m.d.replay(ctx, p)
 		})
+}
+
+// withLastChange returns a state with its latest change event, whose signature pulsed's keys check (verified). The event is
+// an event like any other: it needs a subscribe grant covering its subject, and without one only the state is returned.
+func (m *mcpServer) withLastChange(ctx context.Context, id *mcpIdentity, doc StateDoc) (any, error) {
+	subject := statesig.EventPrefix + doc.Name
+	out := map[string]any{"state": doc}
+	if !natsauth.Allows(id.grants, natsauth.ActSubscribe, subject) {
+		out["last_change_note"] = "no subscribe grant for " + subject + ": the signed change event is not shown"
+		return out, nil
+	}
+	res, err := m.d.Query.Run(ctx, query.Request{Stream: streams.Events, Subjects: []string{subject}, Dir: query.Backward, Limit: 1})
+	if err != nil {
+		return nil, mapQueryErr(m.d, "mcp read_state", err)
+	}
+	if len(res.Messages) == 0 {
+		if res.Partial {
+			out["last_change_note"] = "the search budget ran out before a change event was found (partial scan): one may still exist, so this is not proof the state has no signed change; search_events on " + subject + " can look further"
+		} else {
+			out["last_change_note"] = "no change event is stored for this state"
+		}
+		return out, nil
+	}
+	out["last_change"] = m.d.mcpEvent(res.Messages[0], mcpEventDataBytes)
+	return out, nil
+}
+
+// listStates is list_states and the pulse://states resource: the committed states the identity may read, at most 200.
+func (m *mcpServer) listStates(id *mcpIdentity, prefix string) map[string]any {
+	l, ok := m.reads.reader.(stateLister)
+	out := []StateDoc{}
+	if ok {
+		for _, en := range l.Entries() {
+			if !strings.HasPrefix(en.Name, prefix) {
+				continue
+			}
+			if doc, _, ok := m.reads.resolve(id.grants, en.Name); ok {
+				out = append(out, doc)
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b StateDoc) int { return strings.Compare(a.Name, b.Name) })
+	truncated := len(out) > maxListedStates
+	if truncated {
+		out = out[:maxListedStates]
+	}
+	return map[string]any{"states": out, "truncated": truncated}
 }

@@ -154,7 +154,11 @@ func (s *Server) refresh(ctx context.Context, tx *sql.Tx, now time.Time, ip stri
 	if err != nil {
 		return nil, serverErr()
 	}
-	if p.ClientID != "" && p.ClientID != clientID {
+	// Every client is public, so the token request names the client the refresh token was issued to.
+	if p.ClientID == "" {
+		return nil, invalidRequest("client_id is required")
+	}
+	if p.ClientID != clientID {
 		return nil, bad
 	}
 	if used.Valid {
@@ -169,13 +173,14 @@ func (s *Server) refresh(ctx context.Context, tx *sql.Tx, now time.Time, ip stri
 	if revoked.Valid || store.Ms(now) >= exp || store.Ms(now) >= grantExp || resource != s.Resource() {
 		return nil, bad
 	}
-	// A refresh may narrow the scope but never widen it (RFC 6749 `6).
+	// A refresh never widens the scope, and this server does not narrow it either: tokens carry the connection's scope, so
+	// a request for a different one is refused rather than answered with more than was asked (RFC 6749 `6 allows either).
 	if p.Scope != "" {
-		held := strings.Fields(scope)
-		for _, sc := range strings.Fields(p.Scope) {
-			if !slices.Contains(held, sc) {
-				return nil, oauthErr(http.StatusBadRequest, "invalid_scope", "the scope "+sc+" was not granted to this app")
-			}
+		held, asked := strings.Fields(scope), strings.Fields(p.Scope)
+		slices.Sort(held)
+		slices.Sort(asked)
+		if !slices.Equal(held, slices.Compact(asked)) {
+			return nil, oauthErr(http.StatusBadRequest, "invalid_scope", "the scope of a connection is fixed: omit scope or send exactly \""+scope+"\"")
 		}
 	}
 	if ok, err := s.userCanConnect(ctx, tx, grantID); err != nil {
@@ -186,8 +191,10 @@ func (s *Server) refresh(ctx context.Context, tx *sql.Tx, now time.Time, ip stri
 	if _, err := tx.ExecContext(ctx, `UPDATE oauth_tokens SET used_at = ? WHERE id = ?`, store.Ms(now), tokenID); err != nil {
 		return nil, serverErr()
 	}
-	// The access tokens of the previous round end with it.
-	if _, err := tx.ExecContext(ctx, `DELETE FROM oauth_tokens WHERE grant_id = ? AND kind = 'access'`, grantID); err != nil {
+	// The previous round's access tokens end soon, not at once: a call in flight (or a client that has not stored the new
+	// token yet) must not fail. Their own expiry applies when it is sooner.
+	if _, err := tx.ExecContext(ctx, `UPDATE oauth_tokens SET expires_at = MIN(expires_at, ?) WHERE grant_id = ? AND kind = 'access'`,
+		store.Ms(now.Add(RefreshGrace)), grantID); err != nil {
 		return nil, serverErr()
 	}
 	out, err := s.issue(ctx, tx, now, grantID, store.FromMs(grantExp), scope)
@@ -252,13 +259,11 @@ func (s *Server) userCanConnect(ctx context.Context, q interface {
 	return rbac.Has(roles, rbac.ClientsWrite), rows.Err()
 }
 
-// revokeGrant ends a connection and its tokens and audits it.
+// revokeGrant ends a connection and audits it. The token rows stay (Purge removes them with the connection): the revoked grant
+// refuses every one of them, and a known token that is refused is not a guess, so it must not feed the ban detector.
 func (s *Server) revokeGrant(ctx context.Context, tx *sql.Tx, now time.Time, grantID, reason string, actor audit.Actor) error {
 	res, err := tx.ExecContext(ctx, `UPDATE oauth_grants SET revoked_at = ?, revoked_reason = ? WHERE id = ? AND revoked_at IS NULL`, store.Ms(now), reason, grantID)
 	if err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM oauth_tokens WHERE grant_id = ?`, grantID); err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
@@ -307,12 +312,14 @@ func IsToken(raw string) bool {
 	return strings.HasPrefix(raw, AccessPrefix) || strings.HasPrefix(raw, RefreshPrefix)
 }
 
-// Authenticate resolves an access token presented at the resource. Every failure is ErrInvalidToken: unknown, expired,
-// revoked, bound to another resource (audience), or approved by an operator who is disabled or no longer holds
-// clients.write.
+// Authenticate resolves an access token presented at the resource. A failure is ErrUnknownToken when no token of that value
+// was ever issued (or it was purged), and ErrInvalidToken for a known one that is expired, replaced by a refresh, revoked,
+// bound to another resource (audience), or approved by an operator who is disabled or no longer holds clients.write.
+// Only the first is evidence of guessing: callers feed it, and not the second, to the ban detector. Both satisfy
+// errors.Is(err, ErrInvalidToken).
 func (s *Server) Authenticate(ctx context.Context, raw, ip string) (*Identity, error) {
 	if !tokenRE.MatchString(raw) || !strings.HasPrefix(raw, AccessPrefix) {
-		return nil, ErrInvalidToken
+		return nil, ErrUnknownToken
 	}
 	id := &Identity{}
 	var grantsJSON, resource string
@@ -323,7 +330,10 @@ func (s *Server) Authenticate(ctx context.Context, raw, ip string) (*Identity, e
 		WHERE t.token_hash = ? AND t.kind = 'access'`, hash(raw)).
 		Scan(&id.GrantID, &id.ClientID, &id.ClientName, &id.UserID, &grantsJSON, &id.Scope, &resource, &grantExp, &revoked, &exp)
 	now := store.Ms(s.now())
-	if err != nil || revoked.Valid || now >= exp || now >= grantExp || resource != s.Resource() || !s.o.Registration {
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrUnknownToken
+	}
+	if err != nil || revoked.Valid || now >= exp || now >= grantExp || resource != s.Resource() {
 		return nil, ErrInvalidToken
 	}
 	if ok, err := s.userCanConnect(ctx, s.db.R(), id.GrantID); err != nil || !ok {
@@ -506,7 +516,8 @@ func (s *Server) Purge(ctx context.Context) error {
 		}{
 			{`DELETE FROM oauth_requests WHERE expires_at < ? AND status IN ('pending', 'denied')`, store.Ms(now)},
 			{`DELETE FROM oauth_requests WHERE created_at < ?`, store.Ms(now.Add(-24 * time.Hour))},
-			{`DELETE FROM oauth_tokens WHERE expires_at < ?`, store.Ms(now)},
+			// An expired token stays a day: a client that presents it still gets ErrInvalidToken, not the guessing signal.
+			{`DELETE FROM oauth_tokens WHERE expires_at < ?`, store.Ms(now.Add(-24 * time.Hour))},
 			{`DELETE FROM oauth_grants WHERE COALESCE(revoked_at, expires_at) < ?`, store.Ms(now.Add(-30 * 24 * time.Hour))},
 			{`DELETE FROM oauth_clients WHERE created_at < ? AND id NOT IN (SELECT client_id FROM oauth_grants)
 				AND id NOT IN (SELECT client_id FROM oauth_requests WHERE status IN ('pending', 'approved'))`, store.Ms(now.Add(-24 * time.Hour))},

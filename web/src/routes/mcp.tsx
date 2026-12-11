@@ -14,7 +14,7 @@ import { KeyValueList } from '@/components/KeyValueList'
 import { PageHeader } from '@/components/PageHeader'
 import { Snippets } from '@/components/Snippets'
 import { formatTime, timeAgo } from '@/lib/format'
-import { grantSummary, mcpSnippets, type MCPApp, type MCPConnection } from '@/lib/mcp'
+import { grantSummary, mcpSnippets, mcpTools, type MCPApp, type MCPConnection } from '@/lib/mcp'
 import { notifyErr, notifyOk } from '@/lib/notify'
 
 export const Route = createFileRoute('/mcp')({ component: MCP })
@@ -102,6 +102,39 @@ function MCP() {
             />
           </Card>
         </div>
+      )}
+      {d?.mcp_enabled && (
+        <Card mb="md">
+          <CardHeader title="Tools" description="Every call is checked against the grants of the token or the approved app, and written to the audit log." />
+          <Table.ScrollContainer minWidth={640}>
+            <Table data-testid="mcp-tools" verticalSpacing={6}>
+              <Table.Thead>
+                <Table.Tr>
+                  <Table.Th>Tool</Table.Th>
+                  <Table.Th>What it does</Table.Th>
+                  <Table.Th>Needs</Table.Th>
+                </Table.Tr>
+              </Table.Thead>
+              <Table.Tbody>
+                {mcpTools.map((t) => (
+                  <Table.Tr key={t.name}>
+                    <Table.Td>
+                      <Text size="sm" className="mono">
+                        {t.name}
+                      </Text>
+                    </Table.Td>
+                    <Table.Td>{t.does}</Table.Td>
+                    <Table.Td>
+                      <Text size="sm" c="dimmed">
+                        {t.needs}
+                      </Text>
+                    </Table.Td>
+                  </Table.Tr>
+                ))}
+              </Table.Tbody>
+            </Table>
+          </Table.ScrollContainer>
+        </Card>
       )}
       {d?.oauth_enabled && (
         <Card>

@@ -157,6 +157,7 @@ Status values: `planned`, `in-progress`, `implemented`, `tested`, `externally-ve
 | M16 | Dashboard users and SSO | tested (live IdP and Cloudflare-fronted dashboard pending) | see git log |
 | M17 | States (v0.1.9; `docs/design/states.md`, ADR-0043, tasks S1–S12) | shipped in v0.1.9: design, ADR and contract (S1); expression sandbox (S2), store (S3), engine with windows and decay ticks (S4, S4W), backfill (S5), read API with `state` grants (S6), admin API and dashboard; tested in CI, not yet verified on a live deployment | — |
 | M18 | MCP server 1/2 (v0.2.0; ADR-0049): transport, bearer and OAuth auth, consent, apps page, four read tools | implemented and tested (internal/oauth, internal/api TestMCP*, web vitest); live ChatGPT/Claude connection pending | see git log |
+| M19 | MCP server 2/2 (v0.2.0; ADR-0050): twelve tools, three resources, `events:publish`, review follow-ups for the OAuth server | implemented and tested (internal/api TestMCP*, internal/oauth, web vitest); live ChatGPT/Claude connection pending | see git log |
 
 ## 6. Acceptance checklist (mapped to requirement IDs)
 
@@ -352,7 +353,9 @@ E browser E2E · C CI/static check · S spike/perf · R restore drill · X exter
 - [ ] `PL-MCP-005` Consent and grants per app — M18 — ◐ tested: internal/oauth TestConsentRequest, TestDeny; internal/api TestMCPOAuthFlow (CSRF, viewer, scope), TestMCPDeny; web ConsentView.test.tsx, mcp.test.ts
 - [ ] `PL-MCP-006` Tokens and revocation — M18 — ◐ tested: internal/oauth TestFlowAndRefreshRotation, TestCodeSingleUseAndReplay, TestExpiry, TestRevocation, TestOperatorLosesPermission, TestPurge
 - [ ] `PL-MCP-007` Audit — M18 — ◐ tested: TestMCPWithHTTPToken, TestMCPOAuthFlow, TestMCPRateLimit (mcp.call and oauth.* rows)
-- [ ] `PL-MCP-008` Limits and metrics — M18 — ◐ tested: internal/oauth TestRegisterLimits, internal/api TestMCPRateLimit
+- [ ] `PL-MCP-008` Limits and metrics — M18, M19 — ◐ tested: internal/oauth TestRegisterLimits, TestLimiterKeysIPv6ByPrefix, TestOnePrefixCannotExhaustTheCeiling, TestPendingRequestsAreCappedAndPurged, internal/api TestMCPRateLimit
+- [ ] `PL-MCP-009` Tool set — M19 — ◐ tested: internal/api TestMCPToolSet, TestMCPSearchEvents, TestMCPGetEvent, TestMCPStateVerify, TestMCPStreamsAndSystem, TestMCPAlerts, TestMCPEndToEnd (official client library); live apps pending (X)
+- [ ] `PL-MCP-010` Publishing and scopes — M19 — ◐ tested: internal/api TestMCPPublish, TestMCPToolsOAuthGrants; internal/oauth TestConsentRequest
 
 #### PL-BAK — Backups
 

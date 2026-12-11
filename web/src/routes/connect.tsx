@@ -37,7 +37,7 @@ function Connect() {
   })
   const name = request.data?.client_name
   return (
-    <AuthLayout title="Connect an app" subtitle={name ? `${name} wants to read data from Pulse over MCP.` : 'An app wants to read data from Pulse over MCP.'}>
+    <AuthLayout title="Connect an app" subtitle={name ? `${name} wants to connect to Pulse over MCP.` : 'An app wants to connect to Pulse over MCP.'}>
       {!req || request.isError ? (
         <Alert color="danger" variant="light" title="This request cannot be used" data-testid="consent-gone">
           <Stack gap={4}>

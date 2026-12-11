@@ -209,10 +209,15 @@ With `PULSE_MCP=true`, `POST /api/v1/mcp` serves the Model Context Protocol (sta
 clients send `Accept: application/json, text/event-stream`). Credentials: an HTTP token (its grants apply; personal
 access tokens are refused) or, with `PULSE_MCP_OAUTH=true`, an OAuth access token issued to an approved app. No token:
 401 with `WWW-Authenticate: Bearer realm="pulse"` (plus `resource_metadata` when OAuth is on), not a ban offence. An
-invalid, expired or revoked token: 401 `error="invalid_token"`, a ban offence. Tools (read-only): `whoami`,
-`list_states` and `read_state` (`state` grants, ungranted states read as not found), `read_events` (`subscribe` grant
-on the subject, 1–50 events a call, cursor paging). Each call is audited as `mcp.call` and limited to 2/s (burst 60) per
-identity.
+invalid or revoked HTTP token, or an OAuth access token no row matches: 401 `error="invalid_token"`, a ban offence; a known OAuth token
+that has expired or been replaced by a refresh gets the same 401 without the ban feed (the previous access token lives 60 s
+after a refresh). Tools (ADR-0050), all run through the token API's checks: `whoami`, `system_info`; `search_events`
+(time range, filters, 1–50 events a page, payloads cut at 1 KiB), `get_event` (by sequence, up to 64 KiB), `read_events`
+(`subscribe` grant on the subject); `publish_event` (`publish` grant, reserved subjects refused, 64 KiB); `list_states` and
+`read_state` (`state` grants, ungranted states read as not found; `verify` adds the signed latest change event);
+`list_streams` and `stream_stats` (`subscribe` grant on the stream); `list_alerts` and `alert_history` (`subscribe` grant on
+`_sys.alert.>`). Resources: `pulse://whoami`, `pulse://states`, `pulse://guide`. Each call is audited as `mcp.call` and limited to
+2/s (burst 60) per identity.
 
 OAuth endpoints (only with `PULSE_MCP_OAUTH=true`):
 
@@ -221,8 +226,8 @@ OAuth endpoints (only with `PULSE_MCP_OAUTH=true`):
 | GET | `/.well-known/oauth-protected-resource/api/v1/mcp` (and without the path) | RFC 9728 resource metadata |
 | GET | `/.well-known/oauth-authorization-server` | RFC 8414 server metadata |
 | POST | `/oauth/register` | RFC 7591 registration of a public client (`redirect_uris`: https, or http on loopback; at most 5). 10/h per address, 100/h overall |
-| GET | `/oauth/authorize` | Code flow: `response_type=code`, `client_id`, exact `redirect_uri`, `code_challenge` with `S256`, optional `scope` (`events:read`, `states:read`), `state`, `resource`. Redirects to the dashboard's consent page |
-| POST | `/oauth/token` | `authorization_code` (with `code_verifier`) or `refresh_token`; form-encoded; no client secrets. Access 1 h, refresh 30 d rotating |
+| GET | `/oauth/authorize` | Code flow: `response_type=code`, `client_id`, exact `redirect_uri`, `code_challenge` with `S256`, optional `scope` (`events:read`, `states:read`, `events:publish`; none named offers the two read scopes), `state`, `resource`. Redirects to the dashboard's consent page |
+| POST | `/oauth/token` | `authorization_code` (with `code_verifier`) or `refresh_token`; form-encoded; no client secrets. A refresh needs `client_id`, and its `scope`, if sent, must be the connection's own. Access 1 h, refresh 30 d rotating |
 | POST | `/oauth/revoke` | RFC 7009; ends the connection |
 
 ## Webhooks
@@ -298,7 +303,7 @@ Tools subscribe with a `subscribe` grant on `_sys.alert.>` (one of two grantable
 | `pulse_build_info` | gauge | `version` |
 | `pulse_http_requests_total` | counter | `listener`, `route` (first path segment only), `method`, `code` |
 | `pulse_http_request_duration_seconds` | histogram | `listener`, `route` |
-| `pulse_ingest_events_total` | counter | `via` = http, hook, admin |
+| `pulse_ingest_events_total` | counter | `via` = http, hook, admin, mcp |
 | `pulse_rollup_events_total`, `pulse_rollup_bytes_total` | counter | `stream` (all publishers, incl. raw NATS) |
 | `pulse_auth_failures_total`, `pulse_bans_total` | counter | `source` |
 | `pulse_bans_active` | gauge | — |

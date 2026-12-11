@@ -172,7 +172,7 @@ func TestMetadata(t *testing.T) {
 	}
 	for _, p := range []string{PathResourceMetadata + mcpPath, PathResourceMetadata} {
 		m := get(p)
-		if m["resource"] != issuer+mcpPath || fmt.Sprint(m["authorization_servers"]) != "["+issuer+"]" || fmt.Sprint(m["scopes_supported"]) != "[events:read states:read]" {
+		if m["resource"] != issuer+mcpPath || fmt.Sprint(m["authorization_servers"]) != "["+issuer+"]" || fmt.Sprint(m["scopes_supported"]) != "[events:read states:read events:publish]" {
 			t.Fatalf("resource metadata %v", m)
 		}
 	}
@@ -286,9 +286,13 @@ func TestConsentRequest(t *testing.T) {
 	if err != nil || r.ClientName != "Test app" || r.RedirectHost != "app.example.net" || len(r.Scopes) != 1 || r.Scopes[0].Scope != ScopeStates {
 		t.Fatalf("%+v %v", r, err)
 	}
-	// An app that names no known scope is offered every scope.
+	// An app that names no known scope is offered the read scopes; publishing must be asked for by name.
 	r, _ = f.s.GetRequest(context.Background(), f.authorize(c, ""))
-	if len(r.Scopes) != len(Scopes) {
+	if len(r.Scopes) != 2 || r.Scopes[0].Scope != ScopeEvents || r.Scopes[1].Scope != ScopeStates {
+		t.Fatalf("%+v", r.Scopes)
+	}
+	r, _ = f.s.GetRequest(context.Background(), f.authorize(c, "events:publish"))
+	if len(r.Scopes) != 1 || r.Scopes[0].Scope != ScopePublish || r.Scopes[0].Action != natsauth.ActPublish {
 		t.Fatalf("%+v", r.Scopes)
 	}
 	if _, err := f.s.GetRequest(context.Background(), "not-a-real-handle-but-long-enough"); !errors.Is(err, ErrNotFound) {
@@ -350,25 +354,42 @@ func TestFlowAndRefreshRotation(t *testing.T) {
 	if f.valid(tok.RefreshToken) {
 		t.Fatal("refresh token accepted as an access token")
 	}
-	// Rotation: new tokens, the old access token ends.
+	// Rotation: new tokens; the old access token keeps working for the grace period, then ends.
 	tok2, e := f.refresh(c, tok.RefreshToken, "")
 	if e != nil || tok2.RefreshToken == tok.RefreshToken || tok2.Scope != tok.Scope {
 		t.Fatalf("%+v %v", tok2, e)
 	}
-	if f.valid(tok.AccessToken) || !f.valid(tok2.AccessToken) {
-		t.Fatal("rotation did not replace the access token")
+	if !f.valid(tok.AccessToken) || !f.valid(tok2.AccessToken) {
+		t.Fatal("the previous access token must survive a refresh for a short grace period")
 	}
-	// Narrowing is allowed (the connection keeps its scope); widening is not.
-	if _, e := f.refresh(c, tok2.RefreshToken, "events:read publish:events"); e == nil || e.Code != "invalid_scope" {
-		t.Fatalf("widening refresh: %v", e)
+	f.clk.add(RefreshGrace - time.Second)
+	if !f.valid(tok.AccessToken) {
+		t.Fatal("grace period ended early")
+	}
+	f.clk.add(2 * time.Second)
+	if f.valid(tok.AccessToken) || !f.valid(tok2.AccessToken) {
+		t.Fatal("rotation did not end the previous access token after the grace period")
+	}
+	if _, err := f.s.Authenticate(context.Background(), tok.AccessToken, "192.0.2.200"); !errors.Is(err, ErrInvalidToken) || errors.Is(err, ErrUnknownToken) {
+		t.Fatalf("a replaced token is known and invalid, not unknown: %v", err)
+	}
+	// The scope of a connection is fixed: a different one (wider or narrower) is refused, the same one is accepted.
+	for _, sc := range []string{"events:read publish:events", "events:read", "events:read states:read events:publish"} {
+		if _, e := f.refresh(c, tok2.RefreshToken, sc); e == nil || e.Code != "invalid_scope" {
+			t.Fatalf("refresh with scope %q: %v", sc, e)
+		}
+	}
+	// A refresh names its client.
+	if _, e := f.refresh("", tok2.RefreshToken, ""); e == nil || e.Code != "invalid_request" {
+		t.Fatalf("refresh without client_id: %v", e)
 	}
 	// Another client cannot use the refresh token.
 	if _, e := f.refresh("someone-else", tok2.RefreshToken, ""); e == nil || e.Code != "invalid_grant" {
 		t.Fatalf("foreign client: %v", e)
 	}
-	tok3, e := f.refresh(c, tok2.RefreshToken, "events:read")
-	if e != nil {
-		t.Fatal(e)
+	tok3, e := f.refresh(c, tok2.RefreshToken, "states:read events:read")
+	if e != nil || tok3.Scope != tok.Scope {
+		t.Fatalf("refresh with the held scope in another order: %+v %v", tok3, e)
 	}
 	// Reuse of a spent refresh token ends the connection: the newest tokens stop working too.
 	if _, e := f.refresh(c, tok2.RefreshToken, ""); e == nil || e.Code != "invalid_grant" {
@@ -453,16 +474,16 @@ func TestExpiry(t *testing.T) {
 		t.Fatal("expired refresh token accepted")
 	}
 	// The connection's own lifetime caps every token.
-	_, tok = f.connect()
+	c, tok = f.connect()
 	c2 := tok
 	for range 3 { // refresh within the refresh lifetime until the connection's end
 		f.clk.add(RefreshTTL - time.Hour)
-		if c2, e = f.refresh("", c2.RefreshToken, ""); e != nil {
+		if c2, e = f.refresh(c, c2.RefreshToken, ""); e != nil {
 			t.Fatalf("refresh within the connection's lifetime: %v", e)
 		}
 	}
 	f.clk.add(GrantTTL)
-	if _, e := f.refresh("", c2.RefreshToken, ""); e == nil {
+	if _, e := f.refresh(c, c2.RefreshToken, ""); e == nil {
 		t.Fatal("refresh after the connection expired")
 	}
 }
@@ -509,6 +530,83 @@ func TestRevocation(t *testing.T) {
 	}
 }
 
+// unknownTo reports whether Authenticate calls a token a guess (what feeds the ban detector).
+func (f *fx) known(access string) (valid, guess bool) {
+	_, err := f.s.Authenticate(context.Background(), access, "192.0.2.200")
+	return err == nil, errors.Is(err, ErrUnknownToken)
+}
+
+// A token of a connection that ended is refused but never taken for a guess, whatever ended it and however long after.
+func TestEndedConnectionsStayKnown(t *testing.T) {
+	ctx := context.Background()
+	check := func(f *fx, what, access string) {
+		t.Helper()
+		if ok, guess := f.known(access); ok || guess {
+			t.Fatalf("%s: accepted=%v unknown=%v, want refused and known", what, ok, guess)
+		}
+	}
+	f := newFx(t)
+
+	// RFC 7009 revoke by the app, also of the previous round's access token that a refresh left a 60 s grace.
+	c, tok := f.connect()
+	tok2, e := f.refresh(c, tok.RefreshToken, "")
+	if e != nil || !f.valid(tok.AccessToken) {
+		t.Fatalf("refresh and grace: %v", e)
+	}
+	f.s.Revoke(ctx, f.addr(), tok2.AccessToken)
+	check(f, "revoked, access token", tok2.AccessToken)
+	check(f, "revoked, access token in its grace", tok.AccessToken)
+	if _, e := f.refresh(c, tok2.RefreshToken, ""); e == nil {
+		t.Fatal("refresh token of a revoked connection accepted")
+	}
+	if err := f.s.Purge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check(f, "revoked, after purge", tok2.AccessToken)
+
+	// The dashboard's disconnect.
+	c, tok = f.connect()
+	var grantID string
+	_ = f.db.R().QueryRow(`SELECT id FROM oauth_grants WHERE client_id = ? AND revoked_at IS NULL`, c).Scan(&grantID)
+	if err := f.s.RevokeGrant(ctx, grantID, audit.System); err != nil {
+		t.Fatal(err)
+	}
+	check(f, "disconnected", tok.AccessToken)
+	if err := f.s.Purge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check(f, "disconnected, after purge", tok.AccessToken)
+
+	// A reused refresh token ends the connection the same way.
+	c, tok = f.connect()
+	tok2, _ = f.refresh(c, tok.RefreshToken, "")
+	if _, e := f.refresh(c, tok.RefreshToken, ""); e == nil {
+		t.Fatal("reused refresh token accepted")
+	}
+	check(f, "refresh reuse", tok2.AccessToken)
+
+	// Expiry on the clock and the hourly purge: kept for a day, then it is no token anyone issued any more.
+	f = newFx(t)
+	_, tok = f.connect()
+	f.clk.add(AccessTTL + time.Minute)
+	if err := f.s.Purge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check(f, "expired, purged", tok.AccessToken)
+	f.clk.add(23 * time.Hour)
+	if err := f.s.Purge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check(f, "expired a day ago", tok.AccessToken)
+	f.clk.add(2 * time.Hour)
+	if err := f.s.Purge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if ok, guess := f.known(tok.AccessToken); ok || !guess {
+		t.Fatalf("a token purged a day after it expired: accepted=%v unknown=%v", ok, guess)
+	}
+}
+
 func TestWrongAudience(t *testing.T) {
 	f := newFx(t)
 	_, tok := f.connect()
@@ -520,11 +618,6 @@ func TestWrongAudience(t *testing.T) {
 	if _, err := New(f.db, Options{Issuer: issuer, ResourcePath: "/api/v1/other", Registration: true, Now: f.clk.now}).
 		Authenticate(context.Background(), tok.AccessToken, "192.0.2.1"); !errors.Is(err, ErrInvalidToken) {
 		t.Fatal("token accepted for another path")
-	}
-	// Registration switched off stops the apps it once let in.
-	f.s.o.Registration = false
-	if f.valid(tok.AccessToken) {
-		t.Fatal("token accepted with registration off")
 	}
 }
 
@@ -556,5 +649,81 @@ func TestPurge(t *testing.T) {
 		if n != 0 {
 			t.Errorf("%s: %d rows left", tbl, n)
 		}
+	}
+}
+
+func TestLimiterKeysIPv6ByPrefix(t *testing.T) {
+	l := newLimiter(1, 3, 1000, 1000)
+	// Every address of one /64 shares a bucket; IPv4 stays per address; a mapped IPv4 address is the IPv4 address.
+	ok := 0
+	for i := range 50 {
+		if l.allow(fmt.Sprintf("2001:db8:1:2::%x", i+1)) {
+			ok++
+		}
+	}
+	if ok != 3 {
+		t.Fatalf("a /64 got %d requests through, want its burst of 3", ok)
+	}
+	if !l.allow("2001:db8:1:3::1") {
+		t.Fatal("another /64 shares the first one's bucket")
+	}
+	if limitKey("::ffff:192.0.2.1") != "192.0.2.1" || limitKey("192.0.2.1") == limitKey("192.0.2.2") || limitKey("fe80::1%eth0") != limitKey("fe80::2") {
+		t.Fatalf("keys: %q %q", limitKey("::ffff:192.0.2.1"), limitKey("fe80::1%eth0"))
+	}
+}
+
+// TestOnePrefixCannotExhaustTheCeiling: a client holding a whole /64 spends its own burst and nothing more of the ceiling,
+// so everyone else still passes.
+func TestOnePrefixCannotExhaustTheCeiling(t *testing.T) {
+	f := newFx(t)
+	for i := range 2000 {
+		_, _ = f.s.Token(context.Background(), fmt.Sprintf("2001:db8:ffff:1::%x", i+1), TokenParams{GrantType: "refresh_token", RefreshToken: "pulse_ort_" + strings.Repeat("a", 43), ClientID: "x"})
+	}
+	if _, e := f.s.Token(context.Background(), "198.51.100.77", TokenParams{GrantType: "refresh_token", RefreshToken: "bad"}); e != nil && e.Status == http.StatusTooManyRequests {
+		t.Fatal("one /64 exhausted the token endpoint's shared ceiling")
+	}
+}
+
+func TestPendingRequestsAreCappedAndPurged(t *testing.T) {
+	f := newFx(t)
+	c := f.register()
+	other := f.register()
+	for range MaxPendingRequests {
+		f.authorize(c, "")
+	}
+	_, e := f.s.Authorize(context.Background(), f.addr(), AuthorizeParams{ResponseType: "code", ClientID: c, RedirectURI: redirect, State: "s",
+		CodeChallenge: challenge(verifier), CodeChallengeMethod: "S256"})
+	if e == nil || e.Status != http.StatusTooManyRequests {
+		t.Fatalf("over the cap: %v", e)
+	}
+	f.authorize(other, "") // another app is not held back
+	// Expired requests are purged on insert, which makes room.
+	f.clk.add(RequestTTL + time.Second)
+	f.authorize(c, "")
+	var n int
+	if err := f.db.R().QueryRow(`SELECT COUNT(*) FROM oauth_requests WHERE client_id = ?`, c).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("expired requests were not purged on insert: %d %v", n, err)
+	}
+}
+
+// TestRegistrationOffKeepsConnections: closing registration stops new apps only.
+func TestRegistrationOffKeepsConnections(t *testing.T) {
+	f := newFx(t)
+	c, tok := f.connect()
+	f.s.o.Registration = false
+	if !f.valid(tok.AccessToken) {
+		t.Fatal("an existing connection stopped working when registration was turned off")
+	}
+	tok2, e := f.refresh(c, tok.RefreshToken, "")
+	if e != nil || !f.valid(tok2.AccessToken) {
+		t.Fatalf("refresh with registration off: %v", e)
+	}
+	// The app can ask the operator again (the connection ends after 90 days); a new app cannot register.
+	f.authorize(c, "")
+	if _, e := f.s.Register(context.Background(), f.addr(), Registration{RedirectURIs: []string{redirect}}); e == nil || e.Status != http.StatusForbidden {
+		t.Fatalf("registration off: %v", e)
+	}
+	if _, ok := f.s.ServerMetadata()["registration_endpoint"]; ok {
+		t.Fatal("registration endpoint advertised while off")
 	}
 }

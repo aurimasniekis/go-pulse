@@ -45,6 +45,8 @@ const (
 	AccessTTL  = time.Hour           // an access token
 	RefreshTTL = 30 * 24 * time.Hour // a refresh token; each use issues a new one
 	GrantTTL   = 90 * 24 * time.Hour // a connection; the operator approves the app again afterwards
+	// RefreshGrace is how long the previous access token keeps working after a refresh issued a new one.
+	RefreshGrace = time.Minute
 )
 
 // Limits.
@@ -53,14 +55,18 @@ const (
 	// oldest of them once they are older than RequestTTL, and refuses otherwise.
 	MaxUnusedClients = 100
 	// MaxGrants bounds the grants of one connection.
-	MaxGrants    = 32
-	maxRedirects = 5
+	MaxGrants = 32
+	// MaxPendingRequests bounds the authorization requests of one app that wait for the operator's decision.
+	MaxPendingRequests = 20
+	maxRedirects       = 5
 )
 
 // Scopes an app may ask for. Each allows one grant action; the operator picks the subjects or state names at consent.
 const (
 	ScopeEvents = "events:read"
 	ScopeStates = "states:read"
+	// ScopePublish lets an app publish events. It changes data, so an app is offered it only when it asks for it by name.
+	ScopePublish = "events:publish"
 )
 
 // Scope describes one scope.
@@ -74,6 +80,7 @@ type Scope struct {
 var Scopes = []Scope{
 	{Scope: ScopeEvents, Action: natsauth.ActSubscribe, Description: "Read stored events on the subjects you choose"},
 	{Scope: ScopeStates, Action: natsauth.ActState, Description: "Read the states whose names you choose"},
+	{Scope: ScopePublish, Action: natsauth.ActPublish, Description: "Publish events on the subjects you choose"},
 }
 
 // ScopeNames returns the supported scope names.
@@ -95,7 +102,7 @@ func scopeOf(a natsauth.Action) string {
 }
 
 // parseScope keeps the supported scopes of a scope parameter, in the order of Scopes. An app that names none of them
-// is offered all.
+// is offered the read scopes: publishing must be asked for.
 func parseScope(scope string) []Scope {
 	asked := strings.Fields(scope)
 	var out []Scope
@@ -105,7 +112,11 @@ func parseScope(scope string) []Scope {
 		}
 	}
 	if len(out) == 0 {
-		return slices.Clone(Scopes)
+		for _, s := range Scopes {
+			if s.Scope != ScopePublish {
+				out = append(out, s)
+			}
+		}
 	}
 	return out
 }
@@ -114,6 +125,8 @@ func parseScope(scope string) []Scope {
 var (
 	ErrNotFound     = errors.New("not found")
 	ErrInvalidToken = errors.New("invalid token")
+	// ErrUnknownToken is the ErrInvalidToken of a value that is no token this server knows: malformed, never issued or purged.
+	ErrUnknownToken = fmt.Errorf("unknown %w", ErrInvalidToken)
 )
 
 // InvalidError is a refused approval (422).
@@ -155,7 +168,7 @@ type Options struct {
 	ResourcePath string
 	// ConsentURL is the dashboard's consent page; the authorization endpoint sends the browser there with ?req=.
 	ConsentURL string
-	// Registration enables dynamic client registration. Off, clients registered earlier stop working too.
+	// Registration enables dynamic client registration. Off, no new app can register; apps registered earlier keep working.
 	Registration bool
 	// Now is the clock (tests); nil is time.Now.
 	Now func() time.Time
@@ -425,7 +438,7 @@ func (s *Server) Authorize(ctx context.Context, ip string, p AuthorizeParams) (s
 	if !s.authorizeLimit.allow(ip) {
 		return "", slowDown()
 	}
-	if !s.o.Registration || p.ClientID == "" || len(p.ClientID) > 64 {
+	if p.ClientID == "" || len(p.ClientID) > 64 {
 		return "", oauthErr(http.StatusBadRequest, "invalid_client", "unknown client_id")
 	}
 	c, err := s.client(ctx, s.db.R(), p.ClientID)
@@ -453,7 +466,21 @@ func (s *Server) Authorize(ctx context.Context, ip string, p AuthorizeParams) (s
 	}
 	handle := random()
 	now := s.now()
+	var tooMany bool
 	if err := s.db.Write(ctx, func(tx *sql.Tx) error {
+		// Requests nobody decided in time go first, then one app may hold only so many open ones: authorize is open to
+		// anyone with a client_id, and every request stores a state of up to 1000 bytes until the hourly purge.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM oauth_requests WHERE expires_at < ? AND status IN ('pending', 'denied')`, store.Ms(now)); err != nil {
+			return err
+		}
+		var open int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM oauth_requests WHERE client_id = ? AND status = 'pending'`, c.id).Scan(&open); err != nil {
+			return err
+		}
+		if open >= MaxPendingRequests {
+			tooMany = true
+			return nil
+		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO oauth_requests(id, handle_hash, client_id, redirect_uri, scope, state, code_challenge, resource,
 			created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, newID(), hash(handle), c.id, p.RedirectURI, p.Scope, p.State, p.CodeChallenge,
 			s.Resource(), store.Ms(now), store.Ms(now.Add(RequestTTL)))
@@ -461,6 +488,9 @@ func (s *Server) Authorize(ctx context.Context, ip string, p AuthorizeParams) (s
 	}); err != nil {
 		s.o.Log.ErrorContext(ctx, "oauth authorize", "err", err)
 		return "", serverErr()
+	}
+	if tooMany {
+		return "", oauthErr(http.StatusTooManyRequests, "temporarily_unavailable", "this app has too many requests waiting for approval; wait a few minutes and try again")
 	}
 	return s.o.ConsentURL + "?req=" + url.QueryEscape(handle), nil
 }

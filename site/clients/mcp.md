@@ -4,14 +4,68 @@ Pulse can serve the [Model Context Protocol](https://modelcontextprotocol.io) so
 can read your events and states. An app only ever sees what its grants allow, through the same checks as the HTTP API,
 and every tool call is written to the audit log.
 
-This release has four read-only tools:
+Twelve tools, in three groups. Every one runs the checks of the HTTP API against the grants of the token or the approved
+app, and a tool that is refused says so in plain text the model can read.
+
+**Events**
+
+| Tool | What it does | Needs |
+|---|---|---|
+| `search_events` | Events on a subject within a time range (`since`, `until`), newest first or oldest first, filtered by `type`, text or a JSON field; pages of 1–50 (default 20) with `next` | a `subscribe` grant covering the subject |
+| `get_event` | One event by sequence number, with up to 64 KiB of payload | a `subscribe` grant covering its subject |
+| `read_events` | Replay from a time or sequence, oldest first | a `subscribe` grant covering the subject |
+| `publish_event` | Publish one event (payload up to 64 KiB; `id` makes a retry harmless) | a `publish` grant covering the subject |
+
+**States**
+
+| Tool | What it does | Needs |
+|---|---|---|
+| `list_states` | States the app may read, with current values (at most 200) | `state` grants |
+| `read_state` | One state's value; with `verify` also its latest change event and whether pulsed's signature checks out | a `state` grant matching the name (and a `subscribe` grant on `evt.pulse.state.changed.<name>` for `verify`) |
+
+**The server**
 
 | Tool | What it does | Needs |
 |---|---|---|
 | `whoami` | Which identity the app uses, and its grants | — |
-| `list_states` | States the app may read, with current values (at most 200) | `state` grants |
-| `read_state` | One state's value | a `state` grant matching the name |
-| `read_events` | Stored events on a subject, oldest first, 1–50 a call with paging | a `subscribe` grant covering the subject |
+| `system_info` | Version, readiness and uptime (no addresses or settings) | — |
+| `list_streams` | The streams the grants name, with totals | any `subscribe` grant |
+| `stream_stats` | Overview of a stream: totals, events in the last hour and day, disk outlook | a `subscribe` grant on the stream |
+| `list_alerts` | Alert rules and what is firing | a `subscribe` grant on `_sys.alert.>` |
+| `alert_history` | Firing and resolved transitions, newest first | a `subscribe` grant on `_sys.alert.>` |
+
+Three read-only resources hold what `whoami` and `list_states` return (`pulse://whoami`, `pulse://states`) and a short guide
+(`pulse://guide`).
+
+Answers are sized for a model's context. A search page holds at most 50 events and each payload is cut at 1 KiB
+(`data_truncated` says so; `get_event` returns more). An event the grants do not cover reads as "event not found", the same
+as one that does not exist. State change events (`evt.pulse.state.changed.…`) carry `verified`: do not rely on one where it
+is `false`.
+
+## Examples
+
+Ask in plain language and the app picks the tools. For instance, with a token granting `subscribe` on `evt.home.>`:
+
+- "What happened at the front door yesterday evening?" → `search_events` with `subject: "evt.home.door.>"`, `since`
+  and `until` for the evening, then `get_event` for one event it wants in full.
+- "Was the garage door opened more than twice today?" → `search_events` with a `type` filter and `since` at midnight, counting
+  the events and following `next` if there are more pages.
+- "Is the stream filling up?" → `stream_stats`: totals, the last hour and day, and when the disk would be full at this rate.
+
+The same calls as raw requests (the endpoint takes JSON-RPC over POST):
+
+```sh
+curl -s https://events.example.com/api/v1/mcp \
+  -H "Authorization: Bearer pulse_<prefix>_<secret>" \
+  -H "Accept: application/json, text/event-stream" -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_events","arguments":{
+        "subject":"evt.home.door.>","since":"2026-12-10T18:00:00Z","until":"2026-12-10T23:00:00Z","limit":10}}}'
+```
+
+```json
+{ "name": "publish_event",
+  "arguments": { "subject": "evt.home.note.created", "type": "home.note.v1", "id": "note-2026-12-10-1", "data": "{\"text\":\"Back at 9\"}" } }
+```
 
 ## Turn it on
 
@@ -71,7 +125,9 @@ The app registers itself with Pulse and opens Pulse's consent page in your brows
 2. Check that you started this from the app. The name is whatever the app registered, so the page marks it as
    unverified and shows where it will send you back to.
 3. Type what the app may read: subject patterns for events and state names or patterns for states. Nothing is
-   pre-filled, and the app cannot get more than the scopes it asked for.
+   pre-filled, and the app cannot get more than the scopes it asked for. An app that also asks to publish (the
+   `events:publish` scope) gets a row for the subjects it may publish on: give it narrow ones, since whatever listens
+   there (states, outbound hooks) will act on what it publishes. For alerts, grant reading `_sys.alert.>`.
 4. Approve (this needs the `clients.write` permission and may ask you to confirm your password or sign in again), or
    deny.
 
@@ -79,7 +135,8 @@ The app then gets a one-hour access token, refreshed automatically for up to 90 
 
 To cut an app off, use **Disconnect** or **Delete app** on the MCP apps page. Its tokens stop working on the next
 request. A connection also stops working if the person who approved it is disabled or loses `clients.write`.
-`PULSE_MCP_OAUTH_REGISTRATION=false` stops new registrations and pauses every OAuth connection.
+`PULSE_MCP_OAUTH_REGISTRATION=false` stops new apps from registering; apps that are already connected keep working and
+can ask to be approved again (to cut one off, disconnect or delete it).
 
 ## What gets recorded
 
@@ -92,5 +149,10 @@ are recorded as `oauth.*` entries. The audit page's action filter `mcp.` shows o
 
 - 2 tool calls a second per identity (bursts of 60).
 - Registration 10 an hour per address and 100 an hour in total; at most 100 apps that never connected are kept.
-- Authorization requests expire after 10 minutes and codes after 1 minute.
+- Authorization requests expire after 10 minutes and codes after 1 minute; an app can have 20 open at a time.
+- After a refresh the previous access token works for another minute, so a call in flight does not fail. A refresh names
+  its `client_id` and, if it sends `scope`, the connection's own scope: the scope of a connection does not change.
+- Limits on registration, authorization and token requests count an IPv6 caller by its /64.
+- A known token that has expired or been replaced answers 401 `invalid_token`; only values that are no token at all count
+  toward a ban.
 - Redirect addresses must be https, or http on this computer (`127.0.0.1`, `localhost`, `[::1]`).
