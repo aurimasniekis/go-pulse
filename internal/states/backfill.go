@@ -842,7 +842,7 @@ func (c *catchup) read(ctx context.Context, deadline time.Time, note string) err
 					c.held = msg // the live engine has not processed it yet
 					ready = true
 				} else {
-					c.applyMsg(msg, md)
+					c.applyMsg(msg, md, false)
 					continue
 				}
 			case errors.Is(err, nats.ErrTimeout):
@@ -902,7 +902,9 @@ func (c *catchup) drained(ctx context.Context) (bool, error) {
 	return info.Delivered.Consumer <= c.lastCons, nil
 }
 
-func (c *catchup) applyMsg(msg jetstream.Msg, md *jetstream.MsgMetadata) {
+// applyMsg applies one message to the staging copy. onLoop is true when the engine's loop calls it (the hand-over's read-on):
+// the test hold (EngineOptions.backfillHold) only ever blocks the catch-up goroutine, never the loop.
+func (c *catchup) applyMsg(msg jetstream.Msg, md *jetstream.MsgMetadata, onLoop bool) {
 	seq := md.Sequence.Stream
 	c.lastSeen = seq
 	skip := c.job.skipFrom
@@ -910,6 +912,9 @@ func (c *catchup) applyMsg(msg jetstream.Msg, md *jetstream.MsgMetadata) {
 		seq > c.plan.rulesFrom, func(w *window) bool { return w.rebuilt || seq > skip })
 	if c.e.o.backfillMsg != nil {
 		c.e.o.backfillMsg()
+	}
+	if h := c.e.o.backfillHold; h != nil && !onLoop {
+		<-h
 	}
 }
 
@@ -937,7 +942,7 @@ func (e *Engine) handOver(ctx context.Context, c *catchup, note string) error {
 			}
 			msg := c.held
 			c.held = nil
-			c.applyMsg(msg, md)
+			c.applyMsg(msg, md, true)
 		}
 		if c.lastSeen >= h {
 			break

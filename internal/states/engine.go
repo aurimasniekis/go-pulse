@@ -69,10 +69,11 @@ type EngineOptions struct {
 	// beforeSweep, when set, runs at the start of every TTL sweep (tests: publish an event the engine has not seen).
 	beforeSweep func()
 	// backfillMaxMsgs and backfillMaxTime replace the catch-up caps (BackfillMaxMessages, BackfillMaxTime) in tests;
-	// backfillMsg, when set, runs in applyMsg after each message a catch-up applies (tests: slow a catch-up down or hold it, see HoldBackfill).
+	// backfillMsg, when set, runs in applyMsg after each message a catch-up applies (tests: slow a catch-up down), and backfillHold, when set, blocks the catch-up goroutine (never the engine loop) after each message it applies until the channel is closed (see HoldBackfill).
 	backfillMaxMsgs int
 	backfillMaxTime time.Duration
 	backfillMsg     func()
+	backfillHold    <-chan struct{}
 	// backfillEvent, when set, is told about catch-ups: "start", "restart" (time cap), "cancel", "fallback" and
 	// "handover", with the state's ID.
 	backfillEvent func(kind, id string)
