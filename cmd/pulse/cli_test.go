@@ -45,6 +45,24 @@ func TestParseSince(t *testing.T) {
 	}
 }
 
+func TestSubUntilFlags(t *testing.T) {
+	cmd := newRootCmd()
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs([]string{"sub", "evt.x.>", "--until", "soon"})
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "--until") {
+		t.Fatalf("bad until: %v", err)
+	}
+	cmd = newRootCmd()
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs([]string{"sub", "evt.x.>", "--since", "1h", "--until", "2h"})
+	if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "after --until") {
+		t.Fatalf("since after until: %v", err)
+	}
+}
+
 func run(t *testing.T, args ...string) string {
 	t.Helper()
 	cmd := newRootCmd()
@@ -107,5 +125,19 @@ func TestCLIPubSubFlow(t *testing.T) {
 	}
 	if out := run(t, "sub", "evt.test.>", "--seq", "1", "-n", "1"); !strings.HasPrefix(out, "1 ") {
 		t.Fatalf("plain sub: %q", out)
+	}
+
+	// --until: a window in the past ends by itself (exit 0) without -n; a window that ends before the event is empty.
+	out = run(t, "sub", "evt.test.>", "--since", "3h", "--until", "2h")
+	if strings.TrimSpace(out) != "" {
+		t.Fatalf("until in the past: %q", out)
+	}
+	if out := run(t, "sub", "evt.test.>", "--since", "1h", "--until", time.Now().Add(time.Hour).Format(time.RFC3339Nano), "-n", "1"); !strings.HasPrefix(out, "1 ") {
+		t.Fatalf("until in the future: %q", out)
+	}
+	run(t, "pub", "evt.test.thing.later", "{}")
+	out = run(t, "sub", "evt.test.>", "--seq", "1", "--until", "0s")
+	if strings.Count(out, "\n") != 2 {
+		t.Fatalf("until now should print both events: %q", out)
 	}
 }

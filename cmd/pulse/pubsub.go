@@ -203,9 +203,13 @@ func oneLine(e pulse.Event) string {
 	return fmt.Sprintf("%d %s %s %s %s", e.Sequence, e.StreamTime.UTC().Format(time.RFC3339Nano), e.Subject, typ, data)
 }
 
+// untilIdle is how long a subscription with --until may stay quiet, once the wall clock is past the time, before it
+// is taken to have delivered the whole window.
+const untilIdle = 2 * time.Second
+
 func newSubCmd() *cobra.Command {
 	var cf connFlags
-	var since, durable string
+	var since, until, durable string
 	var seq uint64
 	var onlyNew, asJSON bool
 	var limit int
@@ -214,10 +218,24 @@ func newSubCmd() *cobra.Command {
 		Short: "Subscribe to events; replays history with --since or --seq",
 		Example: `  pulse sub 'evt.home.>' --since 2026-01-01
   pulse sub 'evt.github.>' --since 24h --json
-  pulse sub 'evt.home.>' --durable indexer`,
+  pulse sub 'evt.home.>' --durable indexer
+  pulse sub 'evt.home.>' --since 2026-01-01 --until 2026-01-02 --json`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			var opts []pulse.SubOption
+			var untilT time.Time
+			if until != "" {
+				t, err := parseSince(until, time.Now())
+				if err != nil {
+					return fmt.Errorf("--until: %w", err)
+				}
+				untilT = t
+				if since != "" {
+					if st, err := parseSince(since, time.Now()); err == nil && st.After(t) {
+						return fmt.Errorf("--since %s is after --until %s", st.UTC().Format(time.RFC3339), t.UTC().Format(time.RFC3339))
+					}
+				}
+			}
 			switch {
 			case since != "":
 				t, err := parseSince(since, time.Now())
@@ -262,11 +280,35 @@ func newSubCmd() *cobra.Command {
 			defer s.Stop()
 			go func() {
 				defer close(done)
+				// Once the wall clock is past --until nothing can be stored at or before it any more, so a quiet
+				// subscription (no event for untilIdle) has delivered the whole window.
+				idle := time.NewTimer(time.Hour)
+				defer idle.Stop()
 				for {
+					if !untilT.IsZero() {
+						wait := time.Until(untilT) + untilIdle
+						if wait < untilIdle {
+							wait = untilIdle
+						}
+						if !idle.Stop() {
+							select {
+							case <-idle.C:
+							default:
+							}
+						}
+						idle.Reset(wait)
+					}
 					select {
 					case <-ctx.Done():
 						return
+					case <-idle.C:
+						cancel()
+						return
 					case e := <-events:
+						if !untilT.IsZero() && e.StreamTime.After(untilT) {
+							cancel()
+							return
+						}
 						if asJSON {
 							_ = enc.Encode(toJSON(e))
 						} else {
@@ -286,6 +328,7 @@ func newSubCmd() *cobra.Command {
 	}
 	cf.register(cmd)
 	cmd.Flags().StringVar(&since, "since", "", "replay from a time: RFC 3339, YYYY-MM-DD, or a duration (24h, 7d)")
+	cmd.Flags().StringVar(&until, "until", "", "stop (exit 0) once events pass this stored time, inclusive: RFC 3339, YYYY-MM-DD, or a duration ago (1h = an hour ago)")
 	cmd.Flags().Uint64Var(&seq, "seq", 0, "replay from a stream sequence")
 	cmd.Flags().BoolVar(&onlyNew, "new", false, "only events published from now on")
 	cmd.Flags().StringVar(&durable, "durable", "", "durable consumer name (needs a durable grant)")

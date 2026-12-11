@@ -66,11 +66,13 @@ pulse sub <filter>
 pulse sub 'evt.home.>' --since 2026-01-01
 pulse sub 'evt.github.>' --since 24h --json
 pulse sub 'evt.home.>' --durable indexer
+pulse sub 'evt.home.>' --since 2026-01-01 --until 2026-01-02   # replay one window, then exit 0
 ```
 
 | Flag | Meaning |
 |---|---|
 | `--since` | Replay from a time: RFC 3339, `YYYY-MM-DD` (also with `THH:MM[:SS]`, local time), or a duration (`90m`, `24h`, `7d`, `2w`) |
+| `--until` | Stop and exit 0 once events pass this stored time (inclusive). Same forms as `--since`; a duration counts back from now. Combine with `--since`/`--seq` to replay a window; `--since` after `--until` is an error. Once the time has passed, a quiet subscription ends after 2 s |
 | `--seq` | Replay from a stream sequence |
 | `--new` | Only events published from now on |
 | `--durable name` | Use the durable consumer `<client-id>_<name>` (needs a `durable` grant) |
