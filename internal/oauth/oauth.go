@@ -555,7 +555,7 @@ type Request struct {
 	RedirectURI  string    `json:"redirect_uri"`
 	RedirectHost string    `json:"redirect_host" doc:"Where the browser is sent after the decision"`
 	Scopes       []Scope   `json:"scopes" doc:"What the app asks for; the operator chooses the grants within these"`
-	Tools        []string  `json:"tools,omitempty" doc:"The MCP tools the app is limited to now, if an operator limited it; absent means every tool"`
+	Tools        []string  `json:"tools,omitzero" doc:"The MCP tools the app is limited to now, if an operator limited it; absent means every tool, an empty list no tool"`
 	ExpiresAt    time.Time `json:"expires_at"`
 }
 
