@@ -25,6 +25,11 @@ provenance. The [GitHub releases](https://github.com/aurimasniekis/go-pulse/rele
    applies SQLite migrations at start.
 5. Check `curl -fsS 127.0.0.1:9464/readyz`, the System page and the Alerts page.
 
+## Upgrading to 0.2.1
+
+- **Migrations.** None. pulsed applies no new SQLite migrations in 0.2.1.
+- **Configuration.** No changes: no new, renamed or removed `PULSE_*` variables.
+
 ## Upgrading to 0.2.0
 
 - **Migrations.** pulsed applies SQLite migrations 0015 to 0018 at start: MCP OAuth (0015), MCP tool allowlists (0016),
