@@ -124,6 +124,10 @@ The current release is **0.2.0**. These items are still open:
   validation, step-up, linking), not yet against a live provider such as Keycloak or Entra ID.
 - **AI apps (MCP) not tried live.** The MCP server and its OAuth flow are tested against in-process clients, not live
   Claude or ChatGPT connections.
+- **State actions on live notifiers.** Telegram and Discord alert actions are not yet verified against the live
+  services.
+- **Terraform.** The `pulse_state_action` resource and MCP tool allowlists arrive with the Terraform provider's own
+  release.
 - **No visual regression tests** for the dashboard; browser tests run in Chromium only.
 - **States follow-ups.** No SSE watch, NATS read path, SDK read helpers or `pulse state get` yet.
 - **Consumer scoping.** A `subscribe` grant can pull from another client's consumer on the same stream if it

@@ -29,6 +29,15 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 - The prod-profile refusals do not yet cover every unsafe combination, and the refusal to put the database on a network filesystem is implemented but untested.
 - The Terraform provider's `pulse_state_action` resource and MCP tool allowlists arrive with the provider's own release.
 
+### Security
+
+- Changes that widen access, so review them before you enable the features: the MCP server with its OAuth 2.1 flow and
+  new credential types (ADR-0049, ADR-0050); `publish_event`, the first MCP tool that publishes, behind the
+  `events:publish` scope and a `publish` grant; the `webhooks.replay` permission for replaying stored events to a
+  webhook (ADR-0053); and a `blobs` grant that may now delete consumers. The MCP server is off by default.
+- Hardening: corrupt or stale MCP tool allowlists fail closed, deleted MCP apps are remembered so their tokens stay
+  refused, client account updates that shrink the account are always applied, and the state-read grant check is stricter.
+
 ### Added
 
 - `pulse sub --until <time|duration>`: stop the subscription (exit 0) once events pass that stored time, inclusive, for replay
@@ -101,6 +110,7 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ### Changed
 
+- Built with Go 1.27.5; `golang.org/x/net` and the other `golang.org/x/` modules are refreshed.
 - Docs: the README and the website cover States and AI apps (MCP): feature entries, a refreshed screenshot table (Overview,
   Live tail, States, the MCP apps page and the consent page among them), and a dashboard guide section for the MCP apps
   page and the consent page. The screenshots were regenerated for the current dashboard (the MCP apps entry in the
