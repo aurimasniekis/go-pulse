@@ -82,6 +82,8 @@ limits paths on the public host, allow `/api/v1/mcp`, `/oauth/` and `/.well-know
 
 The **MCP apps** page in the dashboard (under Access) shows the MCP URL, whether OAuth is on, and the connected apps.
 
+<Shot name="mcp-apps" themed alt="The MCP apps page with connection snippets, the tools and the connected apps" caption="The MCP apps page" />
+
 ## Apps that accept a header: use an HTTP token
 
 Create an [HTTP token](/clients/http#tokens) with only what the app should read, for example `state` on `home.*` and
@@ -130,6 +132,8 @@ The app registers itself with Pulse and opens Pulse's consent page in your brows
    there (states, outbound hooks) will act on what it publishes. For alerts, grant reading `_sys.alert.>`.
 4. Approve (this needs the `clients.write` permission and may ask you to confirm your password or sign in again), or
    deny.
+
+<Shot name="connect" themed alt="The consent page for an app that asks to read events and states and to publish, with the grants filled in" caption="The consent page: you type what the app may read and publish" />
 
 The app then gets a one-hour access token, refreshed automatically for up to 90 days. After that, approve it again.
 

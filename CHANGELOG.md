@@ -43,6 +43,12 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ### Changed
 
+- Docs: the README and the website cover States and AI apps (MCP): feature entries, a refreshed screenshot table (Overview,
+  Live tail, States, the MCP apps page and the consent page among them), and a dashboard guide section for the MCP apps
+  page and the consent page. The screenshots were regenerated for the current dashboard (the MCP apps entry in the
+  sidebar, the MCP settings) and the screenshot stack now runs with MCP and OAuth on.
+- Docs site tooling: vite and esbuild are pinned to patched versions through a pnpm override (vite 6.4.6, esbuild 0.25.12),
+  which closes the nine Dependabot alerts in `site/pnpm-lock.yaml`. The site content is unchanged.
 - Python and TypeScript SDKs: a subscription to events under `evt.pulse.state.>` (or `evt.>`) now verifies each state change
   signature before yielding it. An existing subscriber that has no state keys stops receiving those events (a single
   `StateKeysMissing` error is reported through `on_error`/`onError`) until it passes `state_keys`/`stateKeys` or
@@ -101,6 +107,9 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ### Fixed
 
+- `pulsed banagent` no longer logs a WARN when pulsed is still starting: failed polls of the ban feed before the first
+  success (for up to 30 seconds) log at INFO. A feed that is lost after it has worked, or that stays down past that,
+  still warns.
 - Client account updates that shrink the account (for example after a revocation) are always applied, even when the
   account is over the size limit, so the sync no longer fails on the size guard in that state.
 - The Explorer, the replay API and the dashboard no longer fail a whole page because one stored event has an unreadable
