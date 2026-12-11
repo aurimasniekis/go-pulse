@@ -57,7 +57,6 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 - Docs: the dashboard guide and every screenshot in `site/public/screenshots` show the v0.2.0 interface (placeholder data),
   including the Overview, Explorer, Live tail, States and the three Settings tabs, with the keyboard shortcuts.
 
-
 ## [0.1.9] - 2026-12-01
 
 ### Known limitations

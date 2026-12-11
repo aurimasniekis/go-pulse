@@ -44,28 +44,21 @@ whether `pulsed` is connected to NATS.
 
 The first page. A **health strip** across the top shows NATS, JetStream, the States engine, backups, certificates and
 alerts, each with its tone and a link to its page. Two selections sit above the cards: a **stream** and a **range** (1 h,
-24 h, 7 d, 30 d or 1 y). Both are kept in the URL, so a view can be bookmarked, and the figures refresh every 15 seconds.
+24 h, 7 d, 30 d or 1 y). Both are kept in the URL, so a view can be bookmarked. The overview figures refresh every 15 seconds, most other cards every 5 to 30 seconds, and the throughput chart every 15 seconds for the 1 h range and every 60 seconds for longer ranges.
 
-<Shot name="overview" themed alt="Overview with the health strip, KPIs, throughput chart, streams, NATS server and storage cards, top domains and the needs-attention list" caption="Overview" />
+<Shot name="overview" themed alt="Overview with the health strip, KPI cards, throughput chart, and the streams and NATS server cards" caption="Overview" />
 
-The KPI row shows the events stored in the range with the change against the period before it, the rate over the last
-hour with its peak, the stream's size against its limit, and the **retention horizon**: how much history fits in
-`max_bytes` at the current daily volume (meaningful after a day of traffic). The throughput chart follows the same stream
-and range; it can be split by total, by type or by domain (the first subject tokens), and count events or bytes.
+The KPI row has six cards: **Stored events** (the stream's total, with the age of its oldest event), **Events** for the range with the change against the period before it, the **rate** over the last hour with its peak, the **stream size** against its limit, the **retention horizon** (how much history fits in `max_bytes` at the current daily volume; meaningful after a day of traffic), and **Connections**, with subscriptions and slow consumers. The throughput chart follows the same stream and range; it can be split by total, by type or by domain (the first subject tokens), and count events or bytes.
 
-The **Streams** card lists each stream with a fill bar against its limit. The **NATS server** card shows the TLS setting,
-the mode, leaf nodes and routes, connections and slow consumers; **Storage & retention** shows JetStream usage and errors.
-The **top domains, types or subjects** card ranks domains and types over the last 24 hours and subjects over 7 days
-(choose with *Rank by*); click an entry to open it in the Explorer.
+The **Streams** card lists each stream with a fill bar against its limit. The **NATS server** card shows the server and mode, client TLS, leaf nodes and routes, connections, memory and CPU, slow consumers and **JetStream API errors**. **Storage & retention** shows the average bytes per day, the stream's limit, how much history it holds and when it reaches the limit, the subject index (subjects indexed against its cap) and the JetStream store's disk use against its maximum. The **top** card ranks domains and types over the last 24 hours and subjects over 7 days; *Rank by* switches between Domains, Types and Subjects, and clicking an entry opens it in the Explorer.
 
 **Needs attention** lists what wants a look: firing alerts, States evaluation errors, outbound webhooks whose last
-delivery failed for good or that are paused with events waiting, and active bans. Each entry links to its page. Cards for
-pages you may not read are left out.
+delivery failed for good or that are paused with events waiting, and active bans. Each entry links to its page. Only the health items and the needs-attention entries depend on your role: items for pages you may not read are left out.
 
 ### Explorer
 
 Browse stored events in any stream, newest or oldest first, by subject filters, type (or `(untyped)`), headers,
-payload text or a JSON path and value, from a sequence or a time, up to an end sequence or an end time. Times are stream
+payload text or a JSON path and value, with the sequence and stored-time bounds described below. Times are stream
 time (when NATS stored the event), not the event's own `ce-time`. Filters on type, headers and payload run in `pulsed`
 within a scan budget (50,000 messages, 64 MB or 3 seconds per page); when the budget runs out, **Continue scan** picks
 up where it stopped. The URL holds the filters, so a view can be bookmarked. **Publish event** sends one event as the
@@ -74,6 +67,8 @@ operator.
 <Shot name="publish-event" alt="The Publish event dialog with a subject, type, payload and extra headers" caption="Publish event" />
 
 <Shot name="explorer" themed alt="The Explorer with filters and a table of events" caption="Explorer" />
+
+The sequence fields are **From seq** (oldest first: the first sequence to read, scanning up), **Start at seq** (newest first: the newest sequence to read, scanning down) and **Up to seq**, an inclusive ceiling that bounds the read in either direction. An oldest-first **From seq** can't be combined with a range start, and From seq can't be above Up to seq; the form flags either clash. The time field is **Stored time**: a preset (such as Last hour, or Custom) with a **Start** and an **End**, both optional.
 
 A strip above the table shows how far the scan got: the last scanned sequence, its share of the stream, the matches loaded and the
 seconds spent (timed by the browser). A page that scanned its budget without a match reads "No match yet", not "No events match":
@@ -91,8 +86,7 @@ closes, `f` jumps to the subject filter. The pane's event is the `focus` paramet
 ### Live tail
 
 New events as they arrive, filtered by subject and, as in the Explorer, by type, headers and payload (the server applies
-the filters, so events that do not match never count against the rate limit); a session can also start from a stream
-sequence. Each session is limited to 200 events per second; excess events are sampled out and counted, and the Explorer
+the filters, so events that do not match never count against the rate limit). Each session is limited to 200 events per second; excess events are sampled out and counted, and the Explorer
 still has every stored event. At most 10 tail sessions run at once.
 
 Edit the filters while the tail runs and it follows them. **Pause** holds new events instead of dropping them: a counter
@@ -244,13 +238,13 @@ exists now. Existing streams are skipped unless you choose **Replace** and type 
 
 ### Settings
 
-Three tabs. **Preferences** sets display options for this browser only (the time zone for timestamps).
+Three tabs. **Preferences** sets display options for this browser only: the color scheme (System, Light or Dark) and the time zone for timestamps.
 **Server configuration** (`/settings?tab=server`) shows `pulsed`'s effective configuration, read-only; secrets appear
 only as set or not set. `pulsed` is configured with `PULSE_*` environment variables: change them in the deployment and
 restart. **Single sign-on** (administrators, `/settings?tab=sso`) adds OpenID Connect providers, maps provider groups to
 roles, runs a test login, and turns password sign-in off once SSO works.
 
-<Shot name="settings" alt="Settings with the display time zone" caption="Settings: preferences" />
+<Shot name="settings" alt="Preferences with the color scheme (System, Light or Dark) and the display time zone" caption="Settings: preferences" />
 
 <Shot name="settings-server" alt="Server configuration: the effective PULSE_* settings, with secrets shown only as set or not set" caption="Settings: server configuration" />
 
