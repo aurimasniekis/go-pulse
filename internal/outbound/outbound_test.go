@@ -225,6 +225,39 @@ func TestDeadLetterThenNext(t *testing.T) {
 	}
 }
 
+// A manual retry reports the subject the event is stored under, not a Nats-Subject header a publisher set.
+func TestRetryIgnoresForgedSubjectHeader(t *testing.T) {
+	f := setup(t, []string{"127.0.0.0/8"})
+	ctx := context.Background()
+	sk, srv := newSink(func(int) int { return http.StatusOK })
+	defer srv.Close()
+	h, _, err := f.svc.Create(ctx, Input{Name: "forged", Filter: "evt.fg.>", URL: srv.URL}, audit.System)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := nats.NewMsg("evt.fg.real.one")
+	m.Data = []byte("1")
+	m.Header.Set("ce-type", "test.v1")
+	m.Header.Set("Nats-Subject", "evt.other.forged.subject")
+	if _, err := f.js.PublishMsg(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	if reqs := sk.wait(t, 1); reqs[0].headers.Get("Pulse-Subject") != "evt.fg.real.one" {
+		t.Fatalf("delivery subject %q", reqs[0].headers.Get("Pulse-Subject"))
+	}
+	ds := f.waitDeliveries(t, h.ID, 1)
+	if _, err := f.svc.Retry(ctx, ds[0].ID, audit.System); err != nil {
+		t.Fatal(err)
+	}
+	reqs := sk.wait(t, 2)
+	if got := reqs[1].headers.Get("Pulse-Subject"); got != "evt.fg.real.one" {
+		t.Fatalf("retry subject %q", got)
+	}
+	if ds, _ := f.svc.Deliveries(ctx, h.ID, 0, 10); len(ds) < 2 || ds[0].Subject != "evt.fg.real.one" || ds[0].Outcome != "manual" {
+		t.Fatalf("retry log %+v", ds)
+	}
+}
+
 func TestPauseResumeKeepsPosition(t *testing.T) {
 	f := setup(t, []string{"127.0.0.0/8"})
 	ctx := context.Background()
