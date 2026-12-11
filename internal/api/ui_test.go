@@ -3,10 +3,28 @@ package api
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"testing/fstest"
 )
+
+// The dashboard's favicon set must exist in web/public (vite copies it into the embedded build, which uiHandlerFS
+// serves from the root) and index.html must link every file.
+func TestUIFaviconAssets(t *testing.T) {
+	index, err := os.ReadFile("../../web/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"favicon.svg", "favicon-32.png", "icon-192.png", "apple-touch-icon.png"} {
+		if st, err := os.Stat("../../web/public/" + f); err != nil || st.Size() == 0 {
+			t.Fatalf("web/public/%s missing or empty: %v", f, err)
+		}
+		if !strings.Contains(string(index), "/"+f) {
+			t.Fatalf("web/index.html does not link /%s", f)
+		}
+	}
+}
 
 func TestUIHandler(t *testing.T) {
 	get := func(h http.Handler, path string) *httptest.ResponseRecorder {
