@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react'
+import { act, screen } from '@testing-library/react'
 import { renderWithTheme } from '@/test/render'
 import { GrantChips, grantLabel } from './index'
 
@@ -22,4 +22,15 @@ test('GrantChips shows every grant when few and folds the rest into "+N more"', 
 test('GrantChips says so when there are no grants', () => {
   renderWithTheme(<GrantChips grants={[]} />)
   expect(screen.getByText('no grants')).toBeInTheDocument()
+})
+
+test('the "+N more" trigger is keyboard reachable and shows the full list on focus', async () => {
+  const grants = Array.from({ length: 6 }, (_, i) => ({ action: 'subscribe' as const, subject: `evt.room${i}.>` }))
+  renderWithTheme(<GrantChips grants={grants} />)
+  const trigger = screen.getByRole('button', { name: /2 more grants/ })
+  await act(async () => trigger.focus())
+  expect(trigger).toHaveFocus()
+  const tip = await screen.findByRole('tooltip')
+  expect(tip).toHaveTextContent('subscribe evt.room5.>')
+  expect(tip).toHaveTextContent('subscribe evt.room0.>')
 })

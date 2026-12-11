@@ -16,7 +16,7 @@ func TestUIFaviconAssets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"favicon.svg", "favicon-32.png", "icon-192.png", "apple-touch-icon.png"} {
+	for _, f := range []string{"favicon.svg", "favicon-32.png", "icon-192.png", "apple-touch-icon.png", "manifest.webmanifest"} {
 		if st, err := os.Stat("../../web/public/" + f); err != nil || st.Size() == 0 {
 			t.Fatalf("web/public/%s missing or empty: %v", f, err)
 		}
@@ -41,15 +41,23 @@ func TestUIHandler(t *testing.T) {
 		t.Fatalf("api path: %d", r.Code)
 	}
 	built := uiHandlerFS(fstest.MapFS{
-		"index.html":      {Data: []byte("<html>app</html>")},
-		"assets/app-1.js": {Data: []byte("console.log(1)")},
-		"favicon.svg":     {Data: []byte("<svg/>")},
+		"index.html":           {Data: []byte("<html>app</html>")},
+		"assets/app-1.js":      {Data: []byte("console.log(1)")},
+		"favicon.svg":          {Data: []byte("<svg/>")},
+		"favicon-32.png":       {Data: []byte("\x89PNG\r\n\x1a\n")},
+		"manifest.webmanifest": {Data: []byte("{}")},
 	})
 	if r := get(built, "/alerts"); r.Code != http.StatusOK || !strings.Contains(r.Body.String(), "app") || r.Header().Get("Cache-Control") != "no-cache" {
 		t.Fatalf("SPA fallback: %d %v", r.Code, r.Header())
 	}
 	if r := get(built, "/assets/app-1.js"); r.Code != http.StatusOK || !strings.Contains(r.Header().Get("Cache-Control"), "immutable") {
 		t.Fatalf("asset: %d %v", r.Code, r.Header())
+	}
+	for path, ct := range map[string]string{"/favicon.svg": "image/svg+xml", "/favicon-32.png": "image/png", "/manifest.webmanifest": "application/manifest+json"} {
+		r := get(built, path)
+		if r.Code != http.StatusOK || !strings.HasPrefix(r.Header().Get("Content-Type"), ct) || r.Header().Get("Cache-Control") != "public, max-age=86400" {
+			t.Fatalf("%s: %d %v", path, r.Code, r.Header())
+		}
 	}
 	if r := get(built, "/api/admin/v1/unknown"); r.Code != http.StatusNotFound {
 		t.Fatalf("api path through UI: %d", r.Code)

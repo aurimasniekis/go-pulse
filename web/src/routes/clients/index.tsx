@@ -29,14 +29,14 @@ export function StatusBadge({ c }: { c: ClientDTO }) {
   )
 }
 
-export function grantSummary(gs: Grant[]): string {
-  if (!gs.length) return 'no grants'
-  return gs.map((g) => (g.action === 'blobs' ? 'blobs' : `${g.action} ${g.subject}${g.name ? ` (${g.name})` : ''}`)).join(', ')
-}
-
 /** One grant as a short label: "publish evt.home.>", "blobs". */
 export function grantLabel(g: Grant): string {
   return g.action === 'blobs' ? 'blobs' : `${g.action} ${g.subject}${g.name ? ` (${g.name})` : ''}`
+}
+
+export function grantSummary(gs: Grant[]): string {
+  if (!gs.length) return 'no grants'
+  return gs.map(grantLabel).join(', ')
 }
 
 const SHOWN_GRANTS = 4
@@ -54,14 +54,30 @@ export function GrantChips({ grants }: { grants: Grant[] }) {
   const rest = grants.slice(SHOWN_GRANTS)
   return (
     <Group gap={4} data-testid="grant-chips">
-      {shown.map((g, i) => (
-        <Badge key={i} size="sm" variant="light" color="gray" tt="none" ff="monospace" fw={400}>
+      {shown.map((g) => (
+        <Badge key={grantLabel(g)} size="sm" variant="light" color="gray" tt="none" ff="monospace" fw={400} title={grantLabel(g)}>
           {grantLabel(g)}
         </Badge>
       ))}
       {rest.length > 0 && (
-        <Tooltip label={grants.map(grantLabel).join('\n')} multiline maw={480} style={{ whiteSpace: 'pre-line', fontFamily: 'var(--mantine-font-family-monospace)' }}>
-          <Badge size="sm" variant="outline" color="gray" tt="none" fw={500} style={{ cursor: 'default' }}>
+        <Tooltip
+          label={grants.map(grantLabel).join('\n')}
+          multiline
+          maw={480}
+          events={{ hover: true, focus: true, touch: true }}
+          style={{ whiteSpace: 'pre-line', fontFamily: 'var(--mantine-font-family-monospace)' }}
+        >
+          <Badge
+            component="button"
+            type="button"
+            size="sm"
+            variant="outline"
+            color="gray"
+            tt="none"
+            fw={500}
+            aria-label={`${rest.length} more grants: show all`}
+            style={{ cursor: 'default' }}
+          >
             +{rest.length} more
           </Badge>
         </Tooltip>
@@ -157,12 +173,12 @@ function Clients() {
         }
       />
       <ErrorAlert error={clients.error} />
-      <Table.ScrollContainer minWidth={800}>
+      <Table.ScrollContainer minWidth={960}>
         <Table striped data-testid="clients-table">
           <Table.Thead>
             <Table.Tr>
-              <Table.Th>Name</Table.Th>
-              <Table.Th w={120}>Status</Table.Th>
+              <Table.Th miw={160}>Name</Table.Th>
+              <Table.Th miw={130}>Status</Table.Th>
               <Table.Th w="42%">Grants</Table.Th>
               <Table.Th ta="right" w={1}>Connections</Table.Th>
               <Table.Th w={1}>Expires</Table.Th>
@@ -179,17 +195,19 @@ function Clients() {
             )}
             {(clients.data ?? []).map((c) => (
               <Table.Tr key={c.id}>
-                <Table.Td style={{ whiteSpace: 'nowrap' }}>
-                  <Anchor size="sm" fw={500} renderRoot={(p) => <Link {...p} to="/clients/$id" params={{ id: c.id }} />}>
-                    {c.name}
-                  </Anchor>
-                  {c.tags.map((t) => (
-                    <Badge key={t} size="xs" variant="outline" color="gray" ml={4}>
-                      {t}
-                    </Badge>
-                  ))}
+                <Table.Td>
+                  <Group gap={4} align="center" style={{ overflowWrap: 'anywhere' }}>
+                    <Anchor size="sm" fw={500} renderRoot={(p) => <Link {...p} to="/clients/$id" params={{ id: c.id }} />}>
+                      {c.name}
+                    </Anchor>
+                    {c.tags.map((t) => (
+                      <Badge key={t} size="xs" variant="outline" color="gray">
+                        {t}
+                      </Badge>
+                    ))}
+                  </Group>
                 </Table.Td>
-                <Table.Td style={{ whiteSpace: 'nowrap' }}>
+                <Table.Td style={{ whiteSpace: 'nowrap', minWidth: 130 }}>
                   <StatusBadge c={c} />
                 </Table.Td>
                 <Table.Td>

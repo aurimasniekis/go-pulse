@@ -39,6 +39,12 @@ func uiHandlerFS(fsys fs.FS) http.Handler {
 			if st, err := fs.Stat(fsys, p); err == nil && !st.IsDir() {
 				if strings.HasPrefix(p, "assets/") {
 					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+				} else {
+					// Root static files (favicons, manifest): unhashed, so a day.
+					w.Header().Set("Cache-Control", "public, max-age=86400")
+					if strings.HasSuffix(p, ".webmanifest") {
+						w.Header().Set("Content-Type", "application/manifest+json")
+					}
 				}
 				files.ServeHTTP(w, r)
 				return
