@@ -166,6 +166,16 @@ with the reason. Such tokens show **Never** in the Expires column until you revo
 
 <Shot name="tokens" alt="HTTP tokens with grants, networks and last use" caption="HTTP tokens" />
 
+### MCP apps
+
+How AI apps connect over the [Model Context Protocol](/clients/mcp): the MCP URL with snippets for apps that take a
+bearer token, whether OAuth is on, the tools with the grant each needs, and the prompts with the tools they use. The
+**HTTP tokens** card and the **Connected apps** table show which tools each token or app may use (**All tools** or, for
+example, **3 of 12 tools**). **Limit tools** opens a dialog: turn off **Every tool** and tick the tools it may use; it
+also lists the prompts the app will get. Connected apps can be disconnected or deleted. When an app connects with OAuth,
+the consent page shows what it asks for, the grants you type, and the same tool choice, starting from the app's current
+setting.
+
 ### Webhooks
 
 **Inbound** hooks turn signed requests from GitHub, Stripe or any HMAC sender into events. **Outbound** hooks deliver

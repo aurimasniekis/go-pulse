@@ -1081,6 +1081,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/mcp/apps/{id}/tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Limit the tools of an app
+         * @description Sets the MCP tools an app may list and call, for every connection of it from its next call. This only narrows what the app can do: each tool still checks the connection's grants.
+         */
+        put: operations["set-mcp-app-tools"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/mcp/connections/{id}/revoke": {
         parameters: {
             query?: never;
@@ -1132,7 +1152,7 @@ export interface paths {
         put?: never;
         /**
          * Approve an app
-         * @description Connects the app with exactly these grants, within the scopes it asked for. Needs a recent sign-in.
+         * @description Connects the app with exactly these grants, within the scopes it asked for, and optionally limits the MCP tools it may use. Needs a recent sign-in.
          */
         post: operations["approve-mcp-request"];
         delete?: never;
@@ -1155,6 +1175,26 @@ export interface paths {
          * @description The app is told the request was denied. Nothing is shared.
          */
         post: operations["deny-mcp-request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mcp/tokens/{id}/tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Limit the MCP tools of an HTTP token
+         * @description Sets the MCP tools an HTTP token may list and call when it is used as an MCP bearer token, from its next request. It does not change what the token may do on the token API.
+         */
+        put: operations["set-mcp-token-tools"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2245,6 +2285,8 @@ export interface components {
             /** @description The name the app gave itself (not verified) */
             name: string;
             redirect_uris: string[];
+            /** @description The only MCP tools the app may list and call; absent means every tool */
+            tools?: string[];
         };
         "Approve-mcp-requestRequest": {
             /**
@@ -2257,6 +2299,8 @@ export interface components {
             grants: components["schemas"]["Grant"][];
             /** @description The req parameter of the consent page */
             req: string;
+            /** @description The MCP tools the app may use; absent keeps the app's current setting (every tool for a new app) */
+            tools?: components["schemas"]["ToolAccess"];
         };
         AuditPage: {
             /**
@@ -3459,10 +3503,16 @@ export interface components {
             mcp_url: string;
             /** @description Remote apps can connect with OAuth */
             oauth_enabled: boolean;
+            /** @description Every MCP prompt with the tools it uses */
+            prompts: components["schemas"]["MCPPromptInfo"][];
             /** @description Apps can register themselves (dynamic client registration) */
             registration_enabled: boolean;
             /** @description What an app can ask for */
             scopes: components["schemas"]["Scope"][];
+            /** @description Active HTTP tokens, which can also be used as MCP bearer tokens */
+            tokens: components["schemas"]["MCPToken"][];
+            /** @description Every MCP tool; an allowlist names some of these */
+            tools: components["schemas"]["MCPToolInfo"][];
         };
         MCPDecision: {
             /**
@@ -3474,6 +3524,12 @@ export interface components {
             /** @description Send the browser here to return to the app */
             redirect_to: string;
         };
+        MCPPromptInfo: {
+            name: string;
+            title: string;
+            /** @description The tools it uses; an app sees it only if it may call all of them */
+            tools: string[];
+        };
         MCPRequest: {
             /**
              * Format: uri
@@ -3481,6 +3537,8 @@ export interface components {
              * @example /api/admin/v1/schemas/MCPRequest.json
              */
             readonly $schema?: string;
+            /** @description Every MCP tool, to choose the app's tools from */
+            available_tools: components["schemas"]["MCPToolInfo"][];
             /** @description Whether you may approve it (approving needs clients.write) */
             can_approve: boolean;
             client_id: string;
@@ -3495,6 +3553,24 @@ export interface components {
             redirect_uri: string;
             /** @description What the app asks for; the operator chooses the grants within these */
             scopes: components["schemas"]["Scope"][];
+            /** @description The MCP tools the app is limited to now, if an operator limited it; absent means every tool */
+            tools?: string[];
+        };
+        MCPToken: {
+            id: string;
+            /** Format: date-time */
+            last_used_at?: string;
+            name: string;
+            prefix: string;
+            /** @description The only MCP tools the token may list and call; absent means every tool */
+            tools?: string[];
+        };
+        MCPToolInfo: {
+            /** @description What it does */
+            does: string;
+            name: string;
+            /** @description The grant it needs */
+            needs: string;
         };
         Mapping: {
             /**
@@ -4695,6 +4771,8 @@ export interface components {
             /** Format: date-time */
             last_used_at?: string;
             last_used_ip?: string;
+            /** @description The only MCP tools this token may list and call; absent means every tool */
+            mcp_tools?: string[];
             name: string;
             /** @description The token has no expiry and stays active until revoked */
             never_expires: boolean;
@@ -4724,6 +4802,18 @@ export interface components {
             name: string;
             /** @description No expiry; the token stays active until revoked. Exclusive with expires_in_days. Only narrow grants qualify (422 otherwise): publish grants on subjects starting with literal evt.<domain>.<entity>, with at least 4 tokens, no '>' and '*' only from the 4th token; and state grants on one state name or a pattern without '>' whose first token is literal and not pulse. */
             never_expires?: boolean;
+        };
+        ToolAccess: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/ToolAccess.json
+             */
+            readonly $schema?: string;
+            /** @description Every tool (the default). The grants still decide what each tool may read or publish. */
+            all: boolean;
+            /** @description With all false: the only tools the app may list and call */
+            tools?: string[];
         };
         "Update-client-grantsRequest": {
             /**
@@ -7335,6 +7425,39 @@ export interface operations {
             };
         };
     };
+    "set-mcp-app-tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToolAccess"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     "revoke-mcp-connection": {
         parameters: {
             query?: never;
@@ -7450,6 +7573,39 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["MCPDecision"];
                 };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "set-mcp-token-tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToolAccess"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Error */
             default: {

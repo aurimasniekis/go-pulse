@@ -20,6 +20,8 @@ x-pulse-env: &pulse-env
   PULSE_METRICS_ADDR: 0.0.0.0:9464
   PULSE_HEALTHCHECK_URL: http://127.0.0.1:9464/readyz
   PULSE_PUBLIC_ADDR: 0.0.0.0:8443
+  # The MCP endpoint on the public listener (HTTP tokens); e2e/mcp.spec.ts uses it.
+  PULSE_MCP: "true"
   PULSE_EVENTS_MAX_BYTES: 2GiB
 
 x-backup-env: &backup-env
