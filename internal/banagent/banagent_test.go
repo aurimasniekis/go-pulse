@@ -1,13 +1,18 @@
 package banagent
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"math/big"
+	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -102,6 +107,59 @@ func (f *fakeBackend) Apply(add, del []Element, _ time.Time) error {
 	f.mu.Unlock()
 	f.ch <- struct{}{}
 	return nil
+}
+
+type lockedBuf struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuf) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+func (l *lockedBuf) String() string { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }
+
+// A feed that is down at startup logs no WARN; once it has answered, a later outage does.
+func TestStartupFailureIsNotWarned(t *testing.T) {
+	var down atomic.Bool
+	down.Store(true)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if down.Load() {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
+		time.Sleep(20 * time.Millisecond) // stand in for the long poll
+		_, _ = w.Write([]byte(`{"generation":1,"bans":[]}`))
+	}))
+	defer srv.Close()
+	buf := &lockedBuf{}
+	a := &Agent{URL: srv.URL, Token: "tok", Backend: &fakeBackend{set: map[netip.Prefix]time.Time{}, ch: make(chan struct{}, 10)},
+		Log: slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug}))}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = a.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+
+	waitFor := func(sub string) {
+		t.Helper()
+		for range 100 {
+			if strings.Contains(buf.String(), sub) {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatalf("no %q in log:\n%s", sub, buf.String())
+	}
+	waitFor("waiting for pulsed ban feed")
+	if strings.Contains(buf.String(), "level=WARN") {
+		t.Fatalf("WARN at startup:\n%s", buf.String())
+	}
+	down.Store(false)
+	time.Sleep(1500 * time.Millisecond) // first retry (1 s backoff) succeeds
+	down.Store(true)
+	waitFor("level=WARN")
 }
 
 func TestAgentFollowsFeed(t *testing.T) {

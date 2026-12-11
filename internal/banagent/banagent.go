@@ -99,6 +99,9 @@ func (a *Agent) fetch(ctx context.Context, wait uint64) (*ban.BansResponse, erro
 	return &br, nil
 }
 
+// StartupGrace is how long failures before the first successful fetch log at INFO instead of WARN.
+const StartupGrace = 30 * time.Second
+
 // Reconcile applies one snapshot.
 func (a *Agent) Reconcile(bans []ban.Entry) (int, int, error) {
 	have, err := a.Backend.List()
@@ -125,6 +128,8 @@ func (a *Agent) Run(ctx context.Context) error {
 		a.HTTP = &http.Client{Timeout: 40 * time.Second}
 	}
 	var gen uint64
+	connected := false // a fetch has succeeded; later failures are real outages
+	started := a.Now()
 	backoff := time.Second
 	lastFull := time.Time{}
 	for ctx.Err() == nil {
@@ -137,7 +142,12 @@ func (a *Agent) Run(ctx context.Context) error {
 			if errors.Is(ctx.Err(), context.Canceled) {
 				return nil
 			}
-			a.Log.Warn("ban feed unavailable; keeping current sets", "err", err, "retry_in", backoff)
+			if !connected && a.Now().Sub(started) < StartupGrace {
+				// pulsed is usually still coming up when the agent starts; keep restarts quiet.
+				a.Log.Info("waiting for pulsed ban feed", "err", err, "retry_in", backoff)
+			} else {
+				a.Log.Warn("ban feed unavailable; keeping current sets", "err", err, "retry_in", backoff)
+			}
 			select {
 			case <-ctx.Done():
 				return nil
@@ -147,6 +157,7 @@ func (a *Agent) Run(ctx context.Context) error {
 			continue
 		}
 		backoff = time.Second
+		connected = true
 		if wait == 0 {
 			lastFull = time.Now()
 		}
