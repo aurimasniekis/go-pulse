@@ -81,7 +81,7 @@ Pulse is small on purpose: one VPS with 2 GB of RAM, one distroless image plus t
 <div class="pl-gallery">
 <Shot name="explorer" themed alt="Event explorer with filters and a list of events" caption="Event explorer" />
 <Shot name="states" themed alt="States page with its engine strip and a table of states" caption="States: current values from events" />
-<Shot name="mcp-apps" themed alt="MCP apps page with connection snippets, the tools and the connected apps" caption="MCP apps" />
+<Shot name="mcp-apps" themed alt="MCP apps page with connection snippets, the server settings and the tools" caption="MCP apps" />
 <Shot name="clients" themed alt="Clients with their grants and live connections" caption="Clients and their grants" />
 <Shot name="security" themed alt="Security page with automatic and manual bans and authentication failures" caption="Automatic bans and authentication failures" />
 <Shot name="webhook-deliveries" alt="An outbound webhook's delivery log with delivered and retried attempts" caption="Outbound webhooks with a delivery log" />

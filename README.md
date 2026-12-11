@@ -55,18 +55,21 @@ flowchart LR
 **Key features**
 
 - **History you can replay.** One `EVENTS` stream on `evt.>`, kept until it reaches its size limit (60% of the disk in
-  the reference deployment), with S2 compression and 2-minute de-duplication on the event ID.
+  the reference deployment), with S2 compression and 2-minute de-duplication on the event ID. `pulse sub --until` ends
+  a replay window at a set time (exit 0), so a script can stop once it has read the range it needs.
 - **Least-privilege clients.** Every client gets its own NATS user with permissions built from its grants and its own
   inbox. Rotation and revocation take effect within seconds and disconnect live sessions.
 - **HTTP when NATS is not an option.** Tokens limited to subjects and source networks for publish, batch publish,
   request/reply, replay and an SSE live tail. Browsers can use NATS over WebSocket at `/ws`.
-- **States.** A named, current value derived from events by a small expression (for example "is the car moving?"),
-  with sliding-window aggregates, backfill and optional signed change events, read over HTTP or MCP. See
+- **States.** A named, current value derived from events by a small expression (for example "is the car moving?"), with
+  sliding-window aggregates, backfill and optional signed change events, read over HTTP or MCP. Each state keeps its
+  history of past values, and state actions can call a webhook or send an alert when it changes. See
   [States](https://aurimasniekis.github.io/go-pulse/operators/states).
-- **AI apps over MCP.** With `PULSE_MCP`, Claude, ChatGPT and other apps search events, read states and, if you grant it,
-  publish, through the Model Context Protocol. Apps connect with a scoped HTTP token or with OAuth after you approve
-  them on a consent page, see only what their grants allow, and every call is audited. See
-  [AI apps (MCP)](https://aurimasniekis.github.io/go-pulse/clients/mcp).
+- **AI apps over MCP.** With `PULSE_MCP`, Claude, ChatGPT and other apps search events, read states and, if you grant
+  it, publish, through the Model Context Protocol. Apps connect with a scoped HTTP token or with OAuth after you
+  approve them on a consent page, see only what their grants allow, and every call is audited. Operators can limit an
+  app to some MCP tools, and built-in prompts summarize events, state changes and alerts. See [AI apps
+  (MCP)](https://aurimasniekis.github.io/go-pulse/clients/mcp).
 - **Webhooks in and out.** Inbound GitHub, Stripe, HMAC and shared-secret verifiers publish to a subject. Outbound
   hooks deliver events in order, signed and retried, with a delivery log and an SSRF guard.
 - **Users, roles and single sign-on.** Dashboard users sign in with a password and TOTP or through any OpenID Connect
@@ -75,7 +78,8 @@ flowchart LR
   automation. The dashboard stays behind an SSH tunnel or, if you choose, is served behind Cloudflare (on its own
   hostname or the API hostname).
 - **A dashboard to see it all.** Overview, event explorer with filters, live tail, states, subject tree, streams and
-  consumers, KV and object browser, clients, tokens, MCP apps, webhooks, security, alerts, backups and audit.
+  consumers, KV and object browser, clients, tokens, MCP apps, webhooks, security, alerts, backups and audit. The
+  Explorer keeps saved views, exports filtered events as NDJSON or CSV, and replays them to an outbound webhook.
 - **Configuration as code.** A [Terraform provider](https://aurimasniekis.github.io/go-pulse/operators/terraform)
   manages clients, tokens, streams, buckets, webhooks, alert rules, users and single sign-on through the admin API,
   from the SSH tunnel or from CI with a token limited to the runner's networks.
@@ -97,7 +101,7 @@ invite; there is no multi-tenant isolation between users or tools beyond roles a
 |---|---|
 | <img src="site/public/screenshots/overview-light.png" alt="Overview with event counts, throughput over time and the top domains, types and subjects"><br>**Overview** | <img src="site/public/screenshots/explorer-light.png" alt="Event explorer with filters and a list of events"><br>**Event explorer** |
 | <img src="site/public/screenshots/tail.png" alt="Live tail of incoming events"><br>**Live tail** | <img src="site/public/screenshots/states-light.png" alt="States page with its engine strip and a table of states"><br>**States, current values from events** |
-| <img src="site/public/screenshots/mcp-apps-light.png" alt="MCP apps page with connection snippets, the tools and the connected apps"><br>**MCP apps for Claude, ChatGPT and others** | <img src="site/public/screenshots/connect-light.png" alt="Consent page where an operator approves an app and types the grants it gets"><br>**Approving an app with its own grants** |
+| <img src="site/public/screenshots/mcp-apps-light.png" alt="MCP apps page with connection snippets, the server settings and the tools"><br>**MCP apps for Claude, ChatGPT and others** | <img src="site/public/screenshots/connect-light.png" alt="Consent page where an operator approves an app and types the grants it gets"><br>**Approving an app with its own grants** |
 | <img src="site/public/screenshots/clients-light.png" alt="Clients with their grants and live connections"><br>**Clients and their grants** | <img src="site/public/screenshots/client-creds.png" alt="A new client's credentials shown once, with connection snippets"><br>**Credentials shown once, with snippets** |
 | <img src="site/public/screenshots/security-light.png" alt="Security page with automatic and manual bans and recent authentication failures"><br>**Automatic bans and authentication failures** | <img src="site/public/screenshots/alerts.png" alt="Alerts with a firing rule, Telegram and Discord notifiers and the rule list"><br>**Alerts to Telegram and Discord** |
 | <img src="site/public/screenshots/webhook-deliveries.png" alt="An outbound hook's delivery log with delivered and retried attempts"><br>**Signed, retried deliveries with a log** | <img src="site/public/screenshots/backups.png" alt="Backups page with verified nightly backups"><br>**Verified, encrypted backups** |

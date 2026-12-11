@@ -105,7 +105,7 @@ an OAuth app you can also do it on the consent page when you approve it. A limit
 
 By default every app and token may use every tool. `whoami` tells the app which tools it is limited to.
 
-<Shot name="mcp-apps" themed alt="The MCP apps page with connection snippets, the tools and the connected apps" caption="The MCP apps page" />
+<Shot name="mcp-apps" themed alt="The MCP apps page with connection snippets, the server settings and the tools" caption="The MCP apps page" />
 
 ## Apps that accept a header: use an HTTP token
 
