@@ -84,7 +84,8 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 - The Explorer, the replay API and the dashboard no longer fail a whole page because one stored event has an unreadable
   header block: it is listed in place as a marked placeholder (`undecodable`, with its sequence, subject and stored
   time, and no headers or payload), and reading that one event answers a clear error (422; the MCP `get_event` answers
-  "event not found").
+  "event not found"). Newest-first paging past two or more adjacent unreadable events, and a start or end time that
+  lands on one, no longer repeat or fail the page.
 - A manual webhook retry and the state change recovery check drop the read headers of a stored event before using it,
   and are covered by tests with a publisher-set `Nats-Subject` header.
 - A `blobs` grant lets a client delete the object-store read consumers it creates, on the blobs stream only, which

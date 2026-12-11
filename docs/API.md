@@ -126,7 +126,11 @@ a `reason`, and only `seq`, `subject`, `stream_time` and `size` (the subject len
 empty. A placeholder is only listed when no content filter (`type`, `header`, `contains`, `json_path`) is set, since there
 is nothing to test it against, and it counts toward `limit` and the scan. The client replay (`/api/v1/events`) lists
 it the same way. `GET /events/{stream}/{seq}` for that one event answers 422 (the MCP `get_event` answers "event
-not found"); the neighbouring events are unaffected. Placeholders are skipped by the state dry run.
+not found"); the neighbouring events are unaffected. Placeholders are skipped by the state dry run. A start or end time
+that falls on such an event is resolved from its stored time, so it does not fail the page either. Known gap: a query
+with two or more subject filters going forward is read through a consumer, which hands over an event with a malformed
+header block without its headers and does not mark it; use one subject filter, or read newest first, to get the
+placeholder.
 
 ### Live tail (`GET /tail`)
 

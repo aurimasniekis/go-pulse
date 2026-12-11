@@ -176,6 +176,14 @@ func (e *Engine) seqAtOrAfter(ctx context.Context, stream string, t time.Time) (
 		if errors.Is(err, jetstreamext.ErrNoMessages) {
 			return 0, false, nil
 		}
+		if err != nil && errors.Is(WrapReadErr(err), ErrUndecodable) {
+			// The message at the bound has an unparsable header block; its stored time and sequence are still known.
+			seq, _, _, rerr := e.rawTimeAtOrAfter(ctx, stream, t)
+			if errors.Is(rerr, errNoMessage) {
+				return 0, false, nil
+			}
+			return seq, rerr == nil, rerr
+		}
 		if err != nil {
 			return 0, false, err
 		}
@@ -464,21 +472,23 @@ func (x *run) forward(st jetstream.StreamState) (uint64, error) {
 	if seq == 0 && x.r.StartTime.IsZero() {
 		seq = st.FirstSeq
 	}
+	if seq == 0 {
+		// Resolve the start time to a sequence first: the message at the bound may be one whose headers cannot be read.
+		s, ok, err := x.e.seqAtOrAfter(x.ctx, x.r.Stream, x.r.StartTime)
+		if err != nil || !ok {
+			return 0, err
+		}
+		seq = max(s, x.floor)
+	}
 	if seq > x.ceil {
 		return 0, nil
 	}
-	useTime := seq == 0
 	for len(x.res.Messages) < x.r.Limit {
 		if x.exhausted() {
 			return seq, nil
 		}
 		opts := []jetstreamext.GetBatchOpt{}
-		if useTime {
-			opts = append(opts, jetstreamext.GetBatchStartTime(x.r.StartTime))
-			useTime = false
-		} else {
-			opts = append(opts, jetstreamext.GetBatchSeq(seq))
-		}
+		opts = append(opts, jetstreamext.GetBatchSeq(seq))
 		if len(x.r.Subjects) == 1 {
 			opts = append(opts, jetstreamext.GetBatchSubject(x.r.Subjects[0]))
 		}
@@ -568,7 +578,20 @@ func (e *Engine) rawGet(ctx context.Context, stream string, from uint64, subject
 	if subject == "" {
 		subject = ">"
 	}
-	req, _ := json.Marshal(map[string]any{"seq": from, "next_by_subj": subject})
+	return e.rawGetReq(ctx, stream, map[string]any{"seq": from, "next_by_subj": subject})
+}
+
+// errNoMessage is returned by rawGetReq when nothing is stored at or after the requested point.
+var errNoMessage = errors.New("no message")
+
+// rawTimeAtOrAfter is rawGet for the first message stored at or after t. It reads only the stored time, subject and
+// sequence, so it works for a message whose header block cannot be parsed.
+func (e *Engine) rawTimeAtOrAfter(ctx context.Context, stream string, t time.Time) (uint64, string, time.Time, error) {
+	return e.rawGetReq(ctx, stream, map[string]any{"start_time": t.UTC()})
+}
+
+func (e *Engine) rawGetReq(ctx context.Context, stream string, body map[string]any) (uint64, string, time.Time, error) {
+	req, _ := json.Marshal(body)
 	prefix := "$JS.API."
 	if o := e.js.Options(); o.APIPrefix != "" {
 		prefix = strings.TrimSuffix(o.APIPrefix, ".") + "."
@@ -581,6 +604,7 @@ func (e *Engine) rawGet(ctx context.Context, stream string, from uint64, subject
 	}
 	var resp struct {
 		Error *struct {
+			Code        int    `json:"code"`
 			Description string `json:"description"`
 		} `json:"error"`
 		Message *struct {
@@ -591,6 +615,9 @@ func (e *Engine) rawGet(ctx context.Context, stream string, from uint64, subject
 	}
 	if err := json.Unmarshal(reply.Data, &resp); err != nil {
 		return 0, "", time.Time{}, err
+	}
+	if resp.Error != nil && resp.Error.Code == 404 {
+		return 0, "", time.Time{}, errNoMessage
 	}
 	if resp.Error != nil || resp.Message == nil {
 		return 0, "", time.Time{}, errors.New("message lookup failed")
@@ -713,7 +740,7 @@ func (x *run) backward(st jetstream.StreamState) (uint64, error) {
 					if perr != nil || !ok || seq > hi {
 						return 0, err
 					}
-					cur = seq + 1
+					read, cur = seq, seq+1 // the next skip must start after this one
 					break
 				}
 				if err != nil {

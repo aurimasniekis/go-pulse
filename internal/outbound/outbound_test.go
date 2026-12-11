@@ -23,6 +23,8 @@ import (
 	"github.com/aurimasniekis/go-pulse/internal/streams"
 	"github.com/aurimasniekis/go-pulse/internal/sysapi"
 	"github.com/aurimasniekis/go-pulse/internal/testutil/natstest"
+	"github.com/aurimasniekis/go-pulse/pkg/pulse/envelope"
+	"github.com/aurimasniekis/go-pulse/pkg/pulse/statesig"
 )
 
 type got struct {
@@ -78,7 +80,9 @@ type fx struct {
 	svc *Service
 }
 
-func setup(t *testing.T, allow []string) *fx {
+func setup(t *testing.T, allow []string) *fx { return setupKeys(t, allow, nil) }
+
+func setupKeys(t *testing.T, allow []string, keys []statesig.Key) *fx {
 	t.Helper()
 	env := natstest.Start(t)
 	ctx := context.Background()
@@ -94,7 +98,7 @@ func setup(t *testing.T, allow []string) *fx {
 	if _, err := streams.EnsureEvents(ctx, js, 256<<20, false, nil); err != nil {
 		t.Fatal(err)
 	}
-	svc, err := New(db, js, env.MasterKey, Options{Backoff: []time.Duration{50 * time.Millisecond, 50 * time.Millisecond}, Allow: allow, Version: "test"})
+	svc, err := New(db, js, env.MasterKey, Options{Backoff: []time.Duration{50 * time.Millisecond, 50 * time.Millisecond}, Allow: allow, Version: "test", StateKeys: keys})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,6 +259,43 @@ func TestRetryIgnoresForgedSubjectHeader(t *testing.T) {
 	}
 	if ds, _ := f.svc.Deliveries(ctx, h.ID, 0, 10); len(ds) < 2 || ds[0].Subject != "evt.fg.real.one" || ds[0].Outcome != "manual" {
 		t.Fatalf("retry log %+v", ds)
+	}
+}
+
+// A manual retry of a signed state change event verifies the stored event, which the server reads back with its own
+// Nats-Subject header after the one the publisher set. The publisher's copy is dropped first, so the event that
+// passed verification when it was delivered still passes when it is retried.
+func TestRetryVerifiesStateEventWithPublisherSubjectHeader(t *testing.T) {
+	signer, err := statesig.GenerateSigner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := setupKeys(t, []string{"127.0.0.0/8"}, []statesig.Key{signer.Key()})
+	ctx := context.Background()
+	sk, srv := newSink(func(int) int { return http.StatusOK })
+	defer srv.Close()
+	h, _, err := f.svc.Create(ctx, Input{Name: "state-forged", Filter: "evt.pulse.state.>", URL: srv.URL}, audit.System)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const subject = "evt.pulse.state.test.one"
+	m := nats.NewMsg(subject)
+	m.Data = []byte("1")
+	m.Header.Set("ce-type", "test.v1")
+	m.Header.Set(envelope.HeaderID, "state-forged-1")
+	m.Header.Set("Nats-Subject", subject) // a single copy equal to the subject still verifies when delivered live
+	signer.SignMsg(m)
+	if _, err := f.js.PublishMsg(ctx, m); err != nil {
+		t.Fatal(err)
+	}
+	sk.wait(t, 1)
+	ds := f.waitDeliveries(t, h.ID, 1)
+	d, err := f.svc.Retry(ctx, ds[0].ID, audit.System)
+	if err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if d.Subject != subject || d.Outcome != "manual" {
+		t.Fatalf("retry %+v", d)
 	}
 }
 

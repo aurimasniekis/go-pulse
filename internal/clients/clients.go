@@ -571,9 +571,13 @@ func (s *Service) sync(ctx context.Context, force, shrinking bool) (bool, error)
 		return false, err
 	}
 	limit := s.limitLocked()
-	cur, err := s.sys.ClaimsLookup(ctx, s.ks.Pub(s.ks.AppAccount))
-	if err != nil {
-		return false, err
+	// The server's current copy is only read when it decides something: to skip an equivalent update, or to let an
+	// over-limit one through when it is no larger. A forced push within the limit does not need it.
+	var cur string
+	if !force || (!shrinking && len(desired) > limit) {
+		if cur, err = s.sys.ClaimsLookup(ctx, s.ks.Pub(s.ks.AppAccount)); err != nil {
+			return false, err
+		}
 	}
 	if !force && cur != "" && natsauth.AccountEquivalent(cur, desired) {
 		return false, nil
