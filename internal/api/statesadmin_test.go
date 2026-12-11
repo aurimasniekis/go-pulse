@@ -429,8 +429,8 @@ func matchesBody(name string, patterns ...string) string {
 	return strings.Replace(stateBody(name, ""), "type == 'car.started'", strings.Join(parts, " || "), 1)
 }
 
-// A reset while the state's backfill runs is a 409, and works once the backfill has finished. The catch-up is held
-// before its first message until the 409 was seen, so the backfill cannot finish first on a slow machine.
+// A reset while the state's backfill runs is a 409, and works once the backfill has finished. The catch-up goroutine is held
+// after its first message until the 409 was seen, so the backfill cannot finish first on a slow machine.
 func TestStatesAdminResetWhileBackfilling(t *testing.T) {
 	h := newHarness(t)
 	var o states.EngineOptions

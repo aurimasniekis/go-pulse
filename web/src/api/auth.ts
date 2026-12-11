@@ -52,6 +52,7 @@ export type Perm =
   | 'clients.write'
   | 'webhooks.read'
   | 'webhooks.write'
+  | 'webhooks.replay'
   | 'security.read'
   | 'security.write'
   | 'alerts.read'

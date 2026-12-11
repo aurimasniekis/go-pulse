@@ -980,6 +980,192 @@ Test: `TestBackfillHandOverRederivedValueAtEngineTime` moves the test clock 25 s
 the old behaviour fails on every run (revision 2 or `[10,true]`); `TestBackfillEnableRebuildsWindows` asserts
 `[n,false]` at once again.
 
+### ADR-0052 — Saved Explorer views per user, in SQLite; a capped, audited event export
+
+Status: accepted (implementor, v0.2.0). Not a security-relevant change: no access rule is relaxed, and the export
+reads only what `GET /events` already returns to the same permission (`events.read`).
+
+**Saved views.** Explorer views were kept in the browser (`localStorage`). They are now rows of `explorer_views`
+(migration 0017) owned by the signed-in dashboard user: `id`, `user_id` (cascade on user delete), `name` (unique per
+user, case-insensitive), the filter set as JSON (`stream`, `subject[]`, `dir`, `start_seq`, `to_seq`,
+`start_time`, `end_time`, `type`, `header[]`, `contains`, `json_path`, `json_value`) and the relative range
+`preset` (`24h`: opening the view recomputes the start, as before). `GET/POST /explorer/views`,
+`PUT/DELETE /explorer/views/{id}` need `events.read`; every query filters on the caller's `user_id`, so another
+user's view answers 404, never 403 (no existence leak). A view is validated with the same rules as `GET /events`
+(header `key=value`, `json_path` with `json_value`, start not after end), so a saved view always opens. At most 50
+views per user (422 beyond), a duplicate name answers 409. Views hold filters, not events, and are not audited.
+Views left in a browser are offered for a one-time import (they are POSTed one by one, then removed locally); the tail
+page's browser views are unchanged.
+
+**Export.** `GET /events/export?format=ndjson|csv&max=N` plus the Explorer's filters streams the matching events,
+paging the same query engine under its own budgets (50k messages, 64 MB, 3 s per page), and adds hard limits per
+export: `max` events (default 10,000, at most 50,000), 1,000,000 scanned messages, 64 MiB of body and 60 s. At most
+two exports run at once (429 otherwise). The first page is read before the response starts, so a bad request or a
+busy engine answers with a status. A stopped export ends with a marker, because headers are gone by then and a
+browser cannot read trailers: a final `{"_pulse_export":{"truncated":true,"reason","exported","last_seq","max"}}`
+line (NDJSON) or `# truncated: reason=… exported=… last_seq=… max=…` line (CSV). A complete export has none. The
+dashboard reads it and says why it stopped and where to continue (`last_seq`, with `start_seq` in the scan
+direction). CSV (`seq, stream_time, subject, type, id, source, content_type, size, encoding, data`) prefixes cells that
+start with `= + - @` or a control character with a quote, so a spreadsheet does not run payload text as a formula.
+Every write to the client has a deadline (15 s, never past the time cap plus one write timeout), so a client that stops
+reading is dropped after a failed write, ends the export with reason `write`, and gives its slot back. The byte cap is
+checked after every event, not every page. Every export is audited as `events.export` (target: stream; format, events, scanned messages, bytes, whether and why
+it stopped, and which filters were set, with payload filters reduced to a flag).
+
+Rejected: an unbounded export (a stream can hold terabytes and a client can stall the engine), a cursor in the marker
+(a stop mid-page has no cursor; `last_seq` resumes exactly), and HTTP trailers (invisible to `fetch`).
+
+### ADR-0053 — Replaying stored events to an outbound webhook
+
+Status: accepted (implementor, v0.2.0). **security-relevant change**: a new permission, `webhooks.replay`, lets an
+administrator send stored event payloads to a hook's URL. It adds no new destination (only an existing hook's URL,
+after the SSRF guard) and no new reader (administrators already read every event).
+
+**What it does.** `POST /hooks/outbound/{id}/replays` starts a job that reads stored EVENTS matching a filter and
+time range, **oldest first**, and POSTs each to the hook through the normal delivery path: the hook's current URL,
+headers and secret (reloaded per event), the same `Pulse-Signature` (signed at send time, so a receiver's replay
+window works), the SSRF-safe client and the delivery log. Only EVENTS are replayed (what a hook consumes). The hook is
+never rewound: its consumer, its position and its pending count are untouched, and live deliveries continue beside
+the job.
+
+**Semantics.**
+- *Filter.* The Explorer's: subjects, type, headers, payload substring, JSON path, stream-time range, sequence
+  bounds. With no subjects the hook's own filter applies; with subjects, events outside the hook's filter are
+  skipped and counted, so a hook never receives what it could not receive live. Undecodable events and state change
+  events (`evt.pulse.state.>`) that fail signature verification are skipped and counted too.
+- *Marking.* Each request carries `Pulse-Replay: true` and `Pulse-Replay-Job: <id>` (not covered by the signature,
+  like every Pulse header but the signed body) and `Pulse-Delivery-Attempt`; each delivery-log row carries the job's
+  `replay_job` (`deliveries.replay_id`), with the normal outcomes `delivered`, `retry`, `dead`. Receivers de-duplicate on
+  `Pulse-Event-Id` as for any at-least-once delivery.
+- *Retries.* Up to 3 attempts per event, waiting the hook's first backoff delays (1 s, 2 s); after the last, the
+  event is `dead` for this job and the job goes on. 10 events in a row that no attempt delivered end the job as
+  `failed`, so a wrong URL costs ten events, not the whole cap. The 12-attempt schedule and the dead-letter alert
+  belong to live delivery.
+- *Bounds.* `max_events` (default 1,000, at most 10,000; counts events sent or failed), `rate` (default 10, at most 50
+  per second), 1,000,000 scanned messages and one hour per job; one running job per hook and two overall (409). The
+  job reads through its own query engine (two parallel reads, the Explorer's budgets per page). A job that stops at the
+  cap while more events match ends `completed` with reason `max_events`.
+- *Control.* Jobs are rows in `replay_jobs` with live counters (scanned, sent, failed, skipped) saved at least every
+  500 ms, read with `GET /hooks/replays/{job}` or `GET /hooks/outbound/{id}/replays` (`webhooks.read`).
+  `POST /hooks/replays/{job}/cancel` stops one (events sent stay sent). Pausing or deleting the hook, a restart or
+  shutdown also ends the job (a restart marks leftovers `failed`: "interrupted by a restart"). A paused hook refuses a
+  new job (409). Deleting the hook deletes its jobs and log.
+- *Access and audit.* `webhooks.replay` is held by administrators only (operators can read job progress). Not behind
+  step-up: the destination is an already configured hook. Audited: `hook_out.replay` (job, cap, rate, which
+  filters were set, never payload filter text), `hook_out.replay.cancel` and `hook_out.replay.end` (state, reason,
+  counts).
+
+Rejected: rewinding the hook's consumer (it would resend everything after the point to a hook that may be paused or
+dead, and reorder against live events); a new `replay` delivery outcome (it needs a table rebuild and hides whether the
+event arrived); an arbitrary URL for a replay (it would bypass the hook's secret and review).
+
+Threat: an administrator, or a stolen administrator session, can copy event payloads to a hook URL. Mitigated by the
+role, the per-job caps, the audit trail and the SSRF guard; the same session could already read and export them.
+
+### ADR-0054 — State actions: webhooks and alerts on state changes through a transactional outbox; state history from change events — **security-relevant change**
+
+- **Status:** accepted (operator decision, 2026-12-11: ideas 2 and 4 for v0.2.0; the design below is the recommended one).
+  Adds a new way for state values to leave pulsed: to an outbound webhook endpoint and to the alert notifiers
+  (Telegram, Discord). Nothing existing is relaxed.
+- **Context:** the operator wants "home.door.front open for more than 10 minutes" to reach a phone or another service
+  without a separate consumer that re-implements the state rules. Outbound hooks (ADR-0029) and alerts (ADR-0033)
+  already deliver with retries, HMAC signatures, an SSRF-safe client, a delivery log, notifier rate limits and an alert
+  history; the engine already commits values exactly once over crashes (ADR-0043).
+- **Decision — trigger model:**
+  - An **action** belongs to one state and is configured separately from its definition (table `state_actions`, at
+    most 16 per state), so adding or changing an action never re-derives the value, bumps the definition's version or
+    changes the Terraform resource. Deleting the state deletes its actions and their queued deliveries.
+  - Triggers: `set` (cleared → set), `clear` (set → cleared), `change` (every committed change of `active` or the value,
+    i.e. every revision) and `held` (the state has been set, with the same value, for `held_seconds`, 10 s … 7 d; it
+    fires once per revision). An optional **condition** is a sandboxed expr-lang expression (the states sandbox and
+    its limits, new kind `condition`, bool) over `state` (the new value: `active`, `value`, `since`), `prev` (the value
+    before the change), `trigger` and `cause`. It is evaluated once, when the trigger matches; an error counts against
+    the action and nothing fires.
+  - A **target** is either an existing outbound hook (`webhook`, by ID) or the alert notifiers (`alert`, with a
+    severity). A state that should do both gets two actions.
+  - Causes that fire: `event`, `tick` (window decay), `ttl` and `reset` (an operator's reset is a real change now).
+    Never `backfill`: a backfill, a catch-up hand-over or a re-derivation after a definition change never fires an
+    action, and a `held` action does not arm for a revision a backfill installed.
+  - An action fires only for changes made after it was created or last enabled (`armed_at`).
+- **Decision — crash recovery, restarts and backfill:**
+  - **Exactly-once enqueue, at-least-once delivery.** When an action fires, the engine writes a row to
+    `state_action_outbox` in the same SQLite transaction as the values and the checkpoint. A crash before the commit
+    loses the row together with the values; the engine replays the same events from the checkpoint and enqueues the
+    same firing once. A dispatcher goroutine delivers the outbox and deletes a row only after its delivery succeeded
+    or gave up, so a crash during a delivery delivers it again: receivers de-duplicate on `Pulse-Event-Id`
+    (`act-<action>-<revision>`, with `-held` or `-resolved` appended for those), which is stable across retries and
+    restarts.
+  - **Historical changes never fire.** `set`, `clear` and `change` fire only when the change's engine time is at most
+    5 minutes (`ActionMaxAge`) before the wall clock at the commit. A backlog processed after downtime (the engine
+    lagging behind `EVENTS`) therefore records those firings as **skipped** instead of sending an hour-old "door
+    opened"; a crash replay of an uncommitted window (seconds old) still fires, since nothing of it was sent.
+  - **`held` timers are derived, not stored.** The engine's TTL sweep (every second while caught up, behind the sweep
+    horizon check of §5.5) checks each `held` action against the committed value: set, `max(since, changed_at) +
+    held_seconds` passed, and a revision newer than `held_rev` (the last revision the action fired for, committed with
+    the outbox row). Nothing else is kept, so a hold survives a restart: if it is still in force at the first sweep
+    after the start, it fires once, late; if the state changed meanwhile, it does not. `held` reports a condition
+    that is true now, so it is not subject to the 5-minute age rule.
+- **Decision — rate limiting and flapping:** each action has a `cooldown_seconds` (0 … 86 400, default 0): a firing
+  within the cooldown of the previous one is recorded as **suppressed** and not sent. The outbox holds at most 10 000
+  webhook rows and, as a separate budget, 1 000 alert rows, so a paused hook that fills its own budget cannot make
+  alert actions drop; a firing that finds it full is **dropped**: it is counted in the action's `dropped` counter (shown in the
+  Actions tab) and in `pulse_state_actions_total{outcome="dropped"}`, **not** in `fired`, and it starts no cooldown and
+  marks no alert as firing. A **resolution is exempt from the cap only when its firing was queued** (now or earlier): there is at most one
+  per queued firing alert, so resolutions are bounded by the number of actions, and an alert that did fire cannot stay
+  firing forever because the queue was full. A firing dropped in a batch drops that batch's resolution of it too (no
+  orphan resolutions), and drops are undone newest first so the cooldown clock ends where it started. Alert
+  actions also pass through the notifiers' own token buckets and severity floors (ADR-0033). Counters per action (fired,
+  suppressed, skipped, dropped, errors) and `pulse_state_actions_total{outcome}` show what happened.
+- **Decision — dispatcher fairness:** a round of the dispatcher looks at the oldest rows of every (target, hook) group,
+  not the oldest rows overall, so a paused or backing-off hook, however many rows it holds, cannot starve another hook or
+  the alerts. Order is kept per group. A round that delivered nothing sleeps until the earliest `next_at` of the groups
+  it could try instead of looping. An action whose outbound hook was deleted is listed as broken (`hook_missing`, "hook
+  deleted" in the dashboard); its deliveries are dropped as `gone`, once each.
+- **Decision — delivery:**
+  - `webhook`: the outbound service delivers the action document through the hook's guarded HTTP client (the SSRF
+    guard and `PULSE_OUTBOUND_ALLOW` apply unchanged), with the hook's URL, headers and secret (`Pulse-Signature` HMAC),
+    the hook's backoff (12 attempts, 1 s … 1 h) and a dead letter after the last attempt. Every attempt goes into the
+    hook's delivery log with sequence 0 and subject `evt.pulse.state.action.<state>` (never stored in a stream; the
+    manual retry of a logged delivery refuses these). Deliveries of one hook keep their order; a paused hook holds its
+    action deliveries; an action whose hook was deleted drops its queued deliveries as dead.
+  - `alert`: the dispatcher writes an `alert_history` row (rule `state_action:<action>`, key the state's name) and
+    deletes the outbox row in one transaction, then publishes `_sys.alert.state_action:<action>` and hands the message to
+    the notifiers, as built-in alerts do: the history is exactly once, a notification is best effort (in-memory queue).
+    An alert action with trigger `set` or `held` stays **firing** until the state's next change, which records
+    `resolved` (without a cooldown or condition).
+  - Document `pulse.state.action.v1`: the action (ID, name, trigger), the state (name, `active`, value, `since`,
+    `changed_at`, revision, cause, the triggering event's sequence), the previous `active` and value, `held_seconds` and
+    the firing time. It never carries the source event's payload, subject or ID.
+- **Decision — state history:** the state detail page shows a timeline of the state's past values read from its
+  change events in `EVENTS` (`evt.pulse.state.changed.<name>`), newest first, paged, with a time range, through the
+  explorer's query engine and budgets (`GET /states/{id}/history`; needs `states.read` and `events.read`). Each entry
+  says whether its signature verifies; unverified ones are marked, not hidden. With `change_events` off the response
+  says so and the page explains that there is no history to show. Change events are coalesced (at most one per second
+  per state), so the timeline can miss intermediate values; it is not a second store.
+- **Security review:**
+  - Reading actions needs `states.read`. Creating, changing or deleting one needs `states.write` **and** the
+    target's write permission: `webhooks.write` for a webhook action, `alerts.write` for an alert action. A
+    `states.write` holder alone cannot send state values to an endpoint. Every change is audited with the full
+    condition (`state.action.create`, `.update`, `.delete`).
+  - **Protected states:** an action sends the value of a protected state to the hook's endpoint, or to the chat
+    providers behind the notifiers. Turning `include_value` off (default on) sends the document without `value` and
+    `previous.value`, and alert summaries without the value. A `webhooks.write` holder could already route
+    `evt.pulse.state.changed.<name>` (the same values) to any endpoint the SSRF guard allows, so webhook actions add no
+    new reader; alert actions add the chat providers, which the operator configured from files. Public states change
+    nothing here.
+  - The webhook payload is signed by the hook's secret like every delivery; the condition runs in the expression
+    sandbox with its cost budget and deadline; an action cannot name a URL, only an existing hook.
+- **Alternatives:** actions inside the state definition (couples deliveries to re-derivation and the definition
+  version); outbound hooks filtered on `evt.pulse.state.changed.<name>` (already possible, but coalesced, no
+  `held`, no condition, no alerts, and they replay history after a hook is created with an earlier start); publishing
+  action events into `EVENTS` for hooks to pick up (stores another copy of protected values and needs a hook per
+  action); firing in the commit's goroutine (blocks the engine on HTTP); exactly-once delivery (impossible over HTTP;
+  receivers de-duplicate on the event ID).
+- **Consequences:** a `held` firing is at most about one sweep interval (1 s) late while pulsed runs, and late by the
+  downtime after a restart. After more than 5 minutes of downtime, `set`/`clear`/`change` firings from the backlog are
+  skipped, and a hold that ended during the downtime never fires. A failing hook delays its later action deliveries as
+  it delays events (ADR-0029). Requirements PL-STATE-019..022, threat T-46, migration 0018.
+
 ### ADR-0055 — MCP tool allowlists per app and token, prompts, and tombstones for a deleted app's tokens
 
 Status: accepted (operator request for v0.2.0, 2026-12-11; the follow-ups deferred by ADR-0049 and ADR-0050).

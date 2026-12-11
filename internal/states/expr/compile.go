@@ -193,6 +193,7 @@ const (
 	KindWhere                       // window: bool over Event
 	KindWindowValue                 // window: finite number over Event
 	KindKey                         // window: string ≤ MaxKeyBytes over Event
+	KindCondition                   // action condition: bool over ActionEnv (ADR-0054)
 )
 
 func (k Kind) String() string {
@@ -209,6 +210,8 @@ func (k Kind) String() string {
 		return "window value"
 	case KindKey:
 		return "window key"
+	case KindCondition:
+		return "condition"
 	}
 	return fmt.Sprintf("kind(%d)", int(k))
 }
@@ -279,7 +282,7 @@ func Validate(kind Kind, src string, opts Options) error {
 
 // Compile type-checks src against the environment of kind and applies the sandbox policy.
 func (e *Evaluator) Compile(kind Kind, src string, opts Options) (*Program, error) {
-	if kind < KindSet || kind > KindKey {
+	if kind < KindSet || kind > KindCondition {
 		return nil, fmt.Errorf("unknown expression kind %d", int(kind))
 	}
 	if src == "" {
@@ -295,7 +298,7 @@ func (e *Evaluator) Compile(kind Kind, src string, opts Options) (*Program, erro
 		return nil, fmt.Errorf("%s: %w", kind, err)
 	}
 	pt := &patcher{}
-	if !kind.windowKind() {
+	if !kind.windowKind() && kind != KindCondition {
 		pt.windows = make(map[string]bool, len(opts.Windows))
 		for _, w := range opts.Windows {
 			pt.windows[w] = true
@@ -318,16 +321,19 @@ func (e *Evaluator) Compile(kind Kind, src string, opts Options) (*Program, erro
 		e.pairFunctions(),
 		exprlang.Patch(pt),
 	}
-	if kind.windowKind() {
+	switch {
+	case kind == KindCondition:
+		ops = append(ops, exprlang.Env(ActionEnv{}))
+	case kind.windowKind():
 		ops = append(ops, exprlang.Env(Event{}))
-	} else {
+	default:
 		ops = append(ops, exprlang.Env(Env{}))
 	}
 	for _, b := range disabledBuiltins() {
 		ops = append(ops, exprlang.DisableBuiltin(b))
 	}
 	switch kind {
-	case KindSet, KindClear, KindWhere:
+	case KindSet, KindClear, KindWhere, KindCondition:
 		ops = append(ops, exprlang.AsBool())
 	}
 	prog, err := exprlang.Compile(src, ops...)

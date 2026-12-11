@@ -22,6 +22,9 @@ func (s *Service) Start(ctx context.Context) error {
 	s.mu.Lock()
 	s.ctx = ctx
 	s.mu.Unlock()
+	if err := s.failInterruptedReplays(ctx); err != nil {
+		return err
+	}
 	ids, err := s.ids(ctx)
 	if err != nil {
 		return err
@@ -164,7 +167,7 @@ func (s *Service) handle(ctx context.Context, hookID string, m jetstream.Msg) {
 	e := envelope.Decode(m.Subject(), m.Headers(), m.Data())
 	e.Sequence, e.Stream = md.Sequence.Stream, md.Stream
 	attempt := int(md.NumDelivered) //nolint:gosec // bounded by MaxDeliver
-	d := s.attempt(ctx, r, e, attempt)
+	d := s.attempt(ctx, r, e, attempt, "")
 	switch {
 	case ok(d):
 		d.Outcome = "delivered"

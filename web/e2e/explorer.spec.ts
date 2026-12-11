@@ -165,24 +165,59 @@ test('density, NDJSON export and saved views', async ({ page }) => {
   await page.getByText('Comfortable', { exact: true }).click()
   await expect.poll(async () => (await row.boundingBox())!.height).toBeGreaterThan(compact)
 
+  // the export is streamed by pulsed for the applied filters, not built from the loaded rows
+  const fs = await import('node:fs/promises')
   const download = page.waitForEvent('download')
-  await page.getByRole('button', { name: /Export NDJSON/ }).click()
+  await page.getByRole('button', { name: 'Export' }).click()
+  await page.getByRole('menuitem', { name: 'NDJSON' }).click()
   const d = await download
-  expect(d.suggestedFilename()).toMatch(/\.ndjson$/)
-  const lines = (await (await import('node:fs/promises')).readFile((await d.path())!, 'utf8')).trim().split('\n')
+  expect(d.suggestedFilename()).toMatch(/^pulse-EVENTS-.*\.ndjson$/)
+  const lines = (await fs.readFile((await d.path())!, 'utf8')).trim().split('\n')
   expect(lines).toHaveLength(6)
   expect(JSON.parse(lines[0])).toMatchObject({ stream: 'EVENTS', subject })
+  await expect(page.getByText('Exported 6 events')).toBeVisible()
 
+  const csvDownload = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Export' }).click()
+  await page.getByRole('menuitem', { name: 'CSV' }).click()
+  const csv = (await fs.readFile((await (await csvDownload).path())!, 'utf8')).trim().split('\n')
+  expect(csv[0]).toMatch(/^seq,stream_time,subject/)
+  expect(csv).toHaveLength(7)
+
+  // saved views live in pulsed: they survive a new browser context's reload, can be renamed and deleted
+  const view = `Doors ${run}`
   await page.getByRole('button', { name: 'Save view' }).click()
-  await page.getByLabel('View name').fill('Doors')
+  await page.getByLabel('View name').fill(view)
   await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(page.getByText('View saved')).toBeVisible()
   await page.goto('/explorer')
   await page.getByRole('button', { name: /Saved views/ }).click()
-  await page.getByRole('menuitem', { name: /Doors/ }).click()
+  await page.getByRole('menuitem', { name: new RegExp(view) }).click()
   await expect(page).toHaveURL(new RegExp(`subject=.*${run}`))
+  await page.getByRole('button', { name: /Saved views/ }).click()
+  await page.getByLabel(`Rename view ${view}`).click()
+  await page.getByLabel('New name').fill(`${view} renamed`)
+  await page.getByRole('button', { name: 'Rename', exact: true }).click()
+  await page.getByRole('button', { name: /Saved views/ }).click()
+  await expect(page.getByRole('menuitem', { name: new RegExp(`${view} renamed`) })).toBeVisible()
+  await page.getByLabel(`Delete view ${view} renamed`).click()
+  await page.getByRole('button', { name: /Saved views/ }).click()
+  await expect(page.getByRole('menuitem', { name: new RegExp(view) })).toHaveCount(0)
   // the density survives a reload (browser storage)
   await page.reload()
   await expect(page.getByRole('radio', { name: 'Comfortable' })).toBeChecked()
+})
+
+test('an export that hits the cap says so and how to continue', async ({ page }) => {
+  const body = ['{"seq":7,"stream":"EVENTS"}', '{"_pulse_export":{"truncated":true,"reason":"events","exported":1,"last_seq":7,"max":1}}', ''].join('\n')
+  await page.route('**/api/admin/v1/events/export*', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/x-ndjson', headers: { 'Content-Disposition': 'attachment; filename="pulse-EVENTS-x.ndjson"' }, body }),
+  )
+  await page.goto(`/explorer?subject=${subject}&dir=forward`)
+  await page.getByRole('button', { name: 'Export' }).click()
+  await page.getByRole('menuitem', { name: 'NDJSON' }).click()
+  await expect(page.getByText(/Export stopped at the event cap after 1 events/)).toBeVisible()
+  await expect(page.getByText(/Continue with From seq 8/)).toBeVisible()
 })
 
 test('audit and alerts history use the range picker', async ({ page }) => {

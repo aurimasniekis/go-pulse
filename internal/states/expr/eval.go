@@ -27,6 +27,22 @@ func (e *Evaluator) Bool(p *Program, env *Env) (bool, error) {
 	return b, nil
 }
 
+// Condition evaluates an action's condition program (ADR-0054).
+func (e *Evaluator) Condition(p *Program, env *ActionEnv) (bool, error) {
+	if p != nil && p.kind != KindCondition {
+		return false, fmt.Errorf("%s program used as condition", p.kind)
+	}
+	out, err := e.run(p, env)
+	if err != nil {
+		return false, err
+	}
+	b, ok := out.(bool)
+	if !ok {
+		return false, fmt.Errorf("%s: result is %T, not bool", p.kind, out)
+	}
+	return b, nil
+}
+
 // Value evaluates a `value` program and returns the result as JSON (ToJSON).
 func (e *Evaluator) Value(p *Program, env *Env) ([]byte, error) {
 	if p != nil && p.kind != KindValue {

@@ -1,7 +1,7 @@
 import type { EventsQuery } from '@/api/queries'
 import { parseEventsSearch } from './search'
 
-/** An Explorer view kept in the browser: the filters (without the focused event) and, for a relative range, its preset. */
+/** An Explorer view (kept in pulsed per user; earlier versions kept them in the browser): the filters (without the focused event) and, for a relative range, its preset. */
 export interface SavedView {
   id: string
   name: string
@@ -14,7 +14,7 @@ export const savedViewsKey = 'pulse.explorer.views.v1'
 export const tailViewsKey = 'pulse.tail.views.v1'
 export const maxSavedViews = 30
 
-type Store = Pick<Storage, 'getItem' | 'setItem'>
+type Store = Pick<Storage, 'getItem' | 'setItem'> & Partial<Pick<Storage, 'removeItem'>>
 
 const browserStore = (): Store | undefined => {
   try {
@@ -66,6 +66,15 @@ export function addView(views: SavedView[], name: string, query: EventsQuery, pr
   const view: SavedView = { id: newId(), name: n, query: viewQuery(query), preset: preset && preset !== 'any' && preset !== 'custom' ? preset : undefined }
   const rest = views.filter((v) => v.name.toLowerCase() !== n.toLowerCase())
   return [view, ...rest].slice(0, maxSavedViews)
+}
+
+/** Drops the views earlier versions kept in this browser, once they are imported into the account. */
+export function clearLegacyViews(store: Store | undefined = browserStore(), key = savedViewsKey): void {
+  try {
+    store?.removeItem?.(key)
+  } catch {
+    // blocked storage
+  }
 }
 
 export function removeView(views: SavedView[], id: string): SavedView[] {

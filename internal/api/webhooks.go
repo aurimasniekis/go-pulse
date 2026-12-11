@@ -44,6 +44,8 @@ func hookErr(d *Deps, op string, err error) error {
 		return huma.Error404NotFound("hook not found")
 	case errors.Is(err, hooks.ErrInvalid), errors.Is(err, outbound.ErrInvalid):
 		return huma.Error422UnprocessableEntity(err.Error())
+	case errors.Is(err, outbound.ErrConflict):
+		return huma.Error409Conflict(err.Error())
 	default:
 		return d.internalErr(op, err)
 	}
@@ -217,6 +219,7 @@ func registerWebhooks(api huma.API, d *Deps) {
 			}
 			return &struct{ Body []outbound.Delivery }{ds}, nil
 		})
+	registerReplays(api, d)
 	huma.Register(api, huma.Operation{OperationID: "retry-delivery", Method: http.MethodPost, Path: "/hooks/deliveries/{delivery}/retry", Summary: "Deliver a logged event again",
 		Tags: out},
 		func(ctx context.Context, i *struct {
