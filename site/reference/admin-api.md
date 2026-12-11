@@ -154,10 +154,12 @@ bound by sequence, in either direction. A start after the end answers 422. A cur
 |---|---|---|
 | GET | `/mcp/apps` | Whether MCP and OAuth are on, the MCP URL, the scopes apps can ask for, and the registered apps with their active connections (`clients.read`) |
 | GET | `/mcp/requests?req=` | An app's pending authorization request for the consent page: app name and URI (self-asserted), redirect host, requested scopes, expiry, `can_approve` (any signed-in user; 404 when unknown or expired) |
-| POST | `/mcp/requests/approve` | `{req, grants}`: approve with grants within the requested scopes; returns `redirect_to` with the code (`clients.write` and recent authentication; 422 for grants beyond the scopes) |
+| POST | `/mcp/requests/approve` | `{req, grants, tools?}`: approve with grants within the requested scopes, and optionally set the app's tools (`{all: true}` or `{all: false, tools: [...]}`; absent keeps the app's setting); returns `redirect_to` with the code (`clients.write` and recent authentication; 422 for grants beyond the scopes or unknown tools) |
 | POST | `/mcp/requests/deny` | `{req}`: deny; returns `redirect_to` with `error=access_denied` |
 | POST | `/mcp/connections/{id}/revoke` | Disconnect one connection; its tokens stop at once (`clients.write`) |
 | DELETE | `/mcp/apps/{id}` | Delete an app and end all its connections (`clients.write`) |
+| PUT | `/mcp/apps/{id}/tools` | `{all: true}` or `{all: false, tools: [...]}`: the MCP tools the app may list and call, from its next call (`clients.write`) |
+| PUT | `/mcp/tokens/{id}/tools` | The same for an HTTP token used with MCP; what it may do on the token API does not change (`clients.write`) |
 
 ### Webhooks
 

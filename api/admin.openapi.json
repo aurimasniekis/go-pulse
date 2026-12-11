@@ -511,6 +511,13 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "tools": {
+            "description": "The only MCP tools the app may list and call; absent means every tool",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -548,6 +555,10 @@
             "maxLength": 100,
             "minLength": 20,
             "type": "string"
+          },
+          "tools": {
+            "$ref": "#/components/schemas/ToolAccess",
+            "description": "The MCP tools the app may use; absent keeps the app's current setting (every tool for a new app)"
           }
         },
         "required": [
@@ -3808,6 +3819,13 @@
             "description": "Remote apps can connect with OAuth",
             "type": "boolean"
           },
+          "prompts": {
+            "description": "Every MCP prompt with the tools it uses",
+            "items": {
+              "$ref": "#/components/schemas/MCPPromptInfo"
+            },
+            "type": "array"
+          },
           "registration_enabled": {
             "description": "Apps can register themselves (dynamic client registration)",
             "type": "boolean"
@@ -3818,6 +3836,20 @@
               "$ref": "#/components/schemas/Scope"
             },
             "type": "array"
+          },
+          "tokens": {
+            "description": "Active HTTP tokens, which can also be used as MCP bearer tokens",
+            "items": {
+              "$ref": "#/components/schemas/MCPToken"
+            },
+            "type": "array"
+          },
+          "tools": {
+            "description": "Every MCP tool; an allowlist names some of these",
+            "items": {
+              "$ref": "#/components/schemas/MCPToolInfo"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -3826,7 +3858,10 @@
           "registration_enabled",
           "mcp_url",
           "scopes",
-          "apps"
+          "tools",
+          "prompts",
+          "apps",
+          "tokens"
         ],
         "type": "object"
       },
@@ -3852,6 +3887,30 @@
         ],
         "type": "object"
       },
+      "MCPPromptInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "tools": {
+            "description": "The tools it uses; an app sees it only if it may call all of them",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "title",
+          "tools"
+        ],
+        "type": "object"
+      },
       "MCPRequest": {
         "additionalProperties": false,
         "properties": {
@@ -3863,6 +3922,13 @@
             "format": "uri",
             "readOnly": true,
             "type": "string"
+          },
+          "available_tools": {
+            "description": "Every MCP tool, to choose the app's tools from",
+            "items": {
+              "$ref": "#/components/schemas/MCPToolInfo"
+            },
+            "type": "array"
           },
           "can_approve": {
             "description": "Whether you may approve it (approving needs clients.write)",
@@ -3896,16 +3962,77 @@
               "$ref": "#/components/schemas/Scope"
             },
             "type": "array"
+          },
+          "tools": {
+            "description": "The MCP tools the app is limited to now, if an operator limited it; absent means every tool",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
           "can_approve",
+          "available_tools",
           "client_id",
           "client_name",
           "redirect_uri",
           "redirect_host",
           "scopes",
           "expires_at"
+        ],
+        "type": "object"
+      },
+      "MCPToken": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "last_used_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "prefix": {
+            "type": "string"
+          },
+          "tools": {
+            "description": "The only MCP tools the token may list and call; absent means every tool",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "prefix"
+        ],
+        "type": "object"
+      },
+      "MCPToolInfo": {
+        "additionalProperties": false,
+        "properties": {
+          "does": {
+            "description": "What it does",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "needs": {
+            "description": "The grant it needs",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "does",
+          "needs"
         ],
         "type": "object"
       },
@@ -7081,6 +7208,13 @@
           "last_used_ip": {
             "type": "string"
           },
+          "mcp_tools": {
+            "description": "The only MCP tools this token may list and call; absent means every tool",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "name": {
             "type": "string"
           },
@@ -7167,6 +7301,36 @@
         },
         "required": [
           "name"
+        ],
+        "type": "object"
+      },
+      "ToolAccess": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/admin/v1/schemas/ToolAccess.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "all": {
+            "description": "Every tool (the default). The grants still decide what each tool may read or publish.",
+            "type": "boolean"
+          },
+          "tools": {
+            "description": "With all false: the only tools the app may list and call",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 64,
+            "type": "array"
+          }
+        },
+        "required": [
+          "all"
         ],
         "type": "object"
       },
@@ -11596,6 +11760,52 @@
         ]
       }
     },
+    "/mcp/apps/{id}/tools": {
+      "put": {
+        "description": "Sets the MCP tools an app may list and call, for every connection of it from its next call. This only narrows what the app can do: each tool still checks the connection's grants.",
+        "operationId": "set-mcp-app-tools",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]{26}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolAccess"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Limit the tools of an app",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
     "/mcp/connections/{id}/revoke": {
       "post": {
         "description": "Ends the connection and its tokens at once. The app can ask to connect again.",
@@ -11681,7 +11891,7 @@
     },
     "/mcp/requests/approve": {
       "post": {
-        "description": "Connects the app with exactly these grants, within the scopes it asked for. Needs a recent sign-in.",
+        "description": "Connects the app with exactly these grants, within the scopes it asked for, and optionally limits the MCP tools it may use. Needs a recent sign-in.",
         "operationId": "approve-mcp-request",
         "requestBody": {
           "content": {
@@ -11758,6 +11968,52 @@
           }
         },
         "summary": "Deny an app",
+        "tags": [
+          "mcp"
+        ]
+      }
+    },
+    "/mcp/tokens/{id}/tools": {
+      "put": {
+        "description": "Sets the MCP tools an HTTP token may list and call when it is used as an MCP bearer token, from its next request. It does not change what the token may do on the token API.",
+        "operationId": "set-mcp-token-tools",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9]{26}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ToolAccess"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Limit the MCP tools of an HTTP token",
         "tags": [
           "mcp"
         ]

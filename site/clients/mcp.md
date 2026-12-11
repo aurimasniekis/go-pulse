@@ -37,6 +37,15 @@ app, and a tool that is refused says so in plain text the model can read.
 Three read-only resources hold what `whoami` and `list_states` return (`pulse://whoami`, `pulse://states`) and a short guide
 (`pulse://guide`).
 
+**Prompts.** Apps that support MCP prompts offer three ready-made requests. A prompt only writes the request for the model;
+the tool calls that follow have their usual checks.
+
+| Prompt | Arguments | Uses |
+|---|---|---|
+| `summarize_events` | `subject`, optional `since` and `until` (RFC 3339; default the last 24 hours) | `search_events` |
+| `state_changes_today` | `name`, optional `since` (default midnight UTC) | `read_state`, `search_events` |
+| `explain_alert` | optional `rule` (id or name; default what is firing now) | `list_alerts`, `alert_history` |
+
 Answers are sized for a model's context. A search page holds at most 50 events and each payload is cut at 1 KiB
 (`data_truncated` says so; `get_event` returns more). An event the grants do not cover reads as "event not found", the same
 as one that does not exist. State change events (`evt.pulse.state.changed.…`) carry `verified`: do not rely on one where it
@@ -80,7 +89,21 @@ OAuth needs the public URL over https (`PULSE_PUBLIC_URL`, by default from `PULS
 (`PULSE_ADMIN_URL`) that you can open in your browser: apps send you there to approve them. If a firewall or CDN rule
 limits paths on the public host, allow `/api/v1/mcp`, `/oauth/` and `/.well-known/oauth-`.
 
-The **MCP apps** page in the dashboard (under Access) shows the MCP URL, whether OAuth is on, and the connected apps.
+The **MCP apps** page in the dashboard (under Access) shows the MCP URL, whether OAuth is on, the tools and prompts, your
+HTTP tokens and the connected apps.
+
+## Limit an app to some tools
+
+Grants decide what an app may read or publish. On top of that you can limit an app, or an HTTP token, to some of the
+tools: on the MCP apps page, use **Limit tools** on its row, turn off **Every tool** and tick the tools it may use. For
+an OAuth app you can also do it on the consent page when you approve it. A limit only narrows what the grants allow:
+
+- the app sees only those tools when it asks which tools exist, and only the prompts whose tools it may use;
+- a call to any other tool is refused with a message the model can read, and written to the audit log as denied;
+- it applies from the app's next call, to every connection of an OAuth app, and stays when the app reconnects;
+- for an HTTP token it only affects MCP, not what the token may do on the HTTP API.
+
+By default every app and token may use every tool. `whoami` tells the app which tools it is limited to.
 
 ## Apps that accept a header: use an HTTP token
 
@@ -134,15 +157,16 @@ The app registers itself with Pulse and opens Pulse's consent page in your brows
 The app then gets a one-hour access token, refreshed automatically for up to 90 days. After that, approve it again.
 
 To cut an app off, use **Disconnect** or **Delete app** on the MCP apps page. Its tokens stop working on the next
-request. A connection also stops working if the person who approved it is disabled or loses `clients.write`.
+request. A deleted app that keeps calling is refused as revoked: its old tokens are remembered until they would have
+expired, so it does not get its address banned as if it were guessing tokens. A connection also stops working if the person who approved it is disabled or loses `clients.write`.
 `PULSE_MCP_OAUTH_REGISTRATION=false` stops new apps from registering; apps that are already connected keep working and
 can ask to be approved again (to cut one off, disconnect or delete it).
 
 ## What gets recorded
 
-Each tool call writes an `mcp.call` entry to the audit log with the identity (`token:<name>` or `app:<connection>`),
-the tool, what it asked for and whether it was allowed. Registrations, approvals, denials, connections and revocations
-are recorded as `oauth.*` entries. The audit page's action filter `mcp.` shows only tool calls. The metric
+Each tool call, resource read and prompt writes an `mcp.call` entry to the audit log with the identity (`token:<name>` or `app:<connection>`),
+the tool, what it asked for and whether it was allowed. Registrations, approvals, denials, connections, revocations and tool limits
+are recorded as `oauth.*` entries (a token's tool limit as `token.mcp_tools`). The audit page's action filter `mcp.` shows only tool calls. The metric
 `pulse_mcp_tool_calls_total` counts calls by tool and outcome.
 
 ## Limits

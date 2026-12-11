@@ -121,6 +121,52 @@ func parseScope(scope string) []Scope {
 	return out
 }
 
+// ToolAccess is an app's MCP tool allowlist as the dashboard sets it: every tool, or only the named ones. The names
+// are checked by the MCP server, which knows its tools; this package stores them. An allowlist only narrows: each tool
+// still checks the connection's grants.
+type ToolAccess struct {
+	All   bool     `json:"all" doc:"Every tool (the default). The grants still decide what each tool may read or publish."`
+	Tools []string `json:"tools,omitempty" maxItems:"64" doc:"With all false: the only tools the app may list and call"`
+}
+
+// list is the allowlist to store: nil for every tool.
+func (a ToolAccess) list() []string {
+	if a.All {
+		return nil
+	}
+	if a.Tools == nil {
+		return []string{}
+	}
+	return a.Tools
+}
+
+// toolsDetail is an allowlist in an audit record.
+func toolsDetail(tools []string) any {
+	if tools == nil {
+		return "all"
+	}
+	return tools
+}
+
+// toolsJSON is the stored form of an allowlist: NULL for every tool.
+func toolsJSON(tools []string) any {
+	if tools == nil {
+		return nil
+	}
+	b, _ := json.Marshal(tools)
+	return string(b)
+}
+
+// parseTools reads a stored allowlist; nil is every tool.
+func parseTools(v sql.NullString) []string {
+	if !v.Valid {
+		return nil
+	}
+	out := []string{}
+	_ = json.Unmarshal([]byte(v.String), &out)
+	return out
+}
+
 // Errors of the operator-facing operations.
 var (
 	ErrNotFound     = errors.New("not found")
@@ -407,6 +453,7 @@ func (s *Server) room(ctx context.Context, tx *sql.Tx, now time.Time) (bool, err
 type client struct {
 	id, name, uri string
 	redirects     []string
+	tools         []string // nil: every tool
 }
 
 func (s *Server) client(ctx context.Context, q interface {
@@ -414,11 +461,13 @@ func (s *Server) client(ctx context.Context, q interface {
 }, id string) (*client, error) {
 	c := &client{}
 	var uris string
-	err := q.QueryRowContext(ctx, `SELECT id, name, client_uri, redirect_uris FROM oauth_clients WHERE id = ?`, id).Scan(&c.id, &c.name, &c.uri, &uris)
+	var tools sql.NullString
+	err := q.QueryRowContext(ctx, `SELECT id, name, client_uri, redirect_uris, tools FROM oauth_clients WHERE id = ?`, id).Scan(&c.id, &c.name, &c.uri, &uris, &tools)
 	if err != nil {
 		return nil, err
 	}
 	_ = json.Unmarshal([]byte(uris), &c.redirects)
+	c.tools = parseTools(tools)
 	return c, nil
 }
 
@@ -503,6 +552,7 @@ type Request struct {
 	RedirectURI  string    `json:"redirect_uri"`
 	RedirectHost string    `json:"redirect_host" doc:"Where the browser is sent after the decision"`
 	Scopes       []Scope   `json:"scopes" doc:"What the app asks for; the operator chooses the grants within these"`
+	Tools        []string  `json:"tools,omitempty" doc:"The MCP tools the app is limited to now, if an operator limited it; absent means every tool"`
 	ExpiresAt    time.Time `json:"expires_at"`
 }
 
@@ -538,7 +588,7 @@ func (s *Server) GetRequest(ctx context.Context, handle string) (*Request, error
 		return nil, err
 	}
 	return &Request{ClientID: c.id, ClientName: c.name, ClientURI: c.uri, RedirectURI: r.redirectURI, RedirectHost: redirectHost(r.redirectURI),
-		Scopes: parseScope(r.scope), ExpiresAt: store.FromMs(r.expires)}, nil
+		Scopes: parseScope(r.scope), Tools: c.tools, ExpiresAt: store.FromMs(r.expires)}, nil
 }
 
 // redirectWith adds parameters to a redirect URI, keeping its own query, and names the issuer (RFC 9207).
@@ -596,8 +646,10 @@ func checkGrants(asked []Scope, grants []natsauth.Grant) ([]natsauth.Grant, []st
 	return out, scopes, nil
 }
 
-// Approve records the operator's approval with the grants they chose and returns where to send the browser.
-func (s *Server) Approve(ctx context.Context, handle, userID string, actor audit.Actor, grants []natsauth.Grant) (string, error) {
+// Approve records the operator's approval with the grants they chose and returns where to send the browser. tools, when
+// not nil, also sets the app's MCP tool allowlist (validated by the caller; nil Tools with All false is refused there);
+// nil leaves it as it is.
+func (s *Server) Approve(ctx context.Context, handle, userID string, actor audit.Actor, grants []natsauth.Grant, tools *ToolAccess) (string, error) {
 	var to string
 	err := s.db.Write(ctx, func(tx *sql.Tx) error {
 		r, err := s.pending(ctx, tx, handle)
@@ -619,9 +671,17 @@ func (s *Server) Approve(ctx context.Context, handle, userID string, actor audit
 			WHERE id = ?`, userID, string(gj), strings.Join(scopes, " "), hash(code), store.Ms(now.Add(CodeTTL)), r.id); err != nil {
 			return err
 		}
+		details := map[string]any{"app": c.name, "grants": ok, "scope": strings.Join(scopes, " "), "redirect": redirectHost(r.redirectURI)}
+		if tools != nil {
+			list := tools.list()
+			if _, err := tx.ExecContext(ctx, `UPDATE oauth_clients SET tools = ? WHERE id = ?`, toolsJSON(list), c.id); err != nil {
+				return err
+			}
+			c.tools = list
+		}
+		details["tools"] = toolsDetail(c.tools)
 		to = s.redirectWith(r.redirectURI, map[string]string{"code": code, "state": r.state})
-		return audit.Insert(ctx, tx, actor, "oauth.approve", c.id, audit.OK,
-			map[string]any{"app": c.name, "grants": ok, "scope": strings.Join(scopes, " "), "redirect": redirectHost(r.redirectURI)})
+		return audit.Insert(ctx, tx, actor, "oauth.approve", c.id, audit.OK, details)
 	})
 	return to, err
 }

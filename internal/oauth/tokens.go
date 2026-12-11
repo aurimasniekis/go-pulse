@@ -302,6 +302,8 @@ type Identity struct {
 	Grants     []natsauth.Grant
 	Scope      string
 	ExpiresAt  time.Time
+	// Tools is the app's MCP tool allowlist; nil is every tool.
+	Tools []string
 }
 
 // Actor is the audit actor of a connection.
@@ -323,14 +325,19 @@ func (s *Server) Authenticate(ctx context.Context, raw, ip string) (*Identity, e
 	}
 	id := &Identity{}
 	var grantsJSON, resource string
+	var tools sql.NullString
 	var exp, grantExp int64
 	var revoked sql.NullInt64
-	err := s.db.R().QueryRowContext(ctx, `SELECT g.id, g.client_id, c.name, g.user_id, g.grants, g.scope, g.resource, g.expires_at, g.revoked_at, t.expires_at
+	err := s.db.R().QueryRowContext(ctx, `SELECT g.id, g.client_id, c.name, g.user_id, g.grants, g.scope, g.resource, g.expires_at, g.revoked_at, t.expires_at, c.tools
 		FROM oauth_tokens t JOIN oauth_grants g ON g.id = t.grant_id JOIN oauth_clients c ON c.id = g.client_id
 		WHERE t.token_hash = ? AND t.kind = 'access'`, hash(raw)).
-		Scan(&id.GrantID, &id.ClientID, &id.ClientName, &id.UserID, &grantsJSON, &id.Scope, &resource, &grantExp, &revoked, &exp)
+		Scan(&id.GrantID, &id.ClientID, &id.ClientName, &id.UserID, &grantsJSON, &id.Scope, &resource, &grantExp, &revoked, &exp, &tools)
 	now := store.Ms(s.now())
 	if errors.Is(err, sql.ErrNoRows) {
+		// A token of a deleted app is known: its tombstone refuses it like a revoked one.
+		if s.tombstoned(ctx, raw) {
+			return nil, ErrInvalidToken
+		}
 		return nil, ErrUnknownToken
 	}
 	if err != nil || revoked.Valid || now >= exp || now >= grantExp || resource != s.Resource() {
@@ -341,8 +348,16 @@ func (s *Server) Authenticate(ctx context.Context, raw, ip string) (*Identity, e
 	}
 	_ = json.Unmarshal([]byte(grantsJSON), &id.Grants)
 	id.ExpiresAt = store.FromMs(exp)
+	id.Tools = parseTools(tools)
 	s.touch(ctx, id.GrantID, ip)
 	return id, nil
+}
+
+// tombstoned reports whether a token belonged to an app that was deleted (and its tombstone has not been purged yet).
+func (s *Server) tombstoned(ctx context.Context, raw string) bool {
+	var n int
+	err := s.db.R().QueryRowContext(ctx, `SELECT 1 FROM oauth_token_tombstones WHERE token_hash = ?`, hash(raw)).Scan(&n)
+	return err == nil
 }
 
 // touch records a connection's last use at most once a minute.
@@ -380,14 +395,16 @@ type Connection struct {
 
 // App is a registered client with its active connections.
 type App struct {
-	ID           string       `json:"id" doc:"The client_id"`
-	Name         string       `json:"name" doc:"The name the app gave itself (not verified)"`
-	ClientURI    string       `json:"client_uri,omitempty"`
-	RedirectURIs []string     `json:"redirect_uris"`
-	CreatedAt    time.Time    `json:"created_at"`
-	CreatedIP    string       `json:"created_ip,omitempty"`
-	LastUsedAt   time.Time    `json:"last_used_at,omitzero"`
-	Connections  []Connection `json:"connections"`
+	ID           string    `json:"id" doc:"The client_id"`
+	Name         string    `json:"name" doc:"The name the app gave itself (not verified)"`
+	ClientURI    string    `json:"client_uri,omitempty"`
+	RedirectURIs []string  `json:"redirect_uris"`
+	CreatedAt    time.Time `json:"created_at"`
+	CreatedIP    string    `json:"created_ip,omitempty"`
+	LastUsedAt   time.Time `json:"last_used_at,omitzero"`
+	// Tools is the MCP tool allowlist; nil (absent) is every tool.
+	Tools       []string     `json:"tools,omitempty" doc:"The only MCP tools the app may list and call; absent means every tool"`
+	Connections []Connection `json:"connections"`
 }
 
 // Apps lists the registered apps, newest first, with their active connections.
@@ -424,7 +441,7 @@ func (s *Server) Apps(ctx context.Context) ([]App, error) {
 }
 
 func (s *Server) clients(ctx context.Context) ([]App, error) {
-	rows, err := s.db.R().QueryContext(ctx, `SELECT id, name, client_uri, redirect_uris, created_at, created_ip, COALESCE(last_used_at, 0)
+	rows, err := s.db.R().QueryContext(ctx, `SELECT id, name, client_uri, redirect_uris, created_at, created_ip, COALESCE(last_used_at, 0), tools
 		FROM oauth_clients ORDER BY created_at DESC, id`)
 	if err != nil {
 		return nil, err
@@ -434,10 +451,12 @@ func (s *Server) clients(ctx context.Context) ([]App, error) {
 	for rows.Next() {
 		var a App
 		var uris string
+		var tools sql.NullString
 		var created, used int64
-		if err := rows.Scan(&a.ID, &a.Name, &a.ClientURI, &uris, &created, &a.CreatedIP, &used); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.ClientURI, &uris, &created, &a.CreatedIP, &used, &tools); err != nil {
 			return nil, err
 		}
+		a.Tools = parseTools(tools)
 		_ = json.Unmarshal([]byte(uris), &a.RedirectURIs)
 		a.CreatedAt, a.LastUsedAt, a.Connections = store.FromMs(created), store.FromMs(used), []Connection{}
 		out = append(out, a)
@@ -460,7 +479,29 @@ func (s *Server) RevokeGrant(ctx context.Context, id string, actor audit.Actor) 
 	})
 }
 
-// DeleteClient ends every connection of an app and deletes its registration. The app can register again.
+// SetTools sets an app's MCP tool allowlist (names validated by the caller). It applies to every connection of the app
+// from its next call on.
+func (s *Server) SetTools(ctx context.Context, id string, access ToolAccess, actor audit.Actor) error {
+	return s.db.Write(ctx, func(tx *sql.Tx) error {
+		c, err := s.client(ctx, tx, id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		list := access.list()
+		if _, err := tx.ExecContext(ctx, `UPDATE oauth_clients SET tools = ? WHERE id = ?`, toolsJSON(list), id); err != nil {
+			return err
+		}
+		return audit.Insert(ctx, tx, actor, "oauth.client.tools", id, audit.OK,
+			map[string]any{"app": c.name, "tools": toolsDetail(list), "previous": toolsDetail(c.tools)})
+	})
+}
+
+// DeleteClient ends every connection of an app and deletes its registration. The app can register again. The hashes of
+// the app's tokens that are not purged yet move to tombstones (kept as long as the tokens would have been), so the app's
+// later calls are refused as known tokens and not counted as guessing.
 func (s *Server) DeleteClient(ctx context.Context, id string, actor audit.Actor) error {
 	return s.db.Write(ctx, func(tx *sql.Tx) error {
 		c, err := s.client(ctx, tx, id)
@@ -480,10 +521,17 @@ func (s *Server) DeleteClient(ctx context.Context, id string, actor audit.Actor)
 				return err
 			}
 		}
+		res, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO oauth_token_tombstones(token_hash, client_id, expires_at, deleted_at)
+			SELECT t.token_hash, g.client_id, t.expires_at, ? FROM oauth_tokens t JOIN oauth_grants g ON g.id = t.grant_id WHERE g.client_id = ?`,
+			store.Ms(now), id)
+		if err != nil {
+			return err
+		}
+		kept, _ := res.RowsAffected()
 		if _, err := tx.ExecContext(ctx, `DELETE FROM oauth_clients WHERE id = ?`, id); err != nil {
 			return err
 		}
-		return audit.Insert(ctx, tx, actor, "oauth.client.delete", id, audit.OK, map[string]any{"app": c.name})
+		return audit.Insert(ctx, tx, actor, "oauth.client.delete", id, audit.OK, map[string]any{"app": c.name, "tombstoned_tokens": kept})
 	})
 }
 
@@ -518,6 +566,8 @@ func (s *Server) Purge(ctx context.Context) error {
 			{`DELETE FROM oauth_requests WHERE created_at < ?`, store.Ms(now.Add(-24 * time.Hour))},
 			// An expired token stays a day: a client that presents it still gets ErrInvalidToken, not the guessing signal.
 			{`DELETE FROM oauth_tokens WHERE expires_at < ?`, store.Ms(now.Add(-24 * time.Hour))},
+			// A deleted app's tokens are remembered exactly as long as their rows would have been.
+			{`DELETE FROM oauth_token_tombstones WHERE expires_at < ?`, store.Ms(now.Add(-24 * time.Hour))},
 			{`DELETE FROM oauth_grants WHERE COALESCE(revoked_at, expires_at) < ?`, store.Ms(now.Add(-30 * 24 * time.Hour))},
 			{`DELETE FROM oauth_clients WHERE created_at < ? AND id NOT IN (SELECT client_id FROM oauth_grants)
 				AND id NOT IN (SELECT client_id FROM oauth_requests WHERE status IN ('pending', 'approved'))`, store.Ms(now.Add(-24 * time.Hour))},

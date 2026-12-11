@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { allowedActions, consentProblem, grantSummary, grantsToApprove, initialGrants, mcpSnippets, mcpTools, type MCPScope } from './mcp'
+import { allowedActions, consentProblem, grantSummary, grantsToApprove, initialGrants, mcpSnippets, normalizeToolAccess, promptsFor, toolAccessOf, toolAccessProblem, toolsLabel, type MCPScope } from './mcp'
 
 const events: MCPScope = { scope: 'events:read', action: 'subscribe', description: 'Read stored events' }
 const states: MCPScope = { scope: 'states:read', action: 'state', description: 'Read states' }
@@ -33,10 +33,26 @@ test('snippets use the server URL and a token placeholder, never a real token', 
   expect(JSON.parse(s['JSON config']).mcpServers.pulse.type).toBe('http')
 })
 
-test('every tool is listed once with the grant it needs', () => {
-  const names = mcpTools.map((t) => t.name)
-  expect(new Set(names).size).toBe(names.length)
-  expect(names).toEqual(expect.arrayContaining(['search_events', 'get_event', 'publish_event', 'list_streams', 'stream_stats', 'system_info', 'list_alerts']))
-  expect(mcpTools.every((t) => t.does !== '' && t.needs !== '')).toBe(true)
+test('publish grants read as publish', () => {
   expect(grantSummary([{ action: 'publish', subject: 'evt.home.>' }])).toBe('publish evt.home.>')
+})
+
+test('a tool allowlist: absent is every tool, a list is sorted and deduplicated, an empty list cannot be saved', () => {
+  expect(toolAccessOf(undefined)).toEqual({ all: true })
+  expect(toolAccessOf(['whoami'])).toEqual({ all: false, tools: ['whoami'] })
+  expect(normalizeToolAccess({ all: false, tools: ['whoami', 'read_state', 'whoami'] })).toEqual({ all: false, tools: ['read_state', 'whoami'] })
+  expect(normalizeToolAccess({ all: true, tools: ['whoami'] })).toEqual({ all: true })
+  expect(toolAccessProblem({ all: false, tools: [] })).toMatch(/at least one tool/)
+  expect(toolAccessProblem({ all: true })).toBeNull()
+  expect(toolsLabel(undefined, 12)).toBe('All tools')
+  expect(toolsLabel(['a', 'b'], 12)).toBe('2 of 12 tools')
+})
+
+test('an app sees a prompt only with every tool it uses', () => {
+  const prompts = [
+    { name: 'summarize_events', title: 'S', tools: ['search_events'] },
+    { name: 'explain_alert', title: 'E', tools: ['list_alerts', 'alert_history'] },
+  ]
+  expect(promptsFor(prompts, { all: true })).toHaveLength(2)
+  expect(promptsFor(prompts, { all: false, tools: ['search_events', 'list_alerts'] }).map((p) => p.name)).toEqual(['summarize_events'])
 })

@@ -356,6 +356,9 @@ E browser E2E · C CI/static check · S spike/perf · R restore drill · X exter
 - [ ] `PL-MCP-008` Limits and metrics — M18, M19 — ◐ tested: internal/oauth TestRegisterLimits, TestLimiterKeysIPv6ByPrefix, TestOnePrefixCannotExhaustTheCeiling, TestPendingRequestsAreCappedAndPurged, internal/api TestMCPRateLimit
 - [ ] `PL-MCP-009` Tool set — M19 — ◐ tested: internal/api TestMCPToolSet, TestMCPSearchEvents, TestMCPGetEvent, TestMCPStateVerify, TestMCPStreamsAndSystem, TestMCPAlerts, TestMCPEndToEnd (official client library); live apps pending (X)
 - [ ] `PL-MCP-010` Publishing and scopes — M19 — ◐ tested: internal/api TestMCPPublish, TestMCPToolsOAuthGrants; internal/oauth TestConsentRequest
+- [ ] `PL-MCP-011` Tool allowlists — v0.2.0 — ◐ tested: internal/api TestMCPToolAllowlistToken, TestMCPToolAllowlistOAuth, TestMCPToolCatalog; internal/oauth TestToolAllowlist; internal/tokens TestMCPTools; web ConsentView.test.tsx, mcp.test.ts, e2e/mcp.spec.ts
+- [ ] `PL-MCP-012` Prompts — v0.2.0 — ◐ tested: internal/api TestMCPPrompts, TestMCPToolAllowlistToken, TestMCPToolAllowlistOAuth; live apps pending (X)
+- [ ] `PL-MCP-013` Deleted apps' tokens — v0.2.0 — ◐ tested: internal/oauth TestDeletedAppTokensStayKnown; internal/api TestMCPDeletedAppTokenDoesNotFeedBans
 
 #### PL-BAK — Backups
 

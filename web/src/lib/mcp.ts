@@ -52,24 +52,33 @@ export function mcpSnippets(url: string): Record<string, string> {
   }
 }
 
-/** The tools the MCP endpoint offers and the grant each needs (ADR-0050); the server enforces them, this is a reference. */
-export interface MCPTool {
-  name: string
-  does: string
-  needs: string
+/** An allowlist as the dashboard edits it: every tool, or only the named ones (ADR-0055). The server checks the names. */
+export type ToolAccess = Schemas['ToolAccess']
+export type MCPToolInfo = Schemas['MCPToolInfo']
+export type MCPPromptInfo = Schemas['MCPPromptInfo']
+export type MCPToken = Schemas['MCPToken']
+
+/** The editable form of a stored allowlist: absent means every tool. */
+export function toolAccessOf(tools: string[] | null | undefined): ToolAccess {
+  return tools ? { all: false, tools: [...tools] } : { all: true }
 }
 
-export const mcpTools: MCPTool[] = [
-  { name: 'whoami', does: 'The connection and its grants', needs: 'nothing' },
-  { name: 'system_info', does: 'Version, readiness and uptime', needs: 'nothing' },
-  { name: 'search_events', does: 'Events in a time range, with filters', needs: 'subscribe grant covering the subject' },
-  { name: 'get_event', does: 'One event with its payload', needs: 'subscribe grant covering its subject' },
-  { name: 'read_events', does: 'Replay events from a time or sequence', needs: 'subscribe grant covering the subject' },
-  { name: 'publish_event', does: 'Publish one event', needs: 'publish grant covering the subject' },
-  { name: 'list_states', does: 'States and their values', needs: 'state grants (or public states)' },
-  { name: 'read_state', does: 'One state, optionally with its signed change', needs: 'state grant; subscribe grant for the signed change' },
-  { name: 'list_streams', does: 'Streams you may read, with totals', needs: 'any subscribe grant' },
-  { name: 'stream_stats', does: 'Overview of a stream and disk outlook', needs: 'subscribe grant on the stream' },
-  { name: 'list_alerts', does: 'Alert rules and what fires', needs: 'subscribe grant on _sys.alert.>' },
-  { name: 'alert_history', does: 'Firing and resolved transitions', needs: 'subscribe grant on _sys.alert.>' },
-]
+/** What to send: every tool, or the chosen names sorted and once each. */
+export function normalizeToolAccess(a: ToolAccess): ToolAccess {
+  return a.all ? { all: true } : { all: false, tools: [...new Set(a.tools ?? [])].sort() }
+}
+
+/** Why the allowlist cannot be saved yet, or null. */
+export function toolAccessProblem(a: ToolAccess): string | null {
+  return !a.all && (a.tools ?? []).length === 0 ? 'Choose at least one tool, or allow every tool.' : null
+}
+
+/** Short label for tables: "All tools" or "3 of 12 tools". */
+export function toolsLabel(tools: string[] | null | undefined, total: number): string {
+  return tools ? `${tools.length} of ${total} tools` : 'All tools'
+}
+
+/** The prompts an app sees with this allowlist: those whose tools are all allowed. */
+export function promptsFor(prompts: MCPPromptInfo[], a: ToolAccess): MCPPromptInfo[] {
+  return a.all ? prompts : prompts.filter((p) => p.tools.every((t) => (a.tools ?? []).includes(t)))
+}

@@ -31,6 +31,13 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   at consent. See the "AI apps (MCP)" guide and ADR-0049 and ADR-0050.
 - Dashboard: an MCP apps page (connection snippets, the tools and the grant each needs, OAuth status, connected apps with
   disconnect and delete) and the consent page for apps connecting with OAuth.
+- MCP tool allowlists: an operator can limit an OAuth app or an HTTP token to some MCP tools, on the MCP apps page
+  (**Limit tools**) or, for an app, on the consent page. Tools outside the list are hidden from `tools/list` and refused on
+  every call (audited as denied); the grants still apply to the tools that are allowed. The default stays every tool.
+  Admin API: `PUT /mcp/apps/{id}/tools`, `PUT /mcp/tokens/{id}/tools`, `tools` on `/mcp/requests/approve`; `/mcp/apps` also
+  lists the tools, prompts and active HTTP tokens. See ADR-0055.
+- MCP prompts: `summarize_events`, `state_changes_today` and `explain_alert`, offered only to apps that may use the tools
+  they need, rate limited and audited like tool calls.
 - Python and TypeScript SDKs verify state change signatures, as the Go SDK does: subscriptions on `evt.pulse.state.>` drop and
   report events that fail (`state_keys`/`stateKeys`, `state_keys_func`/`stateKeysFunc`, opt-out `unverified_state_changes`/
   `unverifiedStateChanges`), with `verify_state_change`/`verifyStateChange` and `fetch_state_keys`/`fetchStateKeys` for direct use.
@@ -113,6 +120,9 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ### Fixed
 
+- MCP: deleting an app no longer makes its old tokens look like guessed ones. The tokens are remembered (as hashes) until a
+  day after they would have expired, so a deleted app that keeps calling gets 401 `invalid_token` without feeding the ban
+  detector.
 - Client account updates that shrink the account (for example after a revocation) are always applied, even when the
   account is over the size limit, so the sync no longer fails on the size guard in that state.
 - The Explorer, the replay API and the dashboard no longer fail a whole page because one stored event has an unreadable
