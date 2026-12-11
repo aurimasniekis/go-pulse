@@ -35,6 +35,14 @@ async function admin<T>(request: APIRequestContext, method: string, path: string
 
 const pick = <T,>(xs: T[]): T => xs[Math.floor(Math.random() * xs.length)]
 
+// Three states, one per kind of rule, so the States page shows a value, a cleared state and a matched count.
+async function seedStates(request: APIRequestContext): Promise<void> {
+  const common = { description: '', ttl_seconds: 0, visibility: 'protected', public_times: false, change_events: true, backfill: 'last', backfill_seconds: 0, enabled: true, windows: [] }
+  await admin(request, 'POST', '/states', { ...common, name: 'home.door.open', description: 'Set while a door is open', filters: ['evt.home.door.>'], set: "type == 'home.door.opened.v1'", clear: "type == 'home.door.closed.v1'", value: '{open: true}', initial: { open: false } })
+  await admin(request, 'POST', '/states', { ...common, name: 'weather.station.reading', description: 'The latest balcony reading', filters: ['evt.weather.>'], set: "type == 'weather.station.observed.v1'", value: '{observed: true}', initial: { observed: false } })
+  await admin(request, 'POST', '/states', { ...common, name: 'car.driving', description: 'Set between ignition on and off', filters: ['evt.car.>'], set: "type == 'car.ignition.on.v1'", clear: "type == 'car.ignition.off.v1'", value: '{driving: true}', initial: { driving: false } })
+}
+
 /**
  * Dashboard users (ADR-0038): a few people with different roles, a pending invitation and an SSO provider. Mira
  * gets a password through a single-use link, so her first sign-in can show TOTP enrollment. Returns that password.
@@ -376,6 +384,7 @@ test('documentation screenshots', async ({ browser, request }) => {
   await new Promise<void>((r) => receiver.listen(receiverPort, '0.0.0.0', r))
 
   const seeded = await seedConfig(request)
+  await seedStates(request)
   const miraPassword = await seedUsers(request)
   await admin(request, 'POST', '/alerts/notifiers/telegram/test')
   await admin(request, 'POST', '/alerts/notifiers/discord/test')
@@ -422,6 +431,7 @@ test('documentation screenshots', async ({ browser, request }) => {
     await shoot(browser, scheme, '/', `overview-${scheme}.png`, overview)
     await shoot(browser, scheme, '/explorer', `explorer-${scheme}.png`, (p) => rows(p, 'events-table'))
     await shoot(browser, scheme, '/clients', `clients-${scheme}.png`, (p) => rows(p, 'clients-table'))
+    await shoot(browser, scheme, '/states', `states-${scheme}.png`, (p) => expect(p.getByTestId('states-table').getByRole('row').nth(1)).toBeVisible())
     await shoot(browser, scheme, '/security', `security-${scheme}.png`)
     await shoot(browser, scheme, '/system', `system-${scheme}.png`)
   }
@@ -496,6 +506,7 @@ test('documentation screenshots', async ({ browser, request }) => {
   await shoot(browser, 'light', '/kv?tab=objects&bucket=floor-plans', 'objects.png', (p) => expect(p.getByText('garden.png', { exact: true })).toBeVisible())
   await shoot(browser, 'light', '/audit', 'audit.png', (p) => rows(p, 'audit-table'))
   await shoot(browser, 'light', '/settings', 'settings.png')
+  await shoot(browser, 'light', '/settings?tab=server', 'settings-server.png')
   await shoot(browser, 'light', '/settings?tab=sso', 'sso.png')
   await shoot(browser, 'light', '/users', 'users.png')
   await shoot(browser, 'light', '/users?tab=invitations', 'invitations.png')

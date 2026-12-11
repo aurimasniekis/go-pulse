@@ -54,6 +54,8 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
   filter, `j` `k` or `[` `]` step, `e` open in the Explorer, `Esc` close.
 - Dashboard: the States page shows an engine strip (health and lag, definitions in use, memory, errors since start) and a
   status pill per state (active, cleared, backfilling, disabled); the create button is now "New state".
+- Docs: the dashboard guide and every screenshot in `site/public/screenshots` show the v0.2.0 interface (placeholder data),
+  including the Overview, Explorer, Live tail, States and the three Settings tabs, with the keyboard shortcuts.
 
 ## [0.1.9] - 2026-12-01
 
