@@ -42,13 +42,25 @@ whether `pulsed` is connected to NATS.
 
 ### Overview
 
-Stored events and the oldest one, stream size against its limit, the last 24 hours, the current rate, and the
-**retention horizon**: how much history fits in `max_bytes` at the current daily volume (meaningful after a day of
-traffic). Below that: a throughput chart (1 h, 24 h, 7 d, 30 d, 1 y; by total, type or subject prefix), the top domains
-and types of the last 24 hours, and the disk forecast. Counts come from rollups updated every 10 seconds. Click a
-domain or type to open it in the Explorer.
+The first page. A **health strip** across the top shows NATS, JetStream, the States engine, backups, certificates and
+alerts, each with its tone and a link to its page. Two selections sit above the cards: a **stream** and a **range** (1 h,
+24 h, 7 d, 30 d or 1 y). Both are kept in the URL, so a view can be bookmarked, and the figures refresh every 15 seconds.
 
-<Shot name="overview" themed alt="Overview with KPIs, throughput chart, top domains and types, and the disk forecast" caption="Overview" />
+<Shot name="overview" themed alt="Overview with the health strip, KPIs, throughput chart, streams, NATS server and storage cards, top domains and the needs-attention list" caption="Overview" />
+
+The KPI row shows the events stored in the range with the change against the period before it, the rate over the last
+hour with its peak, the stream's size against its limit, and the **retention horizon**: how much history fits in
+`max_bytes` at the current daily volume (meaningful after a day of traffic). The throughput chart follows the same stream
+and range; it can be split by total, by type or by domain (the first subject tokens), and count events or bytes.
+
+The **Streams** card lists each stream with a fill bar against its limit. The **NATS server** card shows the TLS setting,
+the mode, leaf nodes and routes, connections and slow consumers; **Storage & retention** shows JetStream usage and errors.
+The **top domains, types or subjects** card ranks domains and types over the last 24 hours and subjects over 7 days
+(choose with *Rank by*); click an entry to open it in the Explorer.
+
+**Needs attention** lists what wants a look: firing alerts, States evaluation errors, outbound webhooks whose last
+delivery failed for good or that are paused with events waiting, and active bans. Each entry links to its page. Cards for
+pages you may not read are left out.
 
 ### Explorer
 
@@ -72,7 +84,7 @@ under a name in this browser.
 Click a row (or focus the table and use the arrow keys and Enter) to dock the event beside the table: envelope, headers, payload
 as JSON, text or hex, previous and next, **Copy** (a curl command with a `$PULSE_TOKEN` placeholder, the event as JSON, the
 payload, the replay command or a link) and a filter button next to the subject, type and headers. `j` and `k` step, `Esc`
-closes, `f` jumps to the subject filter. The pane's event is the `focus` parameter in the URL.
+closes, `f` jumps to the subject filter. The pane's event is the `focus` parameter in the URL. The **Keys** button lists these shortcuts.
 
 <Shot name="event-detail" alt="An event's detail pane with envelope fields, headers and payload" caption="Event detail" />
 
@@ -87,14 +99,19 @@ Edit the filters while the tail runs and it follows them. **Pause** holds new ev
 shows how many are waiting and **Resume** shows them all; the list also stands still while the pointer is over it. Sampled-out
 events appear as gap rows and in the sampling meter. The chip shows the connection (live, reconnecting, stopped, failed); after
 a stop or a failure **Fill the gap** replays what was stored since the last event you saw, at the same 200 events per second (the excess shows as gap rows) and only as far back as the stream's retention keeps events. Open a row's details, then
-**Explorer**, to see it in the Explorer at its sequence. Filters can be saved as views in the browser.
+**Explorer**, to see it in the Explorer at its sequence. Filters can be saved as views in the browser. The **Keys** button lists the shortcuts.
 
 <Shot name="tail" alt="Live tail of incoming events" caption="Live tail" />
 
 ### States
 
-Under Events. A state is a current value derived from events (for example "is the car moving?"). The page lists states
-with their value, visibility and error counters and shows the configured limits and how much is used. A detail view has
+Under Events. A state is a current value derived from events (for example "is the car moving?"). The page opens with an **engine strip**: the engine's health and lag behind the stream, the definitions in use against
+their limits, the memory the windows hold, and the errors since start. Each state shows a status pill (**active**,
+**cleared**, **backfilling** or **disabled**), its visibility and its error count; **New state** creates one.
+
+<Shot name="states" themed alt="The States page with its engine strip and a table of states, each with a status pill" caption="States" />
+
+A detail view has
 the current value, the source event, per-window aggregates with partial, overflow and backfilling badges and a copyable
 `curl` for the read URL, with reset, backfill and delete. The editor covers filters, expressions, windows, TTL,
 visibility, change events and backfill; it warns when a state is public or publishes its value into `EVENTS`, and its
@@ -227,13 +244,16 @@ exists now. Existing streams are skipped unless you choose **Replace** and type 
 
 ### Settings
 
-The **Preferences** tab sets display options for this browser only (the time zone for timestamps). The **Server
-configuration** tab shows pulsed's effective configuration, read-only. Secrets appear only as set or not set.
-`pulsed` is configured with `PULSE_*` environment variables; change them in the deployment and restart.
+Three tabs. **Preferences** sets display options for this browser only (the time zone for timestamps).
+**Server configuration** (`/settings?tab=server`) shows `pulsed`'s effective configuration, read-only; secrets appear
+only as set or not set. `pulsed` is configured with `PULSE_*` environment variables: change them in the deployment and
+restart. **Single sign-on** (administrators, `/settings?tab=sso`) adds OpenID Connect providers, maps provider groups to
+roles, runs a test login, and turns password sign-in off once SSO works.
 
-The **Single sign-on** tab (administrators) adds OpenID Connect providers, maps provider groups to roles, runs a test
-login, and turns password sign-in off once SSO works.
+<Shot name="settings" alt="Settings with the display time zone" caption="Settings: preferences" />
 
-<Shot name="settings" alt="Settings with the display time zone and effective configuration" caption="Settings" />
+<Shot name="settings-server" alt="Server configuration: the effective PULSE_* settings, with secrets shown only as set or not set" caption="Settings: server configuration" />
+
+<Shot name="sso" alt="Single sign-on settings with the configured identity provider, group mappings and the sign-in options" caption="Settings: single sign-on" />
 
 Next: [Clients & SDKs](/clients/).
