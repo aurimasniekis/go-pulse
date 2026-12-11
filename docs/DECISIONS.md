@@ -1071,7 +1071,57 @@ the old behaviour fails on every run (revision 2 or `[10,true]`); `TestBackfillE
 - **Consequences:** a `held` firing is at most about one sweep interval (1 s) late while pulsed runs, and late by the
   downtime after a restart. After more than 5 minutes of downtime, `set`/`clear`/`change` firings from the backlog are
   skipped, and a hold that ended during the downtime never fires. A failing hook delays its later action deliveries as
-  it delays events (ADR-0029). Requirements PL-STATE-019..022, threat T-46, migration 0016.
+  it delays events (ADR-0029). Requirements PL-STATE-019..022, threat T-46, migration 0018.
+
+### ADR-0055 — MCP tool allowlists per app and token, prompts, and tombstones for a deleted app's tokens
+
+Status: accepted (operator request for v0.2.0, 2026-12-11; the follow-ups deferred by ADR-0049 and ADR-0050).
+**Security-relevant change (strengthening)**: an operator can narrow what an MCP identity may do, and a deleted app's
+tokens stop feeding the ban detector. Nothing is relaxed: no scope, grant action or credential type is added, and every
+tool still runs the HTTP API's grant checks. New requirements PL-MCP-011..013.
+
+**Tool allowlists.** Each OAuth app (`oauth_clients.tools`) and each HTTP token (`http_tokens.mcp_tools`) has an optional
+list of MCP tool names; `NULL` means every tool, so existing apps and tokens behave as before. The list only narrows:
+
+- `tools/list` hides the tools outside the list (a receiving middleware on the SDK server filters the result per identity);
+- every `tools/call` checks the list in `addTool`, after the rate limit and before the tool runs, whether or not the app saw
+  the tool listed. A refused call answers a tool error ("this connection may not use the tool …"), is audited as
+  `mcp.call` with result `denied` and counts as `denied` in `pulse_mcp_tool_calls_total`;
+- resources follow their tool (`pulse://whoami` → `whoami`, `pulse://states` → `list_states`; `pulse://guide` is static
+  text and always offered), both in `resources/list` and on `resources/read`;
+- `whoami` reports the list when there is one, so a model knows why a tool is missing.
+
+The list is read with the credential on every request (the endpoint is stateless), so a change applies from the
+identity's next call. It is per app rather than per connection: a reconnection after the 90-day connection lifetime
+keeps the operator's restriction instead of silently widening it. The consent page shows the app's current list (every
+tool for a new app) and can change it with the approval (`tools` on `/mcp/requests/approve`; absent keeps it). The MCP
+apps page edits it for apps (`PUT /mcp/apps/{id}/tools`) and for active HTTP tokens (`PUT /mcp/tokens/{id}/tools`); both
+need `clients.write`, take `{all: true}` or `{all: false, tools: [...]}` (at least one known tool name; unknown names are
+422), and are audited (`oauth.client.tools`, `token.mcp_tools`, with the previous and the new list; `oauth.approve` records
+the list in force). A token's list changes nothing on the token API. The server's tool catalog
+(`mcpToolCatalog`, kept equal to the registered tools by a test) is what the dashboard offers and what names are checked
+against.
+
+**Prompts.** Three prompt templates: `summarize_events` (subject, optional since and until; uses `search_events`),
+`state_changes_today` (state name, optional since, default midnight UTC; uses `read_state` and `search_events`) and
+`explain_alert` (optional rule; uses `list_alerts` and `alert_history`). A prompt returns text only and grants nothing:
+whatever the model does next is a tool call with its own checks. An identity sees a prompt only if its allowlist covers
+every tool the prompt uses, and `prompts/get` refuses it otherwise. A get takes the per-identity rate limit and is
+audited like a tool call (`mcp.call`, tool `prompt:<name>`, target the subject, state or rule). Arguments are plain text
+of at most 256 bytes without control characters or backticks; times are RFC 3339. The sibling projects serve no prompts
+(ADR-0050); Pulse now does, because the operator asked for them.
+
+**Tombstones for a deleted app's tokens.** Deleting an app cascades to its connections and token rows, so its tokens
+became values no row matches, and a deleted app that kept calling fed the ban detector as if it were guessing tokens
+(ADR-0050 follow-up 1 kept revoked connections' rows for this reason, but deletion removed them). `DeleteClient` now
+copies the SHA-256 of each of the app's tokens into `oauth_token_tombstones` with the token's own expiry in the same
+transaction. `Authenticate` checks the tombstones when no token row matches and answers `ErrInvalidToken` (401
+`invalid_token`, no ban feed), exactly as for a revoked connection. The hourly purge deletes a tombstone a day after its
+token would have expired, the same retention as token rows, so the table is bounded by the tokens the app held (at
+most 31 days for a refresh token). A refresh with a deleted app's refresh token is `invalid_grant` as before (the token
+endpoint never feeds the ban detector). The `oauth.client.delete` audit record counts the tombstoned tokens. Deleting an
+HTTP token is unchanged: only revoked or expired tokens can be deleted, and their later use feeds the detector as on the
+token API (ADR-0031).
 
 ## 2. Open review items
 

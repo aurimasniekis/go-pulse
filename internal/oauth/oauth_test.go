@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -103,7 +104,7 @@ var testGrants = []natsauth.Grant{{Action: natsauth.ActSubscribe, Subject: "evt.
 
 func (f *fx) approve(handle string, grants []natsauth.Grant) string {
 	f.t.Helper()
-	to, err := f.s.Approve(context.Background(), handle, userID, audit.Actor{Name: "user:op@example.com"}, grants)
+	to, err := f.s.Approve(context.Background(), handle, userID, audit.Actor{Name: "user:op@example.com"}, grants, nil)
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -300,7 +301,7 @@ func TestConsentRequest(t *testing.T) {
 	}
 	// Scope beyond the request: the operator cannot grant what the app did not ask for.
 	var inv *InvalidError
-	_, err = f.s.Approve(context.Background(), h, userID, audit.System, []natsauth.Grant{{Action: natsauth.ActSubscribe, Subject: "evt.>"}})
+	_, err = f.s.Approve(context.Background(), h, userID, audit.System, []natsauth.Grant{{Action: natsauth.ActSubscribe, Subject: "evt.>"}}, nil)
 	if !errors.As(err, &inv) {
 		t.Fatalf("subscribe grant on a states:read request: %v", err)
 	}
@@ -311,13 +312,13 @@ func TestConsentRequest(t *testing.T) {
 		"named":      {{Action: natsauth.ActState, Subject: "car.x", Name: "d"}},
 		"other strm": {{Action: natsauth.ActState, Subject: "car.x", Stream: "OTHER"}},
 	} {
-		if _, err := f.s.Approve(context.Background(), h, userID, audit.System, g); !errors.As(err, &inv) {
+		if _, err := f.s.Approve(context.Background(), h, userID, audit.System, g, nil); !errors.As(err, &inv) {
 			t.Errorf("%s: want invalid, got %v", name, err)
 		}
 	}
 	// Expired requests are gone.
 	f.clk.add(RequestTTL)
-	if _, err := f.s.Approve(context.Background(), h, userID, audit.System, []natsauth.Grant{{Action: natsauth.ActState, Subject: "car.x"}}); !errors.Is(err, ErrNotFound) {
+	if _, err := f.s.Approve(context.Background(), h, userID, audit.System, []natsauth.Grant{{Action: natsauth.ActState, Subject: "car.x"}}, nil); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("expired request: %v", err)
 	}
 }
@@ -334,7 +335,7 @@ func TestDeny(t *testing.T) {
 	if q := u.Query(); q.Get("error") != "access_denied" || q.Get("state") != "st-1" || q.Get("iss") != issuer || q.Get("code") != "" {
 		t.Fatalf("deny redirect %s", to)
 	}
-	if _, err := f.s.Approve(context.Background(), h, userID, audit.System, testGrants); !errors.Is(err, ErrNotFound) {
+	if _, err := f.s.Approve(context.Background(), h, userID, audit.System, testGrants, nil); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a decided request cannot be approved: %v", err)
 	}
 }
@@ -725,5 +726,119 @@ func TestRegistrationOffKeepsConnections(t *testing.T) {
 	}
 	if _, ok := f.s.ServerMetadata()["registration_endpoint"]; ok {
 		t.Fatal("registration endpoint advertised while off")
+	}
+}
+
+// Deleting an app drops its token rows; tombstones keep its tokens known (refused, not a guess) for as long as the rows
+// would have been kept, and then the purge forgets them.
+func TestDeletedAppTokensStayKnown(t *testing.T) {
+	ctx := context.Background()
+	f := newFx(t)
+	c, tok := f.connect()
+	tok2, e := f.refresh(c, tok.RefreshToken, "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if err := f.s.DeleteClient(ctx, c, audit.System); err != nil {
+		t.Fatal(err)
+	}
+	tombs := func() int {
+		var n int
+		_ = f.db.R().QueryRow(`SELECT COUNT(*) FROM oauth_token_tombstones`).Scan(&n)
+		return n
+	}
+	if n := tombs(); n != 4 {
+		t.Fatalf("tombstones %d, want both rounds' access and refresh tokens", n)
+	}
+	for what, a := range map[string]string{"access": tok2.AccessToken, "previous access": tok.AccessToken} {
+		if ok, guess := f.known(a); ok || guess {
+			t.Fatalf("%s token of a deleted app: accepted=%v unknown=%v", what, ok, guess)
+		}
+	}
+	if _, e := f.refresh(c, tok2.RefreshToken, ""); e == nil || e.Code != "invalid_grant" {
+		t.Fatalf("refresh of a deleted app: %v", e)
+	}
+	// An hour on, the access tokens have expired; their tombstones stay a day like their rows would.
+	f.clk.add(AccessTTL + 23*time.Hour)
+	if err := f.s.Purge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if ok, guess := f.known(tok2.AccessToken); ok || guess {
+		t.Fatalf("a day later: accepted=%v unknown=%v", ok, guess)
+	}
+	f.clk.add(2 * time.Hour)
+	if err := f.s.Purge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if ok, guess := f.known(tok2.AccessToken); ok || !guess {
+		t.Fatalf("a day after expiry: accepted=%v unknown=%v", ok, guess)
+	}
+	if n := tombs(); n != 2 {
+		t.Fatalf("refresh token tombstones left %d, want 2", n)
+	}
+	f.clk.add(RefreshTTL)
+	if err := f.s.Purge(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := tombs(); n != 0 {
+		t.Fatalf("tombstones after every token expired: %d", n)
+	}
+	var n int
+	_ = f.db.R().QueryRow(`SELECT COUNT(*) FROM audit WHERE action = 'oauth.client.delete' AND details LIKE '%"tombstoned_tokens":4%'`).Scan(&n)
+	if n != 1 {
+		t.Fatal("the delete's audit record does not count the tombstones")
+	}
+}
+
+// An app's tool allowlist: unset by default, set at consent or later, read with every access token, left alone by an
+// approval that does not send one.
+func TestToolAllowlist(t *testing.T) {
+	ctx := context.Background()
+	f := newFx(t)
+	c, tok := f.connect()
+	id, err := f.s.Authenticate(ctx, tok.AccessToken, f.addr())
+	if err != nil || id.Tools != nil {
+		t.Fatalf("default: %v %v", id, err)
+	}
+	if err := f.s.SetTools(ctx, c, ToolAccess{Tools: []string{"whoami"}}, audit.System); err != nil {
+		t.Fatal(err)
+	}
+	if id, _ := f.s.Authenticate(ctx, tok.AccessToken, f.addr()); !slices.Equal(id.Tools, []string{"whoami"}) {
+		t.Fatalf("after SetTools: %v", id.Tools)
+	}
+	apps, _ := f.s.Apps(ctx)
+	if len(apps) != 1 || !slices.Equal(apps[0].Tools, []string{"whoami"}) {
+		t.Fatalf("Apps: %+v", apps)
+	}
+	h := f.authorize(c, "events:read")
+	r, _ := f.s.GetRequest(ctx, h)
+	if !slices.Equal(r.Tools, []string{"whoami"}) {
+		t.Fatalf("GetRequest: %v", r.Tools)
+	}
+	// An approval without a list keeps it; one with a list replaces it; All clears it.
+	f.approve(h, testGrants[:1])
+	apps, _ = f.s.Apps(ctx)
+	if !slices.Equal(apps[0].Tools, []string{"whoami"}) {
+		t.Fatalf("approve without tools: %v", apps[0].Tools)
+	}
+	h = f.authorize(c, "events:read")
+	if _, err := f.s.Approve(ctx, h, userID, audit.System, testGrants[:1], &ToolAccess{Tools: []string{"search_events", "whoami"}}); err != nil {
+		t.Fatal(err)
+	}
+	apps, _ = f.s.Apps(ctx)
+	if !slices.Equal(apps[0].Tools, []string{"search_events", "whoami"}) {
+		t.Fatalf("approve with tools: %v", apps[0].Tools)
+	}
+	if err := f.s.SetTools(ctx, c, ToolAccess{All: true}, audit.System); err != nil {
+		t.Fatal(err)
+	}
+	if id, _ := f.s.Authenticate(ctx, tok.AccessToken, f.addr()); id.Tools != nil {
+		t.Fatalf("all: %v", id.Tools)
+	}
+	if err := f.s.SetTools(ctx, "00000000000000000000000000", ToolAccess{All: true}, audit.System); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown app: %v", err)
+	}
+	if n := f.auditCount("oauth.client.tools"); n != 2 {
+		t.Fatalf("oauth.client.tools audited %d times", n)
 	}
 }

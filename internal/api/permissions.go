@@ -83,6 +83,8 @@ var opRules = map[string]opRule{
 	"deny-mcp-request":      rule(rbac.Session),
 	"revoke-mcp-connection": rule(rbac.ClientsWrite),
 	"delete-mcp-app":        rule(rbac.ClientsWrite),
+	"set-mcp-app-tools":     rule(rbac.ClientsWrite),
+	"set-mcp-token-tools":   rule(rbac.ClientsWrite),
 
 	// clients and HTTP tokens (credentials are shown once: recent authentication)
 	"list-clients":         rule(rbac.ClientsRead),
