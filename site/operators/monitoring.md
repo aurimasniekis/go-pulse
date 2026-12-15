@@ -36,7 +36,7 @@ The reference deployment runs [Grafana Alloy](https://grafana.com/docs/alloy/) o
 ## The System page
 
 The **System** page shows pulsed's version, profile and runtime (memory, goroutines, uptime), the NATS server (version,
-connections, messages, slow consumers, memory, CPU), JetStream usage, the busiest connections across accounts, and every
+connections, messages, slow consumers, memory, CPU), JetStream usage (stored data against its limit, and the compressed size on disk against the filesystem), the busiest connections across accounts, and every
 certificate with its expiry.
 
 <Shot name="system" themed alt="System page" caption="System" />
@@ -54,7 +54,7 @@ evaluate now, and shows the firing and resolved history.
 | Rule | Fires when | Default | Severity |
 |---|---|---|---|
 | `disk_forecast` | A stream reaches `max_bytes` within the given days at the current rate | 30 days | warning |
-| `stream_usage` | A stream uses more than the given fraction of `max_bytes`, or JetStream of its storage limit | 85% | warning |
+| `stream_usage` | A stream uses more than the given fraction of `max_bytes`, or JetStream's stored data (uncompressed bytes, what its storage limit counts; not disk usage) more than that fraction of the limit | 85% | warning |
 | `cert_expiry` | A certificate (internal leaf, Let's Encrypt, origin, AOP CA) expires within the given days | 14 days | critical |
 | `backup_stale` | The last backup failed, or none succeeded within the given hours | 36 h | critical |
 | `client_expiry` | An active client's credentials expire within the given days | 30 days | warning |
@@ -66,6 +66,11 @@ evaluate now, and shows the firing and resolved history.
 
 `backup_stale` reports *no data* until backups are configured and have run. With `EVENTS` set to discard old,
 `stream_usage` keeps firing once history fills the stream; disable it for `EVENTS` if that is the steady state you want.
+
+JetStream counts message bytes *before* compression, and file streams are compressed (S2), so its figure can be several
+times the real disk usage. `stream_usage` guards the JetStream quota, which is enforced on that figure. It does not tell
+you the disk is filling up: for that, watch `pulse_store_fs_avail_bytes` (see [metrics](/reference/metrics)); there is no
+built-in alert for free filesystem space yet.
 
 ### Custom threshold rules
 

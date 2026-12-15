@@ -81,6 +81,13 @@ Collected from the NATS server's VARZ and JSZ at scrape time and cached for 5 se
 | `nats_jetstream_streams`, `nats_jetstream_consumers`, `nats_jetstream_messages` | gauge |
 | `nats_jetstream_api_requests_total`, `nats_jetstream_api_errors_total` | counter |
 
+Store size on disk, measured by pulsed rather than taken from JSZ (the directory walk is cached 30 s):
+
+| Metric | Type | Meaning |
+|---|---|---|
+| `pulse_store_disk_bytes` | gauge | Bytes the JetStream store directory really uses on disk (after compression); absent when pulsed cannot fully read the directory |
+| `pulse_store_fs_size_bytes`, `pulse_store_fs_avail_bytes` | gauge | Size and available bytes of the filesystem holding the store |
+
 Plus the standard Go and process collectors (`go_*`, `process_*`).
 
 ## Useful queries

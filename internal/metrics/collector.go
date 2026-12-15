@@ -8,6 +8,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 	"github.com/prometheus/client_golang/prometheus"
 
+	"github.com/aurimasniekis/go-pulse/internal/diskusage"
 	"github.com/aurimasniekis/go-pulse/internal/sysapi"
 )
 
@@ -93,8 +94,11 @@ var (
 	dNATSSlow     = d("nats_slow_consumers_total", "Slow consumers since server start.")
 	dNATSMem      = d("nats_mem_bytes", "NATS server resident memory.")
 	dNATSCPU      = d("nats_cpu_percent", "NATS server CPU usage.")
-	dJSStore      = d("nats_jetstream_storage_bytes", "JetStream file storage used.")
+	dJSStore      = d("nats_jetstream_storage_bytes", "JetStream file storage used (uncompressed message bytes; this is what the limit applies to, not disk usage).")
 	dJSStoreMax   = d("nats_jetstream_storage_max_bytes", "JetStream file storage limit (0 = server default).")
+	dStoreDisk    = d("pulse_store_disk_bytes", "Bytes the JetStream store directory actually uses on disk (after compression).")
+	dStoreFSSize  = d("pulse_store_fs_size_bytes", "Size of the filesystem holding the JetStream store.")
+	dStoreFSAvail = d("pulse_store_fs_avail_bytes", "Bytes available on the filesystem holding the JetStream store.")
 	dJSMem        = d("nats_jetstream_memory_bytes", "JetStream memory storage used.")
 	dJSStreams    = d("nats_jetstream_streams", "JetStream streams.")
 	dJSConsumers  = d("nats_jetstream_consumers", "JetStream consumers.")
@@ -116,7 +120,7 @@ var (
 func (c *Collector) Describe(ch chan<- *prometheus.Desc) {
 	for _, x := range []*prometheus.Desc{dBuild, dNATSConn, dTail, dBans, dAlerts, dCert, dNATSUp, dNATSConns, dNATSTotConns,
 		dNATSSubs, dNATSInMsgs, dNATSOutMsgs, dNATSInBytes, dNATSOutBytes, dNATSSlow, dNATSMem, dNATSCPU, dJSStore, dJSStoreMax,
-		dJSMem, dJSStreams, dJSConsumers, dJSMsgs, dJSAPI, dJSAPIErr, dStreamBytes, dStreamMax, dStreamMsgs, dStreamCons, dStreamFirst, dStates, dStateLag,
+		dStoreDisk, dStoreFSSize, dStoreFSAvail, dJSMem, dJSStreams, dJSConsumers, dJSMsgs, dJSAPI, dJSAPIErr, dStreamBytes, dStreamMax, dStreamMsgs, dStreamCons, dStreamFirst, dStates, dStateLag,
 		dStateMem, dStateWinMem} {
 		ch <- x
 	}
@@ -222,6 +226,15 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 	if jsz != nil {
 		gauge(ch, dJSStore, float64(jsz.Store))
 		gauge(ch, dJSStoreMax, float64(jsz.Config.MaxStore))
+		if st, ok := diskusage.Get(jsz.Config.StoreDir); ok {
+			if st.HaveStore {
+				gauge(ch, dStoreDisk, float64(st.StoreBytes))
+			}
+			if st.FSSize > 0 {
+				gauge(ch, dStoreFSSize, float64(st.FSSize))
+				gauge(ch, dStoreFSAvail, float64(st.FSAvail))
+			}
+		}
 		gauge(ch, dJSMem, float64(jsz.Memory))
 		gauge(ch, dJSStreams, float64(jsz.Streams))
 		gauge(ch, dJSConsumers, float64(jsz.Consumers))

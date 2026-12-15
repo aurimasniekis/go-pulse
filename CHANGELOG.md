@@ -5,6 +5,15 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## [Unreleased]
 
+### Added
+
+- `GET /system/info` reports `disk`: the bytes the JetStream store directory really uses on disk (after S2 compression) and the size and free space of its filesystem (`store_bytes` and `pulse_store_disk_bytes` are left out when the directory cannot be fully read, for example on a permission error, instead of reporting 0). New gauges `pulse_store_disk_bytes`, `pulse_store_fs_size_bytes` and `pulse_store_fs_avail_bytes`.
+
+### Changed
+
+- Dashboard: the Overview card now labels JetStream's figure "JetStream data (uncompressed)" against its limit and shows the real "On disk (compressed)" size against the filesystem; the System page does the same. The Storage & retention "Limit" row is now "EVENTS limit", with a hint that the forecast counts uncompressed bytes. The figure was never disk usage: JetStream counts message bytes before compression.
+- The `stream_usage` alert's description and message now say it measures JetStream's uncompressed stored data against its storage limit (the quota), not disk usage.
+
 ## [0.2.1] - 2026-12-11
 
 ### Fixed
