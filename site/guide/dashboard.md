@@ -141,6 +141,15 @@ from payloads. The index holds up to 50,000 subjects.
 
 <Shot name="subjects" alt="The subject tree with counts and sampled JSON keys" caption="Subjects" />
 
+Administrators also see **Delete events…**: a trash button on each row and a button in a subject's panel (the Explorer has the
+same button and starts from its subject filter). The dialog takes a subject filter and either all matching events, those
+older than a time, or all but the newest N of each subject. **Preview** shows how many events would go and from which
+subjects without changing anything; then you type the filter to confirm, and the dialog asks for your second factor if your
+sign-in is older than 5 minutes. The result says how many events and subjects were removed; a deletion that stopped early
+(504) or met a backup or another deletion (409) says so and can be repeated. Backups, States, webhook deliveries and
+consumers are not undone: see [Deleting events](/operators/deleting-events). The action is hidden without the
+`events.delete` permission.
+
 ### Streams
 
 The streams in the APP account with size, message count, limits and consumers (pending, ack pending, redeliveries).

@@ -1,9 +1,11 @@
 import { ActionIcon, Alert, Badge, Button, Card, CopyButton, Drawer, Group, Loader, Stack, Table, Text, Tooltip } from '@mantine/core'
-import { IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconListSearch } from '@tabler/icons-react'
+import { IconCheck, IconChevronDown, IconChevronRight, IconCopy, IconListSearch, IconTrash } from '@tabler/icons-react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useState } from 'react'
 import type { Schemas } from '@/api/client'
 import { useSubjectInfo, useSubjectTree } from '@/api/queries'
+import { Can } from '@/components/Can'
+import { DeleteEventsModal } from '@/components/DeleteEventsModal'
 import { EmptyState } from '@/components/EmptyState'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { PageHeader } from '@/components/PageHeader'
@@ -13,12 +15,12 @@ export const Route = createFileRoute('/subjects')({ component: Subjects })
 
 type Node = Schemas['Node']
 
-function Rows({ prefix, depth, expanded, toggle, onSelect }: { prefix: string; depth: number; expanded: Set<string>; toggle: (p: string) => void; onSelect: (n: Node) => void }) {
+function Rows({ prefix, depth, expanded, toggle, onSelect, onDelete }: { prefix: string; depth: number; expanded: Set<string>; toggle: (p: string) => void; onSelect: (n: Node) => void; onDelete: (filter: string) => void }) {
   const q = useSubjectTree('EVENTS', prefix)
   if (q.isLoading) {
     return (
       <Table.Tr>
-        <Table.Td colSpan={6} pl={12 + depth * 18}>
+        <Table.Td colSpan={7} pl={12 + depth * 18}>
           <Loader size="xs" />
         </Table.Td>
       </Table.Tr>
@@ -64,15 +66,24 @@ function Rows({ prefix, depth, expanded, toggle, onSelect }: { prefix: string; d
                 {n.last_type || '—'}
               </Text>
             </Table.Td>
+            <Table.Td ta="right">
+              <Can perm="events.delete">
+                <Tooltip label="Delete events…">
+                  <ActionIcon size="sm" variant="subtle" color="danger" aria-label={`Delete events of ${n.path}`} onClick={() => onDelete(n.children > 0 ? `${n.path}.>` : n.path)}>
+                    <IconTrash size={14} />
+                  </ActionIcon>
+                </Tooltip>
+              </Can>
+            </Table.Td>
           </Table.Tr>,
-          open && <Rows key={`${n.path}/children`} prefix={n.path} depth={depth + 1} expanded={expanded} toggle={toggle} onSelect={onSelect} />,
+          open && <Rows key={`${n.path}/children`} prefix={n.path} depth={depth + 1} expanded={expanded} toggle={toggle} onSelect={onSelect} onDelete={onDelete} />,
         ]
       })}
     </>
   )
 }
 
-function SubjectPanel({ subject, onClose }: { subject: string | null; onClose: () => void }) {
+function SubjectPanel({ subject, onClose, onDelete }: { subject: string | null; onClose: () => void; onDelete: (filter: string) => void }) {
   const info = useSubjectInfo('EVENTS', subject)
   const navigate = useNavigate()
   const s = info.data
@@ -135,6 +146,11 @@ function SubjectPanel({ subject, onClose }: { subject: string | null; onClose: (
                 </Button>
               )}
             </CopyButton>
+            <Can perm="events.delete">
+              <Button size="xs" variant="default" color="danger" leftSection={<IconTrash size={14} />} onClick={() => onDelete(s.subject)}>
+                Delete events…
+              </Button>
+            </Can>
           </Group>
         </Stack>
       )}
@@ -145,6 +161,7 @@ function SubjectPanel({ subject, onClose }: { subject: string | null; onClose: (
 function Subjects() {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(['evt']))
   const [selected, setSelected] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState<string | null>(null)
   const root = useSubjectTree('EVENTS', '')
   const toggle = (p: string) =>
     setExpanded((s) => {
@@ -187,22 +204,26 @@ function Subjects() {
                 <Table.Th ta="right">Size</Table.Th>
                 <Table.Th>Last seen</Table.Th>
                 <Table.Th>Last type</Table.Th>
+                <Table.Th />
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
               {root.data?.nodes.length === 0 && (
                 <Table.Tr>
-                  <Table.Td colSpan={6}>
+                  <Table.Td colSpan={7}>
                     <EmptyState title="No subjects indexed yet." py="md" />
                   </Table.Td>
                 </Table.Tr>
               )}
-              <Rows prefix="" depth={0} expanded={expanded} toggle={toggle} onSelect={(n) => setSelected(n.path)} />
+              <Rows prefix="" depth={0} expanded={expanded} toggle={toggle} onSelect={(n) => setSelected(n.path)} onDelete={setDeleting} />
             </Table.Tbody>
           </Table>
         </Table.ScrollContainer>
       </Card>
-      <SubjectPanel subject={selected} onClose={() => setSelected(null)} />
+      <SubjectPanel subject={selected} onClose={() => setSelected(null)} onDelete={setDeleting} />
+      <Can perm="events.delete">
+        <DeleteEventsModal opened={deleting !== null} onClose={() => setDeleting(null)} filter={deleting ?? ''} />
+      </Can>
     </>
   )
 }
