@@ -1,7 +1,7 @@
 import { Alert, Badge, Button, Code, Group, Modal, NumberInput, SegmentedControl, Stack, Table, Text, TextInput } from '@mantine/core'
 import { IconAlertTriangle, IconCircleCheck, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { admin, ApiError, unwrap, type Schemas } from '@/api/client'
 import { formatNumber } from '@/lib/format'
 import { notifyErr } from '@/lib/notify'
@@ -21,13 +21,15 @@ interface Props {
   onClose: () => void
   /** The subject filter to start from (the Subjects page and the Explorer pass the one the user is looking at). */
   filter?: string
+  /** Set when the filter is "path.>" for a subject that also has events of its own: those are not matched. */
+  selfPath?: string
 }
 
 /**
  * Deletes events of EVENTS by subject filter (ADR-0056): dry-run preview, typed confirmation of the filter, then the
  * result. The deletion needs a recent sign-in with a second factor; the session layer prompts for it and retries.
  */
-export function DeleteEventsModal({ opened, onClose, filter: initial = '' }: Props) {
+export function DeleteEventsModal({ opened, onClose, filter: initial = '', selfPath }: Props) {
   const qc = useQueryClient()
   const [filter, setFilter] = useState(initial)
   const [mode, setMode] = useState<Mode>('all')
@@ -62,6 +64,9 @@ export function DeleteEventsModal({ opened, onClose, filter: initial = '' }: Pro
     ...(matchesEverything(f) ? { all_events: true } : {}),
   })
   const everything = matchesEverything(f)
+  // The request body as of the latest render: a preview answer is kept only if it was asked for this one.
+  const currentKey = useRef('')
+  currentKey.current = JSON.stringify(body())
   const stale = () => {
     setPreview(null)
     setTyped('')
@@ -69,8 +74,13 @@ export function DeleteEventsModal({ opened, onClose, filter: initial = '' }: Pro
   }
 
   const doPreview = useMutation({
-    mutationFn: async () => unwrap(await admin.POST('/events/delete/preview', { body: body() })),
+    mutationFn: async (b: Schemas['DeleteEventsInput']) => {
+      const p = unwrap(await admin.POST('/events/delete/preview', { body: b }))
+      // An answer for a filter or option the user has since changed is dropped.
+      return JSON.stringify(b) === currentKey.current ? p : null
+    },
     onSuccess: (p) => {
+      if (!p) return
       setPreview(p)
       setTyped('')
       setFailure(null)
@@ -85,7 +95,14 @@ export function DeleteEventsModal({ opened, onClose, filter: initial = '' }: Pro
     onSuccess: (r) => setResult(r),
     onError: (e) => {
       // 409 (another deletion, a backup or a restore) and 504 (stopped early) are results to read, not toasts.
-      if (e instanceof ApiError && (e.status === 409 || e.status === 504)) setFailure(e)
+      if (e instanceof ApiError && (e.status === 409 || e.status === 504)) {
+        setFailure(e)
+        // A fresh preview is needed after a partial or refused deletion.
+        if (e.status === 504) {
+          setPreview(null)
+          setTyped('')
+        }
+      }
       else notifyErr(e)
     },
     onSettled: () => {
@@ -131,6 +148,11 @@ export function DeleteEventsModal({ opened, onClose, filter: initial = '' }: Pro
             data-autofocus
             data-testid="delete-filter"
           />
+          {selfPath && f === `${selfPath}.>` && (
+            <Text size="xs" c="dimmed" data-testid="delete-self-note">
+              Events of <Code>{selfPath}</Code> itself are not included; delete them from its panel.
+            </Text>
+          )}
           <div>
             <Text size="sm" fw={500} mb={4}>
               Which events
@@ -174,7 +196,7 @@ export function DeleteEventsModal({ opened, onClose, filter: initial = '' }: Pro
             />
           )}
           <Group justify="flex-end">
-            <Button variant="default" onClick={() => doPreview.mutate()} loading={doPreview.isPending} disabled={!f || !optionsValid}>
+            <Button variant="default" onClick={() => doPreview.mutate(body())} loading={doPreview.isPending} disabled={!f || !optionsValid}>
               Preview
             </Button>
           </Group>

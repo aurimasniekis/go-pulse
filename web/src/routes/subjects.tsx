@@ -15,7 +15,7 @@ export const Route = createFileRoute('/subjects')({ component: Subjects })
 
 type Node = Schemas['Node']
 
-function Rows({ prefix, depth, expanded, toggle, onSelect, onDelete }: { prefix: string; depth: number; expanded: Set<string>; toggle: (p: string) => void; onSelect: (n: Node) => void; onDelete: (filter: string) => void }) {
+function Rows({ prefix, depth, expanded, toggle, onSelect, onDelete }: { prefix: string; depth: number; expanded: Set<string>; toggle: (p: string) => void; onSelect: (n: Node) => void; onDelete: (filter: string, selfPath?: string) => void }) {
   const q = useSubjectTree('EVENTS', prefix)
   if (q.isLoading) {
     return (
@@ -66,15 +66,15 @@ function Rows({ prefix, depth, expanded, toggle, onSelect, onDelete }: { prefix:
                 {n.last_type || '—'}
               </Text>
             </Table.Td>
-            <Table.Td ta="right">
-              <Can perm="events.delete">
+            <Can perm="events.delete">
+              <Table.Td ta="right">
                 <Tooltip label="Delete events…">
-                  <ActionIcon size="sm" variant="subtle" color="danger" aria-label={`Delete events of ${n.path}`} onClick={() => onDelete(n.children > 0 ? `${n.path}.>` : n.path)}>
+                  <ActionIcon size="sm" variant="subtle" color="danger" aria-label={`Delete events of ${n.path}`} onClick={() => (n.children > 0 ? onDelete(`${n.path}.>`, n.leaf ? n.path : undefined) : onDelete(n.path))}>
                     <IconTrash size={14} />
                   </ActionIcon>
                 </Tooltip>
-              </Can>
-            </Table.Td>
+              </Table.Td>
+            </Can>
           </Table.Tr>,
           open && <Rows key={`${n.path}/children`} prefix={n.path} depth={depth + 1} expanded={expanded} toggle={toggle} onSelect={onSelect} onDelete={onDelete} />,
         ]
@@ -161,7 +161,7 @@ function SubjectPanel({ subject, onClose, onDelete }: { subject: string | null; 
 function Subjects() {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(['evt']))
   const [selected, setSelected] = useState<string | null>(null)
-  const [deleting, setDeleting] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState<{ filter: string; self?: string } | null>(null)
   const root = useSubjectTree('EVENTS', '')
   const toggle = (p: string) =>
     setExpanded((s) => {
@@ -204,7 +204,9 @@ function Subjects() {
                 <Table.Th ta="right">Size</Table.Th>
                 <Table.Th>Last seen</Table.Th>
                 <Table.Th>Last type</Table.Th>
-                <Table.Th />
+                <Can perm="events.delete">
+                  <Table.Th />
+                </Can>
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
@@ -215,14 +217,14 @@ function Subjects() {
                   </Table.Td>
                 </Table.Tr>
               )}
-              <Rows prefix="" depth={0} expanded={expanded} toggle={toggle} onSelect={(n) => setSelected(n.path)} onDelete={setDeleting} />
+              <Rows prefix="" depth={0} expanded={expanded} toggle={toggle} onSelect={(n) => setSelected(n.path)} onDelete={(filter, self) => setDeleting({ filter, self })} />
             </Table.Tbody>
           </Table>
         </Table.ScrollContainer>
       </Card>
-      <SubjectPanel subject={selected} onClose={() => setSelected(null)} onDelete={setDeleting} />
+      <SubjectPanel subject={selected} onClose={() => setSelected(null)} onDelete={(filter) => setDeleting({ filter })} />
       <Can perm="events.delete">
-        <DeleteEventsModal opened={deleting !== null} onClose={() => setDeleting(null)} filter={deleting ?? ''} />
+        <DeleteEventsModal opened={deleting !== null} onClose={() => setDeleting(null)} filter={deleting?.filter ?? ''} selfPath={deleting?.self} />
       </Can>
     </>
   )

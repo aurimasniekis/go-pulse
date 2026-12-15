@@ -14,10 +14,10 @@ vi.mock('@/api/client', async (orig) => ({
 const ok = (data: unknown) => ({ data, response: { status: 200 } })
 const preview = { events: 12, subjects_total: 2, truncated: false, subjects: [{ subject: 'evt.home.door.front', stored: 9, deleted: 9 }, { subject: 'evt.home.door.back', stored: 3, deleted: 3 }] }
 
-const open = (filter = 'evt.home.door.>') =>
+const open = (filter = 'evt.home.door.>', selfPath?: string) =>
   renderWithTheme(
     <QueryClientProvider client={new QueryClient()}>
-      <DeleteEventsModal opened onClose={() => {}} filter={filter} />
+      <DeleteEventsModal opened onClose={() => {}} filter={filter} selfPath={selfPath} />
     </QueryClientProvider>,
   )
 const previewIt = async () => {
@@ -90,6 +90,26 @@ describe('DeleteEventsModal', () => {
     expect(post.mock.calls[0][1].body).toEqual({ filter: 'evt.home.door.>', before: new Date('2026-12-01T10:00').toISOString() })
   })
 
+  it('ignores a preview that lands after the filter was edited', async () => {
+    let resolve!: (v: unknown) => void
+    post.mockReturnValueOnce(new Promise((r) => (resolve = r)))
+    open()
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    fireEvent.change(screen.getByTestId('delete-filter'), { target: { value: 'evt.home.window.>' } })
+    resolve(ok(preview))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Preview' })).not.toBeDisabled())
+    await new Promise((r) => setTimeout(r, 20))
+    expect(screen.queryByTestId('delete-preview')).toBeNull()
+    expect(screen.getByRole('button', { name: /^Delete/ })).toBeDisabled()
+  })
+
+  it('notes that the events of the node itself are not included', () => {
+    open('evt.home.>', 'evt.home')
+    expect(screen.getByTestId('delete-self-note')).toHaveTextContent('evt.home itself are not included')
+    fireEvent.change(screen.getByTestId('delete-filter'), { target: { value: 'evt.home.door.>' } })
+    expect(screen.queryByTestId('delete-self-note')).toBeNull()
+  })
+
   it('offers no delete when nothing matches', async () => {
     post.mockResolvedValueOnce(ok({ events: 0, subjects: [], subjects_total: 0, truncated: false }))
     open()
@@ -108,6 +128,7 @@ describe('DeleteEventsModal', () => {
     fireEvent.change(screen.getByLabelText('confirmation'), { target: { value: 'evt.home.door.>' } })
     fireEvent.click(screen.getByRole('button', { name: /^Delete 12/ }))
     expect(await screen.findByTestId('delete-partial')).toHaveTextContent('5 events deleted so far')
+    expect(screen.queryByTestId('delete-preview')).toBeNull()
     expect(screen.queryByTestId('delete-result')).toBeNull()
     // The partial answer keeps the modal usable: preview again, confirm again, and the next attempt is busy.
     await previewIt()

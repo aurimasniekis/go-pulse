@@ -14,7 +14,7 @@ events back.
 | | |
 |---|---|
 | Permission | `events.delete`: administrators only. Operators, auditors and viewers do not see the action; clients have no purge right. |
-| Sign-in | A sign-in with the second factor from the last 5 minutes. The dashboard asks for it when you confirm, as it does for a restore. |
+| Sign-in | A sign-in within the reauthentication window (5 minutes by default, `PULSE_REAUTH_WINDOW`), with the second factor for password accounts. SSO sessions re-authenticate with the identity provider (a step-up) instead of a second factor. The dashboard asks for it when you confirm, as it does for a restore. |
 | Scope | Events of `EVENTS` under `evt.>`, selected by a subject filter with NATS wildcards. |
 | Options | All matching events, those stored **before** a time, or all but the newest **N** of each subject. |
 | Record | Every deletion is in the [audit log](/operators/clients#audit-log): `events.delete.start` before the first batch and `events.delete` with the filter, cutoff, counts and whether it completed. The log keeps no event contents. |
