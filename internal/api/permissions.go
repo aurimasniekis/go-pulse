@@ -39,7 +39,11 @@ var opRules = map[string]opRule{
 	"get-event":           rule(rbac.EventsRead),
 	"tail-events":         rule(rbac.EventsRead),
 	"publish-event":       rule(rbac.EventsPublish),
-	"list-state-keys":     rule(rbac.StatesRead),
+	// deleting events destroys history: administrators only, with a recent sign-in and second factor; the preview
+	// reads only subject counts
+	"preview-event-deletion": rule(rbac.EventsDelete),
+	"delete-events":          reauthWithMFA(rbac.EventsDelete),
+	"list-state-keys":        rule(rbac.StatesRead),
 	// states: creating or changing a public state needs recent authentication too, which depends on the definition and is
 	// checked in the handler (statesadmin.go)
 	"list-states":       rule(rbac.StatesRead),

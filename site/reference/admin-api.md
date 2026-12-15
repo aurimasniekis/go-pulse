@@ -46,7 +46,7 @@ Other protections:
   anything else gets **421** (DNS rebinding). The public listener routes only the configured dashboard host.
 - **No CORS**, a strict Content-Security-Policy and `X-Frame-Options: DENY` on every response; HSTS on https.
 - **Confirmation.** Destructive calls take `?confirm=<name>` that repeats the target's name: deleting a stream, a
-  consumer, a KV bucket or an object store, and a restore with `replace` (the backup id).
+  consumer, a KV bucket or an object store, a restore with `replace` (the backup id), and deleting events (the filter).
 
 Every change is written to the audit log with the user (and the token, for token calls) as actor.
 
@@ -88,6 +88,8 @@ curl -s -X POST -H "Authorization: Bearer $PULSE_ADMIN_TOKEN" http://127.0.0.1:8
 | GET, POST | `/explorer/views` | Your saved Explorer views; save the current filters under a name |
 | PUT, DELETE | `/explorer/views/{id}` | Rename a view or replace its filters; delete it |
 | POST | `/events` | Publish one event as the operator (subject grammar enforced, audited) |
+| POST | `/events/delete/preview` | What a deletion would delete, without changing anything (`events.delete`): same body as below; `events` (total), `subjects[]` with `stored` and `deleted` (absent with `before`, where only the total is counted), `subjects_total`, `truncated` (at most 1,000 listed) |
+| POST | `/events/delete` | Delete events from `EVENTS` (`events.delete`: administrators, recent sign-in with a second factor; `?confirm=<filter>`). Body: `filter` (NATS wildcards, first token `evt`), and `before` (delete only events stored before this time) or `keep` (keep the newest N per subject). A filter with only wildcards after `evt`, such as `evt.>`, also needs `all_events: true`. Throughput counts and the subject index are corrected; subjects with no event left disappear. Answers `deleted`, `subjects_removed`, `batches`. 409 while another deletion, a backup, prune or restore runs. `before` must not be the zero time (422). If the scan stops early, 504 after the batches already deleted are corrected; repeat the request. `keep` can leave fewer than N if retention removes events during a long deletion. Audited as `events.delete.start` (before the first batch) and `events.delete` (with `deleted` and `complete`) |
 | GET | `/tail` | Live tail (SSE): `stream`, `subject` (repeatable), `since` or `from_seq` (replay before going live), the Explorer's content filters (`type`, `header`, `contains`, `json_path` with `json_value`), `Last-Event-ID` (wins over `from_seq` and `since`). Filters that do not parse, or `since` with `from_seq`, answer 422 before the stream opens |
 | GET | `/streams` | Streams in the APP account (`kind`: stream, kv, object; `managed` for `EVENTS` and `blobs`) |
 | POST | `/streams` | Create a user stream (subjects may not overlap `evt.>`, `_sys.>`, `$…`, `_INBOX.>`) |

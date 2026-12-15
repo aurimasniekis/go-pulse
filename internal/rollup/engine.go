@@ -39,6 +39,9 @@ type Options struct {
 	Streams []string
 	Log     *slog.Logger
 	Now     func() time.Time
+	// crash, when it returns true at a named point of an event deletion, stops the deletion there as if the process
+	// had died (tests of the crash recovery).
+	crash func(point string) bool
 }
 
 // Engine runs one worker per stream.
@@ -50,8 +53,13 @@ type Engine struct {
 
 	mu      sync.Mutex
 	workers map[string]*worker
+	// paused streams get no worker while an event deletion runs (purge.go); stopped is set when Run ends.
+	paused  map[string]bool
+	stopped bool
 	cache   *minuteCache
 	wg      sync.WaitGroup
+	// purgeMu allows one event deletion at a time.
+	purgeMu sync.Mutex
 }
 
 // New returns an engine.
@@ -68,7 +76,7 @@ func New(js jetstream.JetStream, db *store.DB, o Options) *Engine {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	return &Engine{js: js, db: db, o: o, log: o.Log.With("component", "rollup"), workers: map[string]*worker{}, cache: newMinuteCache()}
+	return &Engine{js: js, db: db, o: o, log: o.Log.With("component", "rollup"), workers: map[string]*worker{}, paused: map[string]bool{}, cache: newMinuteCache()}
 }
 
 // Cache exposes the in-memory minute totals (last 48 h).
@@ -132,7 +140,7 @@ func (e *Engine) sync(ctx context.Context) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for n := range names {
-		if _, ok := e.workers[n]; !ok {
+		if _, ok := e.workers[n]; !ok && !e.paused[n] {
 			w := &worker{e: e, stream: n}
 			if err := w.start(ctx); err != nil {
 				e.log.Warn("start rollup worker", "stream", n, "err", err)
@@ -152,6 +160,7 @@ func (e *Engine) sync(ctx context.Context) {
 func (e *Engine) stopAll() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.stopped = true
 	for n, w := range e.workers {
 		w.stop()
 		delete(e.workers, n)
@@ -230,8 +239,12 @@ type worker struct {
 }
 
 func (w *worker) checkpoint(ctx context.Context) (uint64, error) {
+	return w.e.checkpoint(ctx, w.stream)
+}
+
+func (e *Engine) checkpoint(ctx context.Context, stream string) (uint64, error) {
 	var seq int64
-	err := w.e.db.R().QueryRowContext(ctx, "SELECT last_seq FROM rollup_checkpoints WHERE stream = ?", w.stream).Scan(&seq)
+	err := e.db.R().QueryRowContext(ctx, "SELECT last_seq FROM rollup_checkpoints WHERE stream = ?", stream).Scan(&seq)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}
@@ -239,6 +252,10 @@ func (w *worker) checkpoint(ctx context.Context) (uint64, error) {
 }
 
 func (w *worker) start(ctx context.Context) error {
+	// A batch of an event deletion that a crash interrupted is finished before counting resumes (ADR-0056).
+	if err := w.e.recoverPurge(ctx, w.stream); err != nil {
+		return fmt.Errorf("finish an interrupted event deletion: %w", err)
+	}
 	cp, err := w.checkpoint(ctx)
 	if err != nil {
 		return err
@@ -276,10 +293,18 @@ func (w *worker) start(ctx context.Context) error {
 	return nil
 }
 
-func (w *worker) handle(m jetstream.Msg) {
+// counted is what one message adds to the rollups, read from a headers-only delivery.
+type counted struct {
+	seq       uint64
+	ts        int64
+	subj, typ string
+	size      int64
+}
+
+func measure(m jetstream.Msg) (counted, bool) {
 	md, err := m.Metadata()
 	if err != nil {
-		return
+		return counted{}, false
 	}
 	h := m.Headers()
 	size := int64(len(m.Subject()))
@@ -301,32 +326,44 @@ func (w *worker) handle(m jetstream.Msg) {
 	if typ == "" {
 		typ = Untyped
 	}
-	ts := md.Timestamp.UTC().Unix()
-	subj := m.Subject()
-	pfx := prefixes(subj, 4)
+	return counted{seq: md.Sequence.Stream, ts: md.Timestamp.UTC().Unix(), subj: m.Subject(), typ: typ, size: size}, true
+}
 
-	w.mu.Lock()
-	win := w.win
+// eachRow calls fn for every rollup row a message counts in: per resolution, the total, its type and its prefixes.
+func (c counted) eachRow(fn func(res int, k rowKey)) {
+	pfx := prefixes(c.subj, 4)
 	for i, r := range All {
-		b := ts - ts%r.Step
-		win.add(i, rowKey{DimTotal, "", b}, size)
-		win.add(i, rowKey{DimType, typ, b}, size)
+		b := c.ts - c.ts%r.Step
+		fn(i, rowKey{DimTotal, "", b})
+		fn(i, rowKey{DimType, c.typ, b})
 		for d, p := range pfx {
 			if d+1 > r.MaxDepth {
 				break
 			}
-			win.add(i, rowKey{PrefixDim(d + 1), p, b}, size)
+			fn(i, rowKey{PrefixDim(d + 1), p, b})
 		}
 	}
+}
+
+func (w *worker) handle(m jetstream.Msg) {
+	c, ok := measure(m)
+	if !ok {
+		return
+	}
+	ts, subj, size, typ := c.ts, c.subj, c.size, c.typ
+
+	w.mu.Lock()
+	win := w.win
+	c.eachRow(func(res int, k rowKey) { win.add(res, k, size) })
 	sa := win.subjects[subj]
 	if sa == nil {
 		sa = &subjAgg{first: ts}
 		win.subjects[subj] = sa
 	}
-	sa.last, sa.lastSeq, sa.lastType = ts, md.Sequence.Stream, typ
+	sa.last, sa.lastSeq, sa.lastType = ts, c.seq, typ
 	sa.msgs++
 	sa.bytes += size
-	win.lastSeq = md.Sequence.Stream
+	win.lastSeq = c.seq
 	win.n++
 	full := win.n >= maxPendingMessages
 	w.mu.Unlock()
