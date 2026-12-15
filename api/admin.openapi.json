@@ -2423,6 +2423,31 @@
         ],
         "type": "object"
       },
+      "DiskStats": {
+        "additionalProperties": false,
+        "properties": {
+          "fs_avail_bytes": {
+            "description": "Bytes available on that filesystem (0 if unknown)",
+            "format": "int64",
+            "type": "integer"
+          },
+          "fs_size_bytes": {
+            "description": "Size of the filesystem holding the store (0 if unknown)",
+            "format": "int64",
+            "type": "integer"
+          },
+          "store_bytes": {
+            "description": "Bytes the store directory actually uses on disk (after compression); cached for 30 s; absent when the directory could not be fully read",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "fs_size_bytes",
+          "fs_avail_bytes"
+        ],
+        "type": "object"
+      },
       "DryStep": {
         "additionalProperties": false,
         "properties": {
@@ -7365,8 +7390,13 @@
           "connect": {
             "$ref": "#/components/schemas/SystemInfoConnectStruct"
           },
+          "disk": {
+            "$ref": "#/components/schemas/DiskStats",
+            "description": "What the JetStream store really occupies on disk (compressed) and its filesystem; absent when the store directory is not visible to pulsed"
+          },
           "jetstream": {
-            "$ref": "#/components/schemas/Jsz"
+            "$ref": "#/components/schemas/Jsz",
+            "description": "JetStream usage; storage counts uncompressed message bytes and is what max_storage limits"
           },
           "nats": {
             "$ref": "#/components/schemas/SystemInfoNATSStruct"

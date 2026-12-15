@@ -50,7 +50,7 @@ Administration: `/users`, `/users/{id}` (+ `/reset-link`, `/sessions`, `/identit
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/system/info` | Version, profile, NATS connection and server stats (VARZ), JetStream usage, pulsed runtime |
+| GET | `/system/info` | Version, profile, NATS connection and server stats (VARZ), JetStream usage (`jetstream.storage` is uncompressed message bytes, the figure `max_storage` limits), on-disk store size and filesystem size/free (`disk`), pulsed runtime |
 | GET | `/system/connections` | NATS connections across accounts (SYS, APP), busiest first (`sort`, `limit`) |
 | GET | `/system/certificates` | Internal CA, NATS leaf, Let's Encrypt, origin and AOP CA certificates (names, issuer, serial, expiry, days left) plus ACME status when enabled |
 | GET | `/streams` | Streams in the APP account (`kind`: stream, kv, object; `managed` for EVENTS and blobs) |
@@ -339,6 +339,7 @@ Tools subscribe with a `subscribe` grant on `_sys.alert.>` (one of two grantable
 | `pulse_stream_{bytes,max_bytes,messages,consumers,first_timestamp_seconds}` | gauge | `stream` |
 | `nats_up`, `nats_connections`, `nats_connections_total`, `nats_subscriptions`, `nats_*_msgs_total`, `nats_*_bytes_total`, `nats_slow_consumers_total`, `nats_mem_bytes`, `nats_cpu_percent` | gauge/counter | — (VARZ at scrape time, cached 5 s) |
 | `nats_jetstream_{storage,storage_max,memory}_bytes`, `nats_jetstream_{streams,consumers,messages}`, `nats_jetstream_api_{requests,errors}_total` | gauge/counter | — (JSZ) |
+| `pulse_store_disk_bytes`, `pulse_store_fs_{size,avail}_bytes` | gauge | — (measured from the store directory and statfs, cached 30 s; `pulse_store_disk_bytes` is absent when the directory walk fails) |
 
 Plus the Go and process collectors (`go_*`, `process_*`).
 

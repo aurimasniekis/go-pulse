@@ -255,6 +255,9 @@ func TestSystemInfoServerStats(t *testing.T) {
 	_, body := do(t, http.MethodGet, h.admin.URL+AdminPrefix+"/system/info", "", nil)
 	var si SystemInfo
 	_ = json.Unmarshal([]byte(body), &si)
+	if si.Disk == nil || si.Disk.StoreBytes == nil || *si.Disk.StoreBytes <= 0 || si.Disk.FSAvail > si.Disk.FSSize {
+		t.Fatalf("implausible disk stats: %+v", si.Disk)
+	}
 	if si.Server == nil || si.Server.MaxConns <= 0 || !strings.Contains(body, `"tls_required"`) || !strings.Contains(body, `"routes"`) {
 		t.Fatalf("%s", body)
 	}

@@ -17,7 +17,7 @@ import { RankList } from '@/components/RankList'
 import { ThroughputChart } from '@/components/ThroughputChart'
 import { formatBytes, formatNumber, formatTime, timeAgo } from '@/lib/format'
 import {
-  alertsHealth, attentionTone, backupsHealth, certificatesHealth, eventsKpi, fillPercent, jetstreamHealth, longerRange, natsHealth, natsMode, needsAttention, parseRange,
+  alertsHealth, attentionTone, backupsHealth, certificatesHealth, eventsKpi, fillPercent, jetstreamHealth, longerRange, natsHealth, natsMode, needsAttention, onDiskText, filesystemText, parseRange,
   parseStream, peakRate, rangeLabel, rangeKeys, statesHealth, tlsText, type HealthItem, type RangeKey,
 } from '@/lib/overview'
 
@@ -282,16 +282,18 @@ function Overview() {
               testId="storage-card"
               rows={[
                 { label: 'Average per day', value: f ? formatBytes(f.avg_daily_bytes) : '—' },
-                { label: 'Limit', value: f ? (f.max_bytes > 0 ? formatBytes(f.max_bytes) : 'none') : '—' },
+                { label: 'EVENTS limit', hint: 'Forecast rows (average per day, holds about, reaches limit) count uncompressed bytes, like the limit; the store on disk is smaller.', value: f ? (f.max_bytes > 0 ? formatBytes(f.max_bytes) : 'none') : '—' },
                 { label: 'Holds about', value: horizonText(f?.horizon_days, f?.sample_days) },
                 { label: 'Reaches limit', value: settled && f?.full_at ? new Date(f.full_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '—' },
                 { label: 'Subject index', value: o ? `${formatNumber(o.index.indexed)} of ${formatNumber(o.index.cap)}${o.index.dropped ? ` · ${formatNumber(o.index.dropped)} over cap` : ''}` : '—' },
                 {
-                  label: 'Disk (JetStream store)',
+                  label: 'JetStream data (uncompressed)',
                   value: sys.data?.jetstream
-                    ? `${formatBytes(sys.data.jetstream.storage)}${sys.data.jetstream.config.max_storage > 0 ? ` of ${formatBytes(sys.data.jetstream.config.max_storage)}` : ''}`
+                    ? `${formatBytes(sys.data.jetstream.storage)}${sys.data.jetstream.config.max_storage > 0 ? ` of ${formatBytes(sys.data.jetstream.config.max_storage)} limit` : ''}`
                     : '—',
                 },
+                { label: 'On disk (compressed)', value: onDiskText(sys.data) },
+                { label: 'Filesystem', value: filesystemText(sys.data) },
               ]}
             />
           </Card>

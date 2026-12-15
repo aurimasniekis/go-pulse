@@ -25,6 +25,16 @@ provenance. The [GitHub releases](https://github.com/aurimasniekis/go-pulse/rele
    applies SQLite migrations at start.
 5. Check `curl -fsS 127.0.0.1:9464/readyz`, the System page and the Alerts page.
 
+## Upgrading to 0.2.2
+
+- **Migrations.** None. pulsed applies no new SQLite migrations in 0.2.2.
+- **Configuration.** No changes: no new, renamed or removed `PULSE_*` variables.
+- **Disk usage.** `GET /system/info` reports the on-disk size of the NATS store directory (`disk`). pulsed needs read
+  access to that directory; the reference compose already gives it the NATS data volume. If the directory cannot be
+  read, the on-disk figure is left out rather than reported as 0.
+- **New metrics.** `pulse_store_disk_bytes`, `pulse_store_fs_size_bytes` and `pulse_store_fs_avail_bytes`; see
+  [monitoring](/operators/monitoring).
+
 ## Upgrading to 0.2.1
 
 - **Migrations.** None. pulsed applies no new SQLite migrations in 0.2.1.

@@ -8,6 +8,7 @@ import { ErrorAlert } from '@/components/ErrorAlert'
 import { PageHeader } from '@/components/PageHeader'
 import { expiryBadge } from '@/lib/certs'
 import { formatBytes, formatCompact, formatGoDuration, formatNumber, formatTime, timeAgo } from '@/lib/format'
+import { filesystemText, onDiskText } from '@/lib/overview'
 
 export const Route = createFileRoute('/system')({ component: System })
 
@@ -86,10 +87,12 @@ function System() {
         <Card>
           <CardHeader title="JetStream" />
           <Stack gap={6}>
-            <Row label="Storage">
+            <Row label="Data (uncompressed)">
               {formatBytes(s?.jetstream?.storage)}
               {s?.jetstream?.config.max_storage ? ` of ${formatBytes(s.jetstream.config.max_storage)}` : ''}
             </Row>
+            <Row label="On disk (compressed)">{onDiskText(s)}</Row>
+            <Row label="Filesystem">{filesystemText(s)}</Row>
             <Row label="Memory">{formatBytes(s?.jetstream?.memory)}</Row>
             <Row label="Streams / consumers">
               {s?.jetstream ? `${s.jetstream.streams} / ${s.jetstream.consumers}` : ''}

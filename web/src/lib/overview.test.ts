@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Schemas } from '@/api/client'
 import {
-  alertsHealth, backupsHealth, certificatesHealth, fillPercent, jetstreamHealth, natsHealth, natsMode, needsAttention, parseRange, parseStream, peakRate,
+  alertsHealth, backupsHealth, certificatesHealth, fillPercent, jetstreamHealth, natsHealth, filesystemText, onDiskText, natsMode, needsAttention, parseRange, parseStream, peakRate,
   eventsKpi, periodDelta, periodTotals, statesHealth, tlsText, untilText, uptimeText,
 } from './overview'
 
@@ -97,6 +97,18 @@ describe('health cards', () => {
     expect(jetstreamHealth(full).tone).toBe('danger')
     const none = sys({ jetstream: undefined })
     expect(jetstreamHealth(none).value).toBe('Not reported')
+  })
+  it('On disk: compressed store bytes against the filesystem', () => {
+    const disk = { store_bytes: 3 * 1024 ** 3, fs_size_bytes: 100 * 1024 ** 3, fs_avail_bytes: 60 * 1024 ** 3 }
+    expect(onDiskText(sys({ disk }))).toBe('3.0 GiB')
+    expect(filesystemText(sys({ disk }))).toBe('60.0 GiB free of 100.0 GiB')
+    expect(filesystemText(sys({ disk: { ...disk, fs_size_bytes: 0, fs_avail_bytes: 0 } }))).toBe('—')
+    expect(onDiskText(sys())).toBe('—')
+    // The walk failed: the size is absent, the filesystem figures stay.
+    const { store_bytes: _omit, ...noStore } = disk
+    expect(onDiskText(sys({ disk: noStore }))).toBe('—')
+    expect(filesystemText(sys({ disk: noStore }))).toBe('60.0 GiB free of 100.0 GiB')
+    expect(filesystemText(sys())).toBe('—')
   })
   const engine = (over: Partial<Schemas['StatesEngineHealth']> = {}): Schemas['StatesEngineHealth'] =>
     ({ running: true, caught_up: true, lag_messages: 0, eval_errors_total: 0, evaluated_total: 1204, ...over }) as Schemas['StatesEngineHealth']

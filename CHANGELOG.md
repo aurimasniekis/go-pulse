@@ -5,6 +5,22 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-15
+
+### Added
+
+- `GET /system/info` reports `disk`: the bytes the JetStream store directory really uses on disk (after S2 compression) and the size and free space of its filesystem (`store_bytes` and `pulse_store_disk_bytes` are left out when the directory cannot be fully read, for example on a permission error, instead of reporting 0). New gauges `pulse_store_disk_bytes`, `pulse_store_fs_size_bytes` and `pulse_store_fs_avail_bytes`.
+
+### Changed
+
+- Dashboard: the Overview card now labels JetStream's figure "JetStream data (uncompressed)" against its limit and shows the real "On disk (compressed)" size against the filesystem; the System page does the same. The Storage & retention "Limit" row is now "EVENTS limit", with a hint that the forecast counts uncompressed bytes. The figure was never disk usage: JetStream counts message bytes before compression.
+- The `stream_usage` alert's description and message now say it measures JetStream's uncompressed stored data against its storage limit (the quota), not disk usage.
+
+### Upgrading
+
+No migrations and no configuration changes. pulsed reads the NATS store directory to report on-disk usage; the reference
+compose already gives it the NATS data volume. See [Upgrading to 0.2.2](https://aurimasniekis.github.io/go-pulse/operators/upgrades#upgrading-to-0-2-2).
+
 ## [0.2.1] - 2026-12-11
 
 ### Fixed
@@ -572,7 +588,8 @@ clients, webhooks, bans, alerts and backups. The image is `docker.io/aurimasniek
   throttled, audited and, on the public listener, count toward bans (`dashboard` source).
 - Outbound webhook delivery errors never include the destination URL, which can carry a secret.
 
-[Unreleased]: https://github.com/aurimasniekis/go-pulse/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/aurimasniekis/go-pulse/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/aurimasniekis/go-pulse/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/aurimasniekis/go-pulse/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/aurimasniekis/go-pulse/compare/v0.1.9...v0.2.0
 [0.1.9]: https://github.com/aurimasniekis/go-pulse/compare/v0.1.8...v0.1.9
