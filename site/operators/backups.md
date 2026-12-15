@@ -127,5 +127,7 @@ Rehearse this on a scratch VM after major changes, and record how long it took.
 - A backup, a prune and a restore never run at the same time; a second request gets 409. Deleting events by subject
   filter takes the same lock (409 either way). Its purges remove events inside sequence windows, so those windows'
   chunks are uploaded again at the next backup; earlier backups keep the deleted events until retention prunes them.
+- A scheduled backup that finds the lock held (for example by an event deletion) waits and tries again every five
+  minutes instead of skipping the day.
 - Backups happen once a day. Events published since the last backup are lost with the server.
 - Restore times on the reference VPS have not been measured yet.

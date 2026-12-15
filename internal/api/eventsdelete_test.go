@@ -118,6 +118,21 @@ func TestDeleteEvents(t *testing.T) {
 		t.Fatalf("audit keep entry %+v", e)
 	}
 
+	// The start of each deletion is audited before its first batch.
+	starts, err := audit.List(ctx, h.db, audit.Filter{Action: "events.delete.start"})
+	if err != nil || len(starts) != 2 {
+		t.Fatalf("start audit %+v %v", starts, err)
+	}
+	for _, s := range starts {
+		if s.Actor == "" || s.Result != audit.OK || s.Details["filter"] != s.Target || s.Details["preview_events"] == nil {
+			t.Fatalf("start entry %+v", s)
+		}
+	}
+	// The zero time is not a cutoff.
+	if resp, body := del("evt.test.b.>", `{"filter":"evt.test.b.>","before":"0001-01-01T00:00:00Z"}`); resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("zero before: %d %s", resp.StatusCode, body)
+	}
+
 	// A session older than the re-authentication window is refused.
 	keys, err := users.DeriveKeys(h.env.MasterKey)
 	if err != nil {

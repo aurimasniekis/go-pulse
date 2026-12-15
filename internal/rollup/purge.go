@@ -43,6 +43,10 @@ const (
 // ErrPurgeBusy means another event deletion is running.
 var ErrPurgeBusy = errors.New("an event deletion is already running")
 
+// ErrPurgeIncomplete means the scan of the events to delete stopped early (the server stopped answering in time). The
+// batches before it are complete and corrected; running the same request again finishes the rest.
+var ErrPurgeIncomplete = errors.New("the deletion stopped early; run it again to finish")
+
 // errCrashed stops a deletion at a test's crash point as if the process had died there.
 var errCrashed = errors.New("rollup: simulated crash")
 
@@ -277,13 +281,21 @@ func (e *Engine) purge(ctx context.Context, s jetstream.Stream, stream string, s
 		b = newPurgeBatch()
 		return nil
 	}
+	pending := uint64(0) // NumPending after the last message read
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		m, err := it.Next(jetstream.NextMaxWait(purgeScanWait))
 		if errors.Is(err, nats.ErrTimeout) {
-			break // what was expected is gone (retention removed it meanwhile)
+			// Either retention removed what was expected, or the scan ended early; the second leaves events behind.
+			if err := flush(); err != nil {
+				return err
+			}
+			if pending > 0 || p.quota != nil && left > 0 {
+				return ErrPurgeIncomplete
+			}
+			return nil
 		}
 		if err != nil {
 			return err
@@ -317,6 +329,7 @@ func (e *Engine) purge(ctx context.Context, s jetstream.Stream, stream string, s
 				return err
 			}
 		}
+		pending = md.NumPending
 		if md.NumPending == 0 || p.quota != nil && left == 0 {
 			break
 		}

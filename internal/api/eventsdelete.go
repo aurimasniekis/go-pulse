@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -32,6 +33,9 @@ func (in *DeleteEventsInput) spec() (rollup.PurgeSpec, error) {
 	}
 	if in.Before != nil && in.Keep > 0 {
 		return rollup.PurgeSpec{}, huma.Error422UnprocessableEntity("give before or keep, not both")
+	}
+	if in.Before != nil && in.Before.IsZero() {
+		return rollup.PurgeSpec{}, huma.Error422UnprocessableEntity("before must be a real time, not the zero time")
 	}
 	s := rollup.PurgeSpec{Filter: f, Keep: in.Keep}
 	if in.Before != nil {
@@ -108,21 +112,33 @@ func registerEventsDelete(api huma.API, d *Deps) {
 				}
 				defer release()
 			}
-			res, err := d.Rollup.Purge(context.WithoutCancel(ctx), streams.Events, spec)
-			details := map[string]any{"filter": spec.Filter, "deleted": res.Deleted, "subjects_removed": res.SubjectsRemoved, "batches": res.Batches}
+			bg := context.WithoutCancel(ctx)
+			details := map[string]any{"filter": spec.Filter, "all_events": in.Body.AllEvents}
 			if in.Body.Before != nil {
 				details["before"] = in.Body.Before.UTC().Format(time.RFC3339Nano)
 			}
 			if spec.Keep > 0 {
 				details["keep"] = spec.Keep
 			}
+			// Recorded before the first batch goes, so a crash mid-deletion still leaves who asked for what.
+			if pv, perr := d.Rollup.Preview(bg, streams.Events, spec); perr == nil {
+				details["preview_events"] = pv.Events
+			}
+			if err := audit.Write(bg, d.DB, d.actor(ctx), "events.delete.start", spec.Filter, audit.OK, details); err != nil {
+				return nil, d.internalErr("delete-events", err)
+			}
+			res, err := d.Rollup.Purge(bg, streams.Events, spec)
+			details["deleted"], details["subjects_removed"], details["batches"] = res.Deleted, res.SubjectsRemoved, res.Batches
+			details["complete"] = err == nil
 			if err != nil {
 				details["error"] = err.Error()
 			}
-			_ = audit.Write(context.WithoutCancel(ctx), d.DB, d.actor(ctx), "events.delete", spec.Filter, auditResult(err), details)
+			_ = audit.Write(bg, d.DB, d.actor(ctx), "events.delete", spec.Filter, auditResult(err), details)
 			switch {
 			case errors.Is(err, rollup.ErrPurgeBusy):
 				return nil, huma.Error409Conflict(err.Error())
+			case errors.Is(err, rollup.ErrPurgeIncomplete):
+				return nil, huma.Error504GatewayTimeout(fmt.Sprintf("%s (%d events deleted so far)", err, res.Deleted))
 			case err != nil:
 				return nil, d.internalErr("delete-events", err)
 			}

@@ -1233,7 +1233,9 @@ and answers what would be deleted without reading a message: per-subject counts 
 time) and subtracting the matching events at or after it (another consumer's `num_pending`). With a cutoff, only the
 total is exact; subjects list their stored events. The preview needs `events.delete` but no recent sign-in. Both run
 synchronously; the deletion continues if the client disconnects. Audit: `events.delete` with the filter as target and
-`before`, `keep`, `deleted`, `subjects_removed`, `batches` and the error when one stopped it.
+`before`, `keep`, `deleted`, `subjects_removed`, `batches`, `complete` and the error when one stopped it. A
+`events.delete.start` record (actor, filter, `before`/`keep`, `all_events`, previewed count) is written before the first
+batch, so a crash or shutdown mid-deletion still leaves who asked for what.
 
 **Why correct the rollups at all.** The rollups (ADR-0020) count what arrived, and retention (`max_bytes`) already drops
 old events without touching them, so the charts keep showing traffic that is no longer stored. A deliberate deletion is
@@ -1259,7 +1261,7 @@ restore with `replace` recreates the stream.
    total, type and prefix depths, as the worker counts) and its subject's messages and bytes.
 4. *Journal, purge, correct.* The batch is written to `event_purge_batches` (one row per stream) in its own
    transaction. Then the purge requests run (`$JS.API.STREAM.PURGE` with `filter` and `seq`). Then, outside any
-   transaction (no network I/O in write transactions, ADR-0024), a direct get finds the oldest event left of each
+   transaction (no network I/O in write transactions, ADR-0024), a message get (GetMsg, by subject) finds the oldest event left of each
    corrected subject. Finally one transaction decrements the rollup rows (a row that reaches zero is deleted), deletes
    the subject index rows of subjects with no event left and lowers the others' counts and sets their `first_seen` to
    the oldest remaining event, and deletes the journal row. The in-memory minute cache is lowered after the commit.
@@ -1272,7 +1274,9 @@ first finishes it (repeats the purges, looks up what is left, applies the correc
 `events.delete.recover` by `system`) and only then counts again from C. Since nothing counts between the journal write
 and the recovery, an event deleted after C is never counted and an event up to C is decremented exactly once. A
 deletion that fails or crashes stops after the batch in flight; earlier batches are complete, later ones never started,
-so running the same request again finishes it. If a recovery cannot finish (NATS unreachable), the worker does not
+so running the same request again finishes it. A scan that ends early (the server stops answering while events to
+delete are still pending, or a `keep` quota is unmet) returns `ErrPurgeIncomplete` (504, audit result `error`,
+`complete: false`) after correcting the batches already deleted; the same request finishes it. If a recovery cannot finish (NATS unreachable), the worker does not
 start and the minute's sync retries it; the charts lag but do not go wrong. Tests (`internal/rollup`) compare the
 corrected tables with a fresh count of the remaining events after a deletion by filter, by wildcard, with a cutoff,
 with `keep`, with events the worker had not counted yet, and after a simulated crash at each point.
@@ -1290,7 +1294,7 @@ with `keep`, with events the worker had not counted yet, and after a simulated c
 - *Rollups of events dropped by retention earlier* stay counted (unchanged behaviour); the subject index keeps a row
   while any event of the subject is stored.
 
-**Limits.** The rollup worker of EVENTS is stopped during a deletion, so the live charts and the subject tree lag until it
+**Limits.** `keep` is computed when the deletion is planned: if retention removes old events during a long deletion, fewer than N may remain of a subject. The subject index is capped (PL-ROLL-004) and `subject_overflow.dropped` is not decremented, so "equals a fresh count" holds within the index cap. The rollup worker of EVENTS is stopped during a deletion, so the live charts and the subject tree lag until it
 ends and the worker catches up; a deletion of millions of events reads their headers once (about the cost of a rollup
 catch-up) and issues one purge request per batch, or one per subject per batch with `keep`. With a time cutoff, events
 are compared by stream time, as JetStream stores it.
