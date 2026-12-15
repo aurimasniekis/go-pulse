@@ -736,6 +736,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/events/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete events by subject filter
+         * @description Deletes the events of EVENTS that match filter (all of them, those stored before before, or all but the newest keep of each subject) and corrects the throughput counts and the subject index. confirm must repeat the filter. Runs to the end even if the client disconnects; one deletion at a time, never beside a backup or restore (409).
+         */
+        post: operations["delete-events"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/events/delete/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview deleting events by subject filter
+         * @description Counts what POST /events/delete would delete, from the stream's per-subject counts; nothing is changed. With before, only the total is counted and subjects list their stored events.
+         */
+        post: operations["preview-event-deletion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/events/export": {
         parameters: {
             query?: never;
@@ -3198,6 +3238,28 @@ export interface components {
             source_subject?: string;
             value: unknown;
         };
+        DeleteEventsInput: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/DeleteEventsInput.json
+             */
+            readonly $schema?: string;
+            /** @description Must be true when the filter has only wildcards after evt (such as evt.>), which matches every event */
+            all_events?: boolean;
+            /**
+             * Format: date-time
+             * @description Delete only events stored before this time
+             */
+            before?: string;
+            /** @description Subject filter within evt.>, with NATS wildcards: * for one token, > for the rest (last) */
+            filter: string;
+            /**
+             * Format: int64
+             * @description Keep the newest N events of each subject and delete the older ones
+             */
+            keep?: number;
+        };
         Delivery: {
             /**
              * Format: uri
@@ -4217,6 +4279,61 @@ export interface components {
             /** Format: int64 */
             seq: number;
             stream: string;
+        };
+        PurgePreview: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/PurgePreview.json
+             */
+            readonly $schema?: string;
+            /**
+             * Format: int64
+             * @description Events that would be deleted
+             */
+            events: number;
+            /** @description Matching subjects, most events first (at most 1,000) */
+            subjects: components["schemas"]["PurgeSubject"][];
+            /**
+             * Format: int64
+             * @description Subjects in the stream that match the filter
+             */
+            subjects_total: number;
+            /** @description More subjects match than are listed */
+            truncated: boolean;
+        };
+        PurgeResult: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/PurgeResult.json
+             */
+            readonly $schema?: string;
+            /** Format: int64 */
+            batches: number;
+            /**
+             * Format: int64
+             * @description Events deleted
+             */
+            deleted: number;
+            /**
+             * Format: int64
+             * @description Subjects removed from the subject index because none of their events are left
+             */
+            subjects_removed: number;
+        };
+        PurgeSubject: {
+            /**
+             * Format: int64
+             * @description Events of this subject that would be deleted; absent with a time cutoff, where only the total is counted
+             */
+            deleted?: number;
+            /**
+             * Format: int64
+             * @description Events of this subject in the stream now
+             */
+            stored: number;
+            subject: string;
         };
         "Put-kv-entryRequest": {
             /**
@@ -7105,6 +7222,75 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PublishResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "delete-events": {
+        parameters: {
+            query: {
+                /** @description Must repeat the filter */
+                confirm: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteEventsInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurgeResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "preview-event-deletion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteEventsInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PurgePreview"];
                 };
             };
             /** @description Error */

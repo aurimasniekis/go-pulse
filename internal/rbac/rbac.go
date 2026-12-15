@@ -17,6 +17,7 @@ const (
 	DashboardRead  Permission = "dashboard.read"  // overview, rollups, subjects, streams and consumers (metadata)
 	EventsRead     Permission = "events.read"     // event payloads: explorer, tail, KV values, object downloads
 	EventsPublish  Permission = "events.publish"  // publish an event as the operator
+	EventsDelete   Permission = "events.delete"   // delete events from EVENTS by subject filter (administrators only)
 	StreamsWrite   Permission = "streams.write"   // create/update/delete streams, consumers, KV and object buckets and entries
 	ClientsRead    Permission = "clients.read"    // clients, grants, connections, HTTP tokens
 	ClientsWrite   Permission = "clients.write"   // create/rotate/revoke/kick clients; HTTP tokens
@@ -53,7 +54,7 @@ var (
 	viewer   = []Permission{DashboardRead, EventsRead, ClientsRead, WebhooksRead, SecurityRead, AlertsRead, BackupsRead, SystemRead, StatesRead}
 	auditor  = append(slices.Clone(viewer), AuditRead, UsersRead)
 	operator = append(slices.Clone(viewer), AuditRead, EventsPublish, StreamsWrite, ClientsWrite, WebhooksWrite, SecurityWrite, AlertsWrite, BackupsRun, StatesWrite)
-	admin    = append(slices.Clone(operator), WebhooksReplay, BackupsRestore, UsersRead, UsersManage, AuthSettings)
+	admin    = append(slices.Clone(operator), WebhooksReplay, EventsDelete, BackupsRestore, UsersRead, UsersManage, AuthSettings)
 	matrix   = map[string][]Permission{users.RoleAdministrator: admin, users.RoleOperator: operator, users.RoleAuditor: auditor, users.RoleViewer: viewer}
 )
 

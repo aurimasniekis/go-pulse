@@ -131,6 +131,7 @@ Requirement IDs are stable: `PL-<AREA>-NNN`. They are never reused or renumbered
 | PL-BUS-007 | **Replay by time.** Any client with a subscribe grant can replay from a timestamp (`DeliverByStartTime`) or a sequence. |
 | PL-BUS-008 | **Internal state isolation.** pulsed's internal state (clients, tokens, hooks, audit, delivery logs, bans, rollups) lives in pulsed's SQLite database, which is not reachable through NATS. |
 | PL-BUS-009 | **Subject cardinality guidance.** `docs/ENVELOPE.md` documents a subject-cardinality guideline measured in the M2 spike. |
+| PL-BUS-010 | **Deleting events (ADR-0056).** An administrator can delete events of `EVENTS` by subject filter within `evt.>` (all matches, those stored before a time, or all but the newest N per subject), with a preview, a typed confirmation, a recent sign-in with the second factor and an audit record. The rollups and the subject index are corrected exactly once, also across a crash, and equal a fresh count of the remaining events; subjects with no event left leave the index. One deletion at a time, never beside a backup or restore. |
 
 ### PL-ENV — Envelope
 

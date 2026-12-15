@@ -67,6 +67,8 @@ Administration: `/users`, `/users/{id}` (+ `/reset-link`, `/sessions`, `/identit
 | PUT, DELETE | `/explorer/views/{id}` | Rename or replace a view; delete it |
 | GET | `/tail` | Live tail (SSE) |
 | POST | `/events` | Publish one event as the operator (subject grammar enforced, audited) |
+| POST | `/events/delete/preview` | What deleting events would delete (`events.delete`): body `{filter, before?, keep?}`; `events`, `subjects[]` (`subject`, `stored`, `deleted` except with `before`), `subjects_total`, `truncated` (more than 1,000). Reads counts only (ADR-0056) |
+| POST | `/events/delete` | Delete events of `EVENTS` by subject filter (`events.delete`, administrators, recent sign-in with MFA; `?confirm=<filter>`): `filter` within `evt.>`, optional `before` (time) or `keep` (newest N per subject), `all_events: true` for a filter with only wildcards after `evt`. Corrects rollups and the subject index (ADR-0056). Answers `deleted`, `subjects_removed`, `batches`; 409 while another deletion, a backup, prune or restore runs; audited `events.delete` |
 | GET | `/overview` | KPIs, top domains/types/subjects, disk forecast, subject index stats |
 | GET | `/throughput` | Time series: `range` 1h/24h/7d/30d/1y, `dim` total/type/p1–p4, `top` N keys |
 | GET | `/subjects/tree` | One level of the subject tree below `prefix` |

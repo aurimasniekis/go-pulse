@@ -2342,6 +2342,46 @@
         ],
         "type": "object"
       },
+      "DeleteEventsInput": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/admin/v1/schemas/DeleteEventsInput.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "all_events": {
+            "description": "Must be true when the filter has only wildcards after evt (such as evt.\u003e), which matches every event",
+            "type": "boolean"
+          },
+          "before": {
+            "description": "Delete only events stored before this time",
+            "format": "date-time",
+            "type": "string"
+          },
+          "filter": {
+            "description": "Subject filter within evt.\u003e, with NATS wildcards: * for one token, \u003e for the rest (last)",
+            "maxLength": 256,
+            "minLength": 5,
+            "type": "string"
+          },
+          "keep": {
+            "description": "Keep the newest N events of each subject and delete the older ones",
+            "format": "int64",
+            "maximum": 1000000000,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "filter"
+        ],
+        "type": "object"
+      },
       "Delivery": {
         "additionalProperties": false,
         "properties": {
@@ -5055,6 +5095,109 @@
           "seq",
           "id",
           "duplicate"
+        ],
+        "type": "object"
+      },
+      "PurgePreview": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/admin/v1/schemas/PurgePreview.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "events": {
+            "description": "Events that would be deleted",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "subjects": {
+            "description": "Matching subjects, most events first (at most 1,000)",
+            "items": {
+              "$ref": "#/components/schemas/PurgeSubject"
+            },
+            "type": "array"
+          },
+          "subjects_total": {
+            "description": "Subjects in the stream that match the filter",
+            "format": "int64",
+            "type": "integer"
+          },
+          "truncated": {
+            "description": "More subjects match than are listed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "events",
+          "subjects",
+          "subjects_total",
+          "truncated"
+        ],
+        "type": "object"
+      },
+      "PurgeResult": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/admin/v1/schemas/PurgeResult.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "batches": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "deleted": {
+            "description": "Events deleted",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "subjects_removed": {
+            "description": "Subjects removed from the subject index because none of their events are left",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deleted",
+          "subjects_removed",
+          "batches"
+        ],
+        "type": "object"
+      },
+      "PurgeSubject": {
+        "additionalProperties": false,
+        "properties": {
+          "deleted": {
+            "description": "Events of this subject that would be deleted; absent with a time cutoff, where only the total is counted",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "stored": {
+            "description": "Events of this subject in the stream now",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "subject": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "stored"
         ],
         "type": "object"
       },
@@ -10477,6 +10620,103 @@
           }
         },
         "summary": "Publish an event",
+        "tags": [
+          "events"
+        ]
+      }
+    },
+    "/events/delete": {
+      "post": {
+        "description": "Deletes the events of EVENTS that match filter (all of them, those stored before before, or all but the newest keep of each subject) and corrects the throughput counts and the subject index. confirm must repeat the filter. Runs to the end even if the client disconnects; one deletion at a time, never beside a backup or restore (409).",
+        "operationId": "delete-events",
+        "parameters": [
+          {
+            "description": "Must repeat the filter",
+            "explode": false,
+            "in": "query",
+            "name": "confirm",
+            "required": true,
+            "schema": {
+              "description": "Must repeat the filter",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteEventsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurgeResult"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Delete events by subject filter",
+        "tags": [
+          "events"
+        ]
+      }
+    },
+    "/events/delete/preview": {
+      "post": {
+        "description": "Counts what POST /events/delete would delete, from the stream's per-subject counts; nothing is changed. With before, only the total is counted and subjects list their stored events.",
+        "operationId": "preview-event-deletion",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteEventsInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurgePreview"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Preview deleting events by subject filter",
         "tags": [
           "events"
         ]

@@ -119,6 +119,15 @@ func (s *Service) unlock() {
 	s.mu.Unlock()
 }
 
+// Hold takes the lock that keeps backups, prunes and restores apart, for another operation that must not overlap
+// them (deleting events). It returns ErrBusy while one runs; Running reports what as the operation.
+func (s *Service) Hold(what string) (release func(), err error) {
+	if err := s.lock(what); err != nil {
+		return nil, err
+	}
+	return s.unlock, nil
+}
+
 // Running names the operation in progress ("" when idle).
 func (s *Service) Running() string {
 	v, _ := s.running.Load().(string)

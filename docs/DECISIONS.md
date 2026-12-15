@@ -1216,6 +1216,95 @@ endpoint never feeds the ban detector). The `oauth.client.delete` audit record c
 HTTP token is unchanged: only revoked or expired tokens can be deleted, and their later use feeds the detector as on the
 token API (ADR-0031).
 
+### ADR-0056 — Deleting events by subject filter, with exactly-once rollup and subject index corrections
+
+Status: accepted (implementor, v0.2.3; operator request). **Security-relevant change**: a new permission,
+`events.delete`, lets an administrator delete stored events from `EVENTS`. Clients keep no purge right (the NATS
+grants are unchanged); the only path is the admin API, behind the administrator role, a recent sign-in with the second
+factor, a typed confirmation and the audit log. New requirement PL-BUS-010.
+
+**API.** `POST /events/delete?confirm=<filter>` with `{filter, before?, keep?, all_events?}` deletes the events of
+`EVENTS` matching `filter` (NATS wildcards; the first token must be `evt`), either all of them, those stored before
+`before`, or all but the newest `keep` of each subject (`before` and `keep` exclude each other). `confirm` repeats
+the filter, as the other destructive calls repeat a name. A filter with only wildcards after `evt` (`evt.>`,
+`evt.*.>`, …) matches every event and also needs `all_events: true`. `POST /events/delete/preview` takes the same body
+and answers what would be deleted without reading a message: per-subject counts from the stream info's subject filter,
+`keep` from those counts, and a time cutoff by mapping the time to a sequence (a short-lived consumer started at that
+time) and subtracting the matching events at or after it (another consumer's `num_pending`). With a cutoff, only the
+total is exact; subjects list their stored events. The preview needs `events.delete` but no recent sign-in. Both run
+synchronously; the deletion continues if the client disconnects. Audit: `events.delete` with the filter as target and
+`before`, `keep`, `deleted`, `subjects_removed`, `batches` and the error when one stopped it.
+
+**Why correct the rollups at all.** The rollups (ADR-0020) count what arrived, and retention (`max_bytes`) already drops
+old events without touching them, so the charts keep showing traffic that is no longer stored. A deliberate deletion is
+different: the operator wants the data gone, including from the subject tree and the per-subject counts. Corrected
+rollups equal what a fresh count of the remaining events would give, for the deleted events (events dropped by retention
+earlier stay counted, as before).
+
+**Mechanism.** One deletion at a time (`ErrPurgeBusy`, 409); it also takes the backup service's lock, so it never
+overlaps a backup, prune or restore (409 either way): a backup reads sequence windows that a filtered purge changes, and a
+restore with `replace` recreates the stream.
+
+1. *Freeze the counted range.* The stream's rollup worker is stopped after its final flush and kept stopped (the
+   minute's stream sync skips a paused stream) until the deletion ends. Its checkpoint C is then fixed: events up to C
+   are counted, later ones are not, and none of the later ones that the deletion removes will ever be counted.
+2. *Plan.* The stream's last sequence L bounds the deletion (events published meanwhile are never touched); with
+   `before` the bound is the first sequence stored at or after that time. `keep` becomes a per-subject quota (stored
+   − keep) taken from the oldest events.
+3. *Scan in batches.* One headers-only ordered consumer reads the matching events oldest first (the rollup worker's own
+   read, so sizes and types are measured identically). A batch ends at 5,000 deleted events or 50,000 distinct rollup
+   rows to correct, which bounds memory and each transaction. For each deleted event the batch records an idempotent
+   purge request — subject (the filter, or the exact subject for `keep`) and an exclusive sequence bound just past the
+   event — and, only when its sequence is ≤ C, its decrements: every rollup row it was counted in (minute, hour and day;
+   total, type and prefix depths, as the worker counts) and its subject's messages and bytes.
+4. *Journal, purge, correct.* The batch is written to `event_purge_batches` (one row per stream) in its own
+   transaction. Then the purge requests run (`$JS.API.STREAM.PURGE` with `filter` and `seq`). Then, outside any
+   transaction (no network I/O in write transactions, ADR-0024), a direct get finds the oldest event left of each
+   corrected subject. Finally one transaction decrements the rollup rows (a row that reaches zero is deleted), deletes
+   the subject index rows of subjects with no event left and lowers the others' counts and sets their `first_seen` to
+   the oldest remaining event, and deletes the journal row. The in-memory minute cache is lowered after the commit.
+5. *Resume.* The worker restarts from C and counts the remaining events after C.
+
+**Crash safety.** A purge request deletes matching events below its bound, so repeating it is a no-op. The corrections
+commit in the same transaction that deletes the journal row, so they apply once. A crash before the journal row
+commits changes nothing. A crash after it, before or after the purge, leaves the row: at the next start, the worker
+first finishes it (repeats the purges, looks up what is left, applies the corrections, deletes the row; audited as
+`events.delete.recover` by `system`) and only then counts again from C. Since nothing counts between the journal write
+and the recovery, an event deleted after C is never counted and an event up to C is decremented exactly once. A
+deletion that fails or crashes stops after the batch in flight; earlier batches are complete, later ones never started,
+so running the same request again finishes it. If a recovery cannot finish (NATS unreachable), the worker does not
+start and the minute's sync retries it; the charts lag but do not go wrong. Tests (`internal/rollup`) compare the
+corrected tables with a fresh count of the remaining events after a deletion by filter, by wildcard, with a cutoff,
+with `keep`, with events the worker had not counted yet, and after a simulated crash at each point.
+
+**What else derives from EVENTS.**
+- *States* keep their values and windows: they are computed results, and a deleted event can no longer be read to
+  undo it. A later backfill or reset reads only what is left. State history (ADR-0054) reads change events from EVENTS, so
+  deleting `evt.pulse.state.>` events deletes that history.
+- *Consumers* (outbound hooks, clients' durables): JetStream adjusts their pending counts; an event deleted before a
+  consumer delivered it is never delivered. Replays (ADR-0053) and the Explorer read what is stored; the Explorer keeps
+  no cache (its cursors carry sequences, which still work).
+- *Backups*: older backups keep the deleted events until retention prunes them. A filtered purge removes events inside
+  sequence windows, so those windows' chunks are uploaded again at the next backup.
+- *Subject JSON keys* of a removed subject go with its index row; a surviving subject keeps its sample until the next one.
+- *Rollups of events dropped by retention earlier* stay counted (unchanged behaviour); the subject index keeps a row
+  while any event of the subject is stored.
+
+**Limits.** The rollup worker of EVENTS is stopped during a deletion, so the live charts and the subject tree lag until it
+ends and the worker catches up; a deletion of millions of events reads their headers once (about the cost of a rollup
+catch-up) and issues one purge request per batch, or one per subject per batch with `keep`. With a time cutoff, events
+are compared by stream time, as JetStream stores it.
+
+Rejected: rebuilding the rollups of the affected subjects or time range afterwards (needs a rebuild mechanism pulsed does
+not have, and rows mix subjects at the prefix and total dimensions, so a partial rebuild still needs the per-event
+decrements); one purge without a journal (a crash between the purge and the correction loses the information needed to
+correct); NATS `keep` with a wildcard filter (it keeps the newest N across the whole filter, not per subject); allowing
+operators (`streams.write`) to delete events (history is the bus's record; administrators only, like restores).
+
+Threat: an administrator, or a stolen administrator session with a fresh second factor, can destroy event history.
+Mitigated by the role, step-up with MFA, the typed confirmation, the `all_events` guard, the audit record and backups
+(deleted events stay in earlier backups).
+
 ## 2. Open review items
 
 | ID | Item | Default until decided |

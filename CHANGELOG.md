@@ -11,10 +11,11 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 - `GET /system/slow-consumers` (`system.read`): the server's slow consumer count by kind and the recent slow-consumer disconnects (time, Pulse client, connection name, reason, pending bytes, subjects). `GET /system/info` adds `server.slow_consumers_by_kind` and `commit`.
 - Dashboard: a *Slow consumers* card on the System page lists those disconnects; the Overview's slow count and the firing alert link to it. The Overview shows the pulsed version and commit in its header and its Server card.
 - New counter `pulse_slow_consumer_disconnects_total{client}`, by Pulse client name (`other` for connections that are not Pulse clients).
+- Deleting events by subject filter: `POST /events/delete?confirm=<filter>` deletes events of `EVENTS` matching a filter within `evt.>`, either all of them, those stored before a time (`before`) or all but the newest N per subject (`keep`); `POST /events/delete/preview` shows what would go, from subject counts. The throughput counts and the subject index are corrected so they equal a fresh count of what is left, exactly once even across a crash; subjects with no event left leave the Subjects tree. One deletion at a time, never beside a backup, prune or restore (409). New permission `events.delete` (administrators), with a recent sign-in and second factor; every deletion is audited as `events.delete`. The EVENTS rollup worker pauses while a deletion runs, so the charts catch up afterwards. The dashboard does not offer it yet.
 
 ### Upgrading
 
-No migrations and no configuration changes.
+pulsed applies SQLite migration 0019 (the event deletion journal) at start. No configuration changes.
 
 ## [0.2.2] - 2026-12-15
 
