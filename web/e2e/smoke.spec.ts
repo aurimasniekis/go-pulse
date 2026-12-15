@@ -86,6 +86,6 @@ test('system: server status and certificates', async ({ page }) => {
   await expect(certs.getByRole('row', { name: /Let's Encrypt/ })).toContainText('not present')
   await expect(page.getByTestId('acme-status')).toHaveCount(0)
   // NATS server stats and the connection list (pulsed's own SYS and APP connections at least).
-  await expect(page.getByText('Slow consumers')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Slow consumers' })).toBeVisible()
   await expect(page.getByTestId('connections').getByRole('row', { name: /pulsed-app/ })).toContainText('APP')
 })

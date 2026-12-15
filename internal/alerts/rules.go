@@ -61,7 +61,7 @@ var builtins = []builtin{
 	{KindClientExpiry, "Client credential expiry", "An active client's credentials expire within the given days.",
 		notify.Warning, RuleParams{Days: 30}, 0},
 	{KindBanStorm, "Ban storm", "At least the given number of bans within the window.", notify.Warning, RuleParams{Count: 10, WindowMinutes: 10}, 0},
-	{KindSlowConsumers, "NATS slow consumers", "The NATS server reported new slow consumers within the window.", notify.Warning,
+	{KindSlowConsumers, "NATS slow consumers", "The NATS server disconnected new slow consumers within the window; the alert names them (Pulse client and connection) when the server's closed connection list still has them.", notify.Warning,
 		RuleParams{WindowMinutes: 10}, 0},
 	{KindDeadLetters, "Outbound dead letters", "An outbound webhook gave up on an event within the look-back window.", notify.Warning,
 		RuleParams{Hours: 24}, 0},

@@ -6112,6 +6112,10 @@
             "format": "int64",
             "type": "integer"
           },
+          "slow_consumers_by_kind": {
+            "$ref": "#/components/schemas/SlowByKind",
+            "description": "slow_consumers split by connection kind"
+          },
           "start": {
             "format": "date-time",
             "type": "string"
@@ -6153,6 +6157,7 @@
           "in_bytes",
           "out_bytes",
           "slow_consumers",
+          "slow_consumers_by_kind",
           "max_payload",
           "config_load_time",
           "tls_required",
@@ -6210,6 +6215,138 @@
           "ip",
           "user_agent",
           "current"
+        ],
+        "type": "object"
+      },
+      "SlowByKind": {
+        "additionalProperties": false,
+        "properties": {
+          "clients": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "gateways": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "leafs": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "routes": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "clients",
+          "routes",
+          "gateways",
+          "leafs"
+        ],
+        "type": "object"
+      },
+      "SlowConsumers": {
+        "additionalProperties": false,
+        "properties": {
+          "$schema": {
+            "description": "A URL to the JSON Schema for this object.",
+            "examples": [
+              "/api/admin/v1/schemas/SlowConsumers.json"
+            ],
+            "format": "uri",
+            "readOnly": true,
+            "type": "string"
+          },
+          "by_kind": {
+            "$ref": "#/components/schemas/SlowByKind",
+            "description": "The same count by connection kind; only clients can be named"
+          },
+          "events": {
+            "description": "Connections the server closed as slow consumers, newest first, from its closed connection list (a bounded ring: old entries age out, and routes and gateways are not in it)",
+            "items": {
+              "$ref": "#/components/schemas/SlowEvent"
+            },
+            "type": "array"
+          },
+          "total": {
+            "description": "Slow consumers the server has counted since it started",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "by_kind",
+          "events"
+        ],
+        "type": "object"
+      },
+      "SlowEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "cid": {
+            "description": "NATS connection ID",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "client_id": {
+            "description": "The Pulse client the connection authenticated as; empty when it is not one",
+            "type": "string"
+          },
+          "client_name": {
+            "type": "string"
+          },
+          "connection_name": {
+            "description": "The name the connection gave itself",
+            "type": "string"
+          },
+          "ip": {
+            "type": "string"
+          },
+          "kind": {
+            "description": "Connection kind, e.g. client or leafnode",
+            "type": "string"
+          },
+          "pending_bytes": {
+            "description": "Bytes the server had queued for the connection when it was closed",
+            "format": "int64",
+            "type": "integer"
+          },
+          "reason": {
+            "description": "Why it was closed: Slow Consumer (Pending Bytes) or Slow Consumer (Write Deadline)",
+            "type": "string"
+          },
+          "subjects": {
+            "description": "Some of its subscription subjects (only for the newest events)",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "subscription_count": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "time": {
+            "description": "When the server closed the connection",
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "time",
+          "kind",
+          "reason",
+          "cid",
+          "pending_bytes",
+          "subscription_count"
         ],
         "type": "object"
       },
@@ -7385,6 +7522,10 @@
             ],
             "format": "uri",
             "readOnly": true,
+            "type": "string"
+          },
+          "commit": {
+            "description": "Short git commit pulsed was built from; absent for builds without it",
             "type": "string"
           },
           "connect": {
@@ -14823,6 +14964,51 @@
           }
         },
         "summary": "Server status",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/system/slow-consumers": {
+      "get": {
+        "operationId": "list-slow-consumers",
+        "parameters": [
+          {
+            "explode": false,
+            "in": "query",
+            "name": "limit",
+            "schema": {
+              "default": 50,
+              "format": "int64",
+              "maximum": 200,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SlowConsumers"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorModel"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "summary": "Recent slow consumer disconnects and who they were",
         "tags": [
           "system"
         ]

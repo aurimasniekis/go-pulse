@@ -44,6 +44,7 @@ type Env struct {
 	InitOptions bootstrap.Options
 	proc        *exec.Cmd
 	process     bool
+	maxPending  int64
 	WSPort      int
 	port        int
 	wsPort      int
@@ -94,6 +95,9 @@ type Options struct {
 	// Process runs a real nats-server binary (built from the pinned module) instead of the embedded server.
 	// Use it for config RELOAD: the embedded server races internally during reload under -race (TEST_STRATEGY.md §3).
 	Process bool
+	// MaxPending overrides the server's max_pending (bytes queued per connection before it is cut off as a slow
+	// consumer); embedded server only. 0 keeps the generated config's value.
+	MaxPending int64
 }
 
 // Start runs bootstrap.Init into temp dirs and boots the server from the generated nats.conf.
@@ -115,6 +119,8 @@ func Start(t testing.TB, opts ...Options) *Env {
 		port:      FreePort(t),
 		monPort:   FreePort(t),
 		process:   o.Process,
+
+		maxPending: o.MaxPending,
 	}
 	ws := ""
 	if !o.NoWebsocket {
@@ -154,6 +160,9 @@ func (e *Env) boot() {
 		e.T.Fatalf("process generated nats.conf: %v", err)
 	}
 	opts.NoSigs = true
+	if e.maxPending > 0 {
+		opts.MaxPending = e.maxPending
+	}
 	opts.NoLog = os.Getenv("NATSTEST_LOG") == ""
 	opts.Debug = os.Getenv("NATSTEST_LOG") == "debug"
 	s, err := server.NewServer(opts)
