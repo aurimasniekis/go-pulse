@@ -195,6 +195,7 @@ func (e *Engine) evalSlow(ctx context.Context, p RuleParams, now time.Time) ([]F
 	if base.count > v.SlowConsumers { // server restarted: counters reset
 		e.slow = []slowSample{{at: now, count: v.SlowConsumers}}
 		e.mu.Unlock()
+		e.checkSlow(ctx, v.SlowConsumers)
 		return nil, "", nil
 	}
 	e.mu.Unlock() // the identity lookup below is a network call

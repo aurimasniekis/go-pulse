@@ -2,6 +2,7 @@ package slowconsumers_test
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"strings"
 	"sync/atomic"
@@ -102,21 +103,54 @@ func TestSlowConsumerIsNamed(t *testing.T) {
 	if err := eng.Seed(ctx); err != nil {
 		t.Fatal(err)
 	}
-	eng.Evaluate(ctx) // the baseline sample of the slow_consumers rule
+	// The slow_consumers rule is disabled: the counter must still follow the server without anyone reading Recent.
+	eng.Evaluate(ctx) // the baseline sample of the enabled rule
+	if err := setSlowRule(ctx, eng, false); err != nil {
+		t.Fatal(err)
+	}
+	before := counterValue(t, "media-indexer")
 
 	pub := env.AppConn()
 	payload := []byte(strings.Repeat("x", 512*1024))
 	deadline := time.Now().Add(20 * time.Second)
-	var evs []slowconsumers.Event
-	for len(evs) == 0 && time.Now().Before(deadline) {
+	for {
+		v, err := sys.Varz(ctx) // wait for the close without the tracker
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v.SlowConsumers > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no slow consumer disconnect within 20s")
+		}
 		for range 20 {
 			_ = pub.Publish("evt.big.one", payload)
 		}
 		_ = pub.Flush()
 		time.Sleep(100 * time.Millisecond)
-		if evs, err = tr.Recent(ctx, time.Time{}, 0, 0, true); err != nil {
+	}
+	for range 50 { // the closed entry is saved just after the server counts the close
+		cz, err := sys.Connz(ctx, sysapi.ConnzOptions{State: sysapi.ConnClosed, Limit: 100})
+		if err != nil {
 			t.Fatal(err)
 		}
+		if len(cz.Conns) > 0 {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	eng.Evaluate(ctx)
+	if got := counterValue(t, "media-indexer") - before; got != 1 {
+		t.Fatalf("counter delta = %v with the rule disabled and nobody calling Recent, want 1", got)
+	}
+	eng.Evaluate(ctx)
+	if got := counterValue(t, "media-indexer") - before; got != 1 {
+		t.Fatalf("counter delta = %v after another tick, want still 1", got)
+	}
+	evs, err := tr.Recent(ctx, time.Time{}, 0, 0, true)
+	if err != nil {
+		t.Fatal(err)
 	}
 	if len(evs) != 1 {
 		t.Fatalf("got %d slow consumer events, want 1", len(evs))
@@ -138,13 +172,12 @@ func TestSlowConsumerIsNamed(t *testing.T) {
 	if got := slowconsumers.Summarize(evs, 5); !strings.HasPrefix(got, "media-indexer (client), 1 slow-consumer disconnect, pending ") {
 		t.Errorf("summary: %q", got)
 	}
-	eng.Evaluate(ctx)
-	var m dto.Metric
-	if err := metrics.SlowConsumerDisconnects.WithLabelValues("media-indexer").Write(&m); err != nil {
+	if err := setSlowRule(ctx, eng, true); err != nil {
 		t.Fatal(err)
 	}
-	if got := m.GetCounter().GetValue(); got != 1 {
-		t.Errorf("counter = %v, want 1 (the first slow consumer after start-up)", got)
+	eng.Evaluate(ctx)
+	if got := counterValue(t, "media-indexer") - before; got != 1 {
+		t.Errorf("counter delta = %v after enabling the rule, want 1", got)
 	}
 	rules, err := eng.List(ctx)
 	if err != nil {
@@ -162,4 +195,28 @@ func TestSlowConsumerIsNamed(t *testing.T) {
 	if recent, _ := tr.Recent(ctx, time.Now().Add(time.Minute), 0, time.Minute, false); len(recent) != 0 {
 		t.Errorf("since filter kept %d events", len(recent))
 	}
+}
+
+func counterValue(t *testing.T, client string) float64 {
+	t.Helper()
+	var m dto.Metric
+	if err := metrics.SlowConsumerDisconnects.WithLabelValues(client).Write(&m); err != nil {
+		t.Fatal(err)
+	}
+	return m.GetCounter().GetValue()
+}
+
+func setSlowRule(ctx context.Context, eng *alerts.Engine, enabled bool) error {
+	rules, err := eng.List(ctx)
+	if err != nil {
+		return err
+	}
+	for _, r := range rules {
+		if r.Kind == alerts.KindSlowConsumers {
+			_, err := eng.Update(ctx, r.ID, alerts.RuleInput{Enabled: enabled, Severity: r.Severity, Params: r.Params, ForSeconds: r.ForSeconds},
+				audit.Actor{Name: "admin", IP: "127.0.0.1"})
+			return err
+		}
+	}
+	return fmt.Errorf("no slow_consumers rule")
 }

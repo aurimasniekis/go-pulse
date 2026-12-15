@@ -87,6 +87,7 @@ type Tracker struct {
 	started     time.Time // closes before this happened before pulsed started and are not counted
 	hasSubjects bool
 	checked     int64 // the VARZ slow_consumers total at the last Check
+	retries     int   // scans in a row that found nothing new although the total grew
 }
 
 // New returns a tracker. resolve may be nil (events are then not attributed to Pulse clients).
@@ -101,7 +102,7 @@ func (t *Tracker) Recent(ctx context.Context, since time.Time, limit int, maxAge
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.at.IsZero() || t.now().Sub(t.at) > maxAge || (subjects && !t.hasSubjects) {
-		if err := t.refresh(ctx, subjects); err != nil {
+		if _, err := t.refresh(ctx, subjects); err != nil {
 			return nil, err
 		}
 	}
@@ -120,34 +121,48 @@ func (t *Tracker) Recent(ctx context.Context, since time.Time, limit int, maxAge
 
 // Check reads the closed connection list when the server's slow consumer total grew since the last check (or
 // since pulsed started), so the Prometheus counter and the kept events follow the server whether or not anyone is
-// watching. When the total did not grow it costs nothing. A total that went down means the server restarted.
+// watching. When the total did not grow it costs nothing. A total that went down means the server restarted: the
+// list is read again (it may already hold new closes), then the total is taken as the new baseline. The total is
+// not taken as checked while a scan finds no new event (the server counts a slow consumer before it saves the
+// closed entry), up to maxRetries scans: a route or gateway slow consumer never shows up in the list.
 func (t *Tracker) Check(ctx context.Context, total int64) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if total <= t.checked {
-		t.checked = total
+	if total == t.checked {
 		return nil
 	}
-	if err := t.refresh(ctx, false); err != nil {
-		return err
+	if total <= 0 {
+		t.checked, t.retries = total, 0
+		return nil
 	}
-	t.checked = total
-	return nil
-}
-
-func (t *Tracker) refresh(ctx context.Context, subjects bool) error {
-	evs, err := t.scan(ctx, subjects)
+	n, err := t.refresh(ctx, false)
 	if err != nil {
 		return err
 	}
-	t.events, t.at, t.hasSubjects = evs, t.now(), subjects
-	t.count(evs)
+	if n == 0 && total > t.checked && t.retries < maxRetries {
+		t.retries++
+		return nil
+	}
+	t.checked, t.retries = total, 0
 	return nil
+}
+
+const maxRetries = 3
+
+// refresh reads the closed list and returns how many events were new to the counter.
+func (t *Tracker) refresh(ctx context.Context, subjects bool) (int, error) {
+	evs, err := t.scan(ctx, subjects)
+	if err != nil {
+		return 0, err
+	}
+	t.events, t.at, t.hasSubjects = evs, t.now(), subjects
+	return t.count(evs), nil
 }
 
 // count feeds the per-client Prometheus counter once per event. Closes from before pulsed started are skipped:
 // they were not seen as they happened, and the counter starts at zero with the process.
-func (t *Tracker) count(evs []Event) {
+func (t *Tracker) count(evs []Event) int {
+	n := 0
 	for i := len(evs) - 1; i >= 0; i-- {
 		e := evs[i]
 		if e.Time.Before(t.started) {
@@ -155,8 +170,10 @@ func (t *Tracker) count(evs []Event) {
 		}
 		if t.remember(e) {
 			metrics.SlowConsumerDisconnects.WithLabelValues(counterLabel(e)).Inc()
+			n++
 		}
 	}
+	return n
 }
 
 // remember reports whether e is new.
