@@ -255,6 +255,15 @@ export function useConnections() {
   })
 }
 
+export function useSlowConsumers(enabled = true) {
+  return useQuery({
+    queryKey: ['slow-consumers'],
+    enabled,
+    queryFn: async () => unwrap(await admin.GET('/system/slow-consumers', { params: { query: { limit: 25 } } })),
+    refetchInterval: 15_000,
+  })
+}
+
 export function useBackups(enabled = true) {
   return useQuery({
     queryKey: ['backups'],

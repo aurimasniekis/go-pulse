@@ -113,24 +113,31 @@ func (c *Client) serverSubject(ctx context.Context, verb string) (string, error)
 
 // Varz is the subset of /varz pulsed uses.
 type Varz struct {
-	ID             string    `json:"server_id"`
-	Name           string    `json:"server_name"`
-	Version        string    `json:"version"`
-	GoVersion      string    `json:"go"`
-	Start          time.Time `json:"start"`
-	Now            time.Time `json:"now"`
-	Uptime         string    `json:"uptime"`
-	Mem            int64     `json:"mem"`
-	Cores          int       `json:"cores"`
-	CPU            float64   `json:"cpu"`
-	Connections    int       `json:"connections"`
-	TotalConns     uint64    `json:"total_connections"`
-	Subscriptions  uint32    `json:"subscriptions"`
-	InMsgs         int64     `json:"in_msgs"`
-	OutMsgs        int64     `json:"out_msgs"`
-	InBytes        int64     `json:"in_bytes"`
-	OutBytes       int64     `json:"out_bytes"`
-	SlowConsumers  int64     `json:"slow_consumers"`
+	ID            string    `json:"server_id"`
+	Name          string    `json:"server_name"`
+	Version       string    `json:"version"`
+	GoVersion     string    `json:"go"`
+	Start         time.Time `json:"start"`
+	Now           time.Time `json:"now"`
+	Uptime        string    `json:"uptime"`
+	Mem           int64     `json:"mem"`
+	Cores         int       `json:"cores"`
+	CPU           float64   `json:"cpu"`
+	Connections   int       `json:"connections"`
+	TotalConns    uint64    `json:"total_connections"`
+	Subscriptions uint32    `json:"subscriptions"`
+	InMsgs        int64     `json:"in_msgs"`
+	OutMsgs       int64     `json:"out_msgs"`
+	InBytes       int64     `json:"in_bytes"`
+	OutBytes      int64     `json:"out_bytes"`
+	SlowConsumers int64     `json:"slow_consumers"`
+	// SlowConsumerStats splits SlowConsumers by connection kind.
+	SlowConsumerStats struct {
+		Clients  uint64 `json:"clients"`
+		Routes   uint64 `json:"routes"`
+		Gateways uint64 `json:"gateways"`
+		Leafs    uint64 `json:"leafs"`
+	} `json:"slow_consumer_stats"`
 	MaxPayload     int       `json:"max_payload"`
 	ConfigLoadTime time.Time `json:"config_load_time"`
 	TLSRequired    bool      `json:"tls_required"`
@@ -199,31 +206,34 @@ func (c *Client) Jsz(ctx context.Context) (*Jsz, error) {
 
 // ConnInfo is the subset of a CONNZ entry pulsed uses.
 type ConnInfo struct {
-	Cid            uint64    `json:"cid"`
-	Kind           string    `json:"kind"`
-	Type           string    `json:"type"`
-	IP             string    `json:"ip"`
-	Port           int       `json:"port"`
-	Start          time.Time `json:"start"`
-	LastActivity   time.Time `json:"last_activity"`
-	RTT            string    `json:"rtt"`
-	Uptime         string    `json:"uptime"`
-	Pending        int       `json:"pending_bytes"`
-	InMsgs         int64     `json:"in_msgs"`
-	OutMsgs        int64     `json:"out_msgs"`
-	InBytes        int64     `json:"in_bytes"`
-	OutBytes       int64     `json:"out_bytes"`
-	NumSubs        uint32    `json:"subscriptions"`
-	Name           string    `json:"name"`
-	Lang           string    `json:"lang"`
-	Version        string    `json:"version"`
-	TLSVersion     string    `json:"tls_version"`
-	AuthorizedUser string    `json:"authorized_user"`
-	Account        string    `json:"account"`
-	JWT            string    `json:"jwt"`
-	IssuerKey      string    `json:"issuer_key"`
-	NameTag        string    `json:"name_tag"`
-	Tags           []string  `json:"tags"`
+	Cid            uint64     `json:"cid"`
+	Kind           string     `json:"kind"`
+	Type           string     `json:"type"`
+	IP             string     `json:"ip"`
+	Port           int        `json:"port"`
+	Start          time.Time  `json:"start"`
+	Stop           *time.Time `json:"stop,omitempty"`   // closed connections only
+	Reason         string     `json:"reason,omitempty"` // closed connections only, e.g. "Slow Consumer (Pending Bytes)"
+	LastActivity   time.Time  `json:"last_activity"`
+	RTT            string     `json:"rtt"`
+	Uptime         string     `json:"uptime"`
+	Pending        int        `json:"pending_bytes"`
+	InMsgs         int64      `json:"in_msgs"`
+	OutMsgs        int64      `json:"out_msgs"`
+	InBytes        int64      `json:"in_bytes"`
+	OutBytes       int64      `json:"out_bytes"`
+	NumSubs        uint32     `json:"subscriptions"`
+	Name           string     `json:"name"`
+	Lang           string     `json:"lang"`
+	Version        string     `json:"version"`
+	TLSVersion     string     `json:"tls_version"`
+	AuthorizedUser string     `json:"authorized_user"`
+	Account        string     `json:"account"`
+	JWT            string     `json:"jwt"`
+	IssuerKey      string     `json:"issuer_key"`
+	NameTag        string     `json:"name_tag"`
+	Tags           []string   `json:"tags"`
+	Subs           []string   `json:"subscriptions_list,omitempty"`
 }
 
 // Connz is a page of connections.
@@ -244,8 +254,15 @@ type ConnzOptions struct {
 	Offset  int    `json:"offset,omitempty"`
 	CID     uint64 `json:"cid,omitempty"`
 	User    string `json:"user,omitempty"`
-	Sort    string `json:"sort,omitempty"` // e.g. msgs_to, bytes_to, start, last
+	Sort    string `json:"sort,omitempty"`  // e.g. msgs_to, bytes_to, start, last; stop and reason with ConnClosed
+	State   int    `json:"state,omitempty"` // ConnOpen (0, the default) or ConnClosed
 }
+
+// Connection states for ConnzOptions.State.
+const (
+	ConnOpen   = 0
+	ConnClosed = 1
+)
 
 // Connz lists connections.
 func (c *Client) Connz(ctx context.Context, o ConnzOptions) (*Connz, error) {

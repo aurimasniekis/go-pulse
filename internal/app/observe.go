@@ -10,6 +10,7 @@ import (
 	"github.com/aurimasniekis/go-pulse/internal/config"
 	"github.com/aurimasniekis/go-pulse/internal/metrics"
 	"github.com/aurimasniekis/go-pulse/internal/notify"
+	"github.com/aurimasniekis/go-pulse/internal/slowconsumers"
 )
 
 // notifiers builds the Telegram and Discord notifiers from configuration (PL-OBS-006).
@@ -39,11 +40,24 @@ func certExpiries(sources []api.CertSource) []alerts.Cert {
 	return out
 }
 
+// slowResolver maps NATS user keys to Pulse clients for slow consumer events.
+func (a *App) slowResolver(ctx context.Context) (map[string]slowconsumers.ClientRef, error) {
+	cs, err := a.Clients.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	m := make(map[string]slowconsumers.ClientRef, len(cs))
+	for _, c := range cs {
+		m[c.UserKey] = slowconsumers.ClientRef{ID: c.ID, Name: c.Name}
+	}
+	return m, nil
+}
+
 // setupObservability starts the alert engine and registers the scrape collector (PL-OBS-002/004).
 func (a *App) setupObservability(ctx context.Context, cfg *config.Config, deps *api.Deps, backupStatus func(context.Context) (alerts.BackupStatus, bool)) error {
 	certs := func() []alerts.Cert { return certExpiries(deps.CertSources) }
 	a.Alerts = alerts.New(a.DB, alerts.Providers{
-		JS: a.JS, Sys: a.Sys, Rollup: a.Rollup, Certs: certs, Backup: backupStatus,
+		JS: a.JS, Sys: a.Sys, Slow: a.Slow, Rollup: a.Rollup, Certs: certs, Backup: backupStatus,
 		NATSConnected:   func() bool { return a.SysConn != nil && a.SysConn.IsConnected() },
 		StateUnverified: a.StateMon.Unverified,
 	}, alerts.Options{Interval: cfg.AlertInterval, Repeat: cfg.AlertRepeat, Publish: a.AppConn, Notifiers: notifiers(cfg, a), Log: a.Log.With("component", "alerts")})

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/aurimasniekis/go-pulse/internal/rollup"
+	"github.com/aurimasniekis/go-pulse/internal/slowconsumers"
 	"github.com/aurimasniekis/go-pulse/internal/store"
 )
 
@@ -185,7 +186,6 @@ func (e *Engine) evalSlow(ctx context.Context, p RuleParams, now time.Time) ([]F
 	}
 	window := time.Duration(p.WindowMinutes) * time.Minute
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	e.slow = append(e.slow, slowSample{at: now, count: v.SlowConsumers})
 	// Keep samples back to the window start (plus the one just before it as the baseline).
 	for len(e.slow) > 2 && now.Sub(e.slow[1].at) > window {
@@ -194,12 +194,40 @@ func (e *Engine) evalSlow(ctx context.Context, p RuleParams, now time.Time) ([]F
 	base := e.slow[0]
 	if base.count > v.SlowConsumers { // server restarted: counters reset
 		e.slow = []slowSample{{at: now, count: v.SlowConsumers}}
+		e.mu.Unlock()
 		return nil, "", nil
 	}
+	e.mu.Unlock() // the identity lookup below is a network call
 	if d := v.SlowConsumers - base.count; d > 0 {
-		return []Finding{{Value: float64(d), Summary: fmt.Sprintf("%d new slow consumers in the last %d minutes", d, p.WindowMinutes)}}, "", nil
+		summary := fmt.Sprintf("%d new slow consumers in the last %d minutes", d, p.WindowMinutes)
+		return []Finding{{Value: float64(d), Summary: summary + e.slowWho(ctx, d, base.at)}}, "", nil
 	}
 	return nil, "", nil
+}
+
+// slowWho says which consumers the server disconnected since the window's baseline, from its closed connection list:
+// ": media-indexer (client), 1 slow-consumer disconnect, pending 3.2 MiB". What the list cannot account for (routes,
+// gateways, leaf nodes, or an entry that aged out of the list) stays a count. Best effort: "" when unavailable.
+func (e *Engine) slowWho(ctx context.Context, total int64, since time.Time) string {
+	if e.p.Slow == nil {
+		return ""
+	}
+	evs, err := e.p.Slow.Recent(ctx, since, 0, 0)
+	if err != nil {
+		e.o.Log.Warn("slow consumer identities", "err", err)
+		return ""
+	}
+	out := ""
+	if len(evs) > 0 {
+		out = ": " + slowconsumers.Summarize(evs, 5)
+	}
+	if rest := total - int64(len(evs)); rest > 0 {
+		if len(evs) == 0 {
+			return fmt.Sprintf(": %d not attributed to a connection (a route, gateway or leaf node, or no longer in the closed connection list)", rest)
+		}
+		out += fmt.Sprintf("; %d not attributed", rest)
+	}
+	return out
 }
 
 func (e *Engine) evalStateUnverified(p RuleParams, now time.Time) []Finding {

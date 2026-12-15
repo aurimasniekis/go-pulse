@@ -56,6 +56,8 @@ var (
 		Help: "Bytes uploaded by backups (encrypted, after deduplication)."})
 	ACMEAttempts = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_acme_attempts_total",
 		Help: "ACME issue/renew attempts, by result (ok, error)."}, []string{"result"})
+	SlowConsumerDisconnects = f.NewCounterVec(prometheus.CounterOpts{Name: "pulse_slow_consumer_disconnects_total",
+		Help: "Connections the NATS server closed as slow consumers, by Pulse client name (other: a connection that is not a Pulse client). Counted when pulsed first sees the closed connection."}, []string{"client"})
 	StateEvalSlow = f.NewCounter(prometheus.CounterOpts{Name: "pulse_state_eval_slow_total",
 		Help: "State expression evaluations that took longer than 25 ms."})
 	StateEvents = f.NewCounter(prometheus.CounterOpts{Name: "pulse_state_events_total",

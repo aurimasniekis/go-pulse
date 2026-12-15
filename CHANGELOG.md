@@ -5,6 +5,17 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## [Unreleased]
 
+### Added
+
+- The `slow_consumers` alert names who was disconnected. pulsed reads the NATS server's closed connection list (CONNZ `state=closed`, the only place the server keeps the identity of a slow consumer) and maps the connection back to the Pulse client, e.g. "1 new slow consumers in the last 10 minutes: media-indexer (client), 1 slow-consumer disconnect, pending 3.2 MiB". Connections that are not Pulse clients are named by their own connection name or address; routes, gateways, leaf-node links and entries that aged out of the closed list stay a count ("N not attributed").
+- `GET /system/slow-consumers` (`system.read`): the server's slow consumer count by kind and the recent slow-consumer disconnects (time, Pulse client, connection name, reason, pending bytes, subjects). `GET /system/info` adds `server.slow_consumers_by_kind` and `commit`.
+- Dashboard: a *Slow consumers* card on the System page lists those disconnects; the Overview's slow count and the firing alert link to it. The Overview shows the pulsed version and commit in its header and its Server card.
+- New counter `pulse_slow_consumer_disconnects_total{client}`, by Pulse client name (`other` for connections that are not Pulse clients).
+
+### Upgrading
+
+No migrations and no configuration changes.
+
 ## [0.2.2] - 2026-12-15
 
 ### Added

@@ -32,6 +32,7 @@ The public listener has its own liveness routes, `GET /healthz` and `GET /api/v1
 | `pulse_outbound_deliveries_total` | counter | `outcome`: `delivered`, `retry`, `dead`, `manual`, `test` |
 | `pulse_alerts_firing` | gauge | `severity` |
 | `pulse_alert_transitions_total` | counter | `rule`, `state`: `firing`, `resolved` |
+| `pulse_slow_consumer_disconnects_total` | counter | `client`: the Pulse client's name, or `other` for a connection that is not a Pulse client. Counted when pulsed first sees the closed connection (when the `slow_consumers` rule evaluates or the System page loads), not at the moment of the disconnect |
 | `pulse_notifications_total` | counter | `notifier`, `result`: `sent`, `failed`, `suppressed` |
 | `pulse_certificate_not_after_timestamp_seconds` | gauge | `certificate` |
 | `pulse_acme_attempts_total` | counter | `result`: `ok`, `error` |

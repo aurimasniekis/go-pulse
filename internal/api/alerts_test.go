@@ -87,6 +87,24 @@ func TestAlertsWithoutEngine(t *testing.T) {
 	}
 }
 
+func TestSlowConsumersEndpoint(t *testing.T) {
+	h := newHarness(t)
+	h.deps.Commit = "abc1234"
+	resp, body := do(t, http.MethodGet, h.admin.URL+AdminPrefix+"/system/slow-consumers", "", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("%d %s", resp.StatusCode, body)
+	}
+	var sc SlowConsumers
+	if err := json.Unmarshal([]byte(body), &sc); err != nil || sc.Total != 0 || sc.Events == nil || len(sc.Events) != 0 {
+		t.Fatalf("a server without slow consumers: %s (%v)", body, err)
+	}
+	_, body = do(t, http.MethodGet, h.admin.URL+AdminPrefix+"/system/info", "", nil)
+	var si SystemInfo
+	if err := json.Unmarshal([]byte(body), &si); err != nil || si.Commit != "abc1234" {
+		t.Fatalf("commit in system info: %s (%v)", body, err)
+	}
+}
+
 func TestSystemConnectionsAndRuntime(t *testing.T) {
 	h := newHarness(t)
 	h.deps.AccountNames = map[string]string{h.env.Keys.Pub(h.env.Keys.AppAccount): "APP"}

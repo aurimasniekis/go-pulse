@@ -72,8 +72,9 @@ curl -s -X POST -H "Authorization: Bearer $PULSE_ADMIN_TOKEN" http://127.0.0.1:8
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/system/info` | Version, profile, NATS connection and server stats (TLS, connection limit, routes, leaf nodes, cluster and leaf listeners, JetStream domain), JetStream usage, pulsed runtime, connect info |
+| GET | `/system/info` | Version, commit, profile, NATS connection and server stats (TLS, connection limit, routes, leaf nodes, cluster and leaf listeners, JetStream domain), JetStream usage, pulsed runtime, connect info |
 | GET | `/system/connections` | NATS connections across accounts, busiest first (`sort`, `limit`) |
+| GET | `/system/slow-consumers` | Slow consumers the server has counted (total and by kind) and the recent connections it closed as slow consumers: time, Pulse client, connection name, reason, pending bytes, subjects (`limit`) |
 | GET | `/system/certificates` | Every certificate (names, issuer, serial, expiry, days left) and the ACME status |
 | GET | `/system/config` | Effective configuration for the Settings page; secrets only as set / not set |
 

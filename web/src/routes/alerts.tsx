@@ -2,7 +2,7 @@ import { ActionIcon, Alert, Badge, Button, Card, Group, Modal, NumberInput, Segm
 import { useForm } from '@mantine/form'
 import { IconAlertTriangle, IconBell, IconCircleCheck, IconInfoCircle, IconPencil, IconPlayerPlay, IconPlus, IconSend, IconTrash } from '@tabler/icons-react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, Link } from '@tanstack/react-router'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { admin, unwrap } from '@/api/client'
 import { useAlertHistory, useAlerts } from '@/api/queries'
@@ -287,6 +287,13 @@ function Alerts() {
                     <Text size="xs" c="dimmed">
                       {inst.summary}
                     </Text>
+                    {rule.kind === 'slow_consumers' && (
+                      <Link to="/system" hash="slow-consumers" className="pulse-link" data-testid="slow-consumers-link">
+                        <Text size="xs" component="span">
+                          Recent slow consumers
+                        </Text>
+                      </Link>
+                    )}
                   </Table.Td>
                   <Table.Td w={140}>
                     <Text size="xs" c="dimmed">

@@ -1,14 +1,15 @@
 import { Alert, Badge, Button, Card, Code, CopyButton, Group, SimpleGrid, Stack, Table, Text, Title, Tooltip } from '@mantine/core'
 import { IconAlertTriangle, IconCertificate, IconCheck, IconCopy } from '@tabler/icons-react'
-import { createFileRoute } from '@tanstack/react-router'
+import { createFileRoute, Link } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
-import { useCertificates, useConnections, useSystemInfo } from '@/api/queries'
+import { useCertificates, useConnections, useSlowConsumers, useSystemInfo } from '@/api/queries'
 import { CardHeader } from '@/components/CardHeader'
 import { ErrorAlert } from '@/components/ErrorAlert'
 import { PageHeader } from '@/components/PageHeader'
 import { expiryBadge } from '@/lib/certs'
 import { formatBytes, formatCompact, formatGoDuration, formatNumber, formatTime, timeAgo } from '@/lib/format'
-import { filesystemText, onDiskText } from '@/lib/overview'
+import { filesystemText, onDiskText, pulsedVersionText } from '@/lib/overview'
+import { slowByKindText, slowReasonText, slowWho } from '@/lib/slow'
 
 export const Route = createFileRoute('/system')({ component: System })
 
@@ -29,6 +30,7 @@ function System() {
   const info = useSystemInfo()
   const certs = useCertificates()
   const conns = useConnections()
+  const slow = useSlowConsumers()
   const s = info.data
   const srv = s?.server
   const rt = s?.runtime
@@ -45,7 +47,7 @@ function System() {
           <CardHeader title="pulsed" />
           <Stack gap={6}>
             <Row label="Version">
-              <Code>{s?.version ?? '…'}</Code>
+              <Code>{s ? pulsedVersionText(s) : '…'}</Code>
             </Row>
             <Row label="Profile">{s?.profile}</Row>
             <Row label="Ready">
@@ -77,9 +79,11 @@ function System() {
             <Row label="Messages in / out">{srv ? `${formatCompact(srv.in_msgs)} / ${formatCompact(srv.out_msgs)}` : ''}</Row>
             <Row label="Slow consumers">
               {srv && (
-                <Badge variant="light" color={srv.slow_consumers > 0 ? 'warn' : 'gray'}>
-                  {formatNumber(srv.slow_consumers)}
-                </Badge>
+                <Link to="/system" hash="slow-consumers" className="pulse-link">
+                  <Badge variant="light" color={srv.slow_consumers > 0 ? 'warn' : 'gray'} style={{ cursor: 'pointer' }}>
+                    {formatNumber(srv.slow_consumers)}
+                  </Badge>
+                </Link>
               )}
             </Row>
           </Stack>
@@ -102,6 +106,94 @@ function System() {
           </Stack>
         </Card>
       </SimpleGrid>
+
+      <Card mb="sm" id="slow-consumers" data-testid="slow-consumers">
+        <Group justify="space-between" mb="xs">
+          <Title order={5}>Slow consumers</Title>
+          <Text size="xs" c="dimmed">
+            {slow.data && slow.data.total > 0 ? `${formatNumber(slow.data.total)} since start · ${slowByKindText(slow.data.by_kind)}` : ''}
+          </Text>
+        </Group>
+        <ErrorAlert error={slow.error} />
+        {!slow.data || slow.data.total === 0 ? (
+          <Text size="sm" c="dimmed">
+            The server has not disconnected any slow consumer since it started.
+          </Text>
+        ) : (
+          <>
+            <Text size="xs" c="dimmed" mb="xs">
+              The server disconnects a connection it cannot send to fast enough (its pending bytes grow past the limit, or a write times out). It keeps
+              the most recent closed connections; older ones, and routes, gateways and leaf nodes, are only counted.
+            </Text>
+            {slow.data.events.length === 0 ? (
+              <Text size="sm" c="dimmed">
+                None of them is in the server's closed connection list any more.
+              </Text>
+            ) : (
+              <Table.ScrollContainer minWidth={760}>
+                <Table data-testid="slow-events" verticalSpacing={4}>
+                  <Table.Thead>
+                    <Table.Tr>
+                      <Table.Th>When</Table.Th>
+                      <Table.Th>Consumer</Table.Th>
+                      <Table.Th>Connection</Table.Th>
+                      <Table.Th>Reason</Table.Th>
+                      <Table.Th ta="right">Pending</Table.Th>
+                      <Table.Th>Subscriptions</Table.Th>
+                    </Table.Tr>
+                  </Table.Thead>
+                  <Table.Tbody>
+                    {slow.data.events.map((e) => (
+                      <Table.Tr key={`${e.cid}-${e.time}`}>
+                        <Table.Td className="pulse-nowrap">
+                          <Tooltip label={formatTime(e.time)}>
+                            <Text size="sm">{timeAgo(e.time)}</Text>
+                          </Tooltip>
+                        </Table.Td>
+                        <Table.Td>
+                          {e.client_id ? (
+                            <Link to="/clients/$id" params={{ id: e.client_id }} className="pulse-link">
+                              {slowWho(e)}
+                            </Link>
+                          ) : (
+                            <Text size="sm">{slowWho(e)}</Text>
+                          )}
+                          <Text size="xs" c="dimmed">
+                            {e.kind}
+                          </Text>
+                        </Table.Td>
+                        <Table.Td>
+                          <Text size="sm" ff="monospace">
+                            {e.connection_name || `cid ${e.cid}`}
+                          </Text>
+                          <Text size="xs" c="dimmed" ff="monospace">
+                            {e.ip}
+                          </Text>
+                        </Table.Td>
+                        <Table.Td>
+                          <Badge variant="light" color="warn">
+                            {slowReasonText(e.reason)}
+                          </Badge>
+                        </Table.Td>
+                        <Table.Td ta="right">
+                          <Text size="sm" ff="monospace">
+                            {formatBytes(e.pending_bytes)}
+                          </Text>
+                        </Table.Td>
+                        <Table.Td>
+                          <Text size="xs" c="dimmed" ff="monospace">
+                            {e.subjects?.length ? e.subjects.join(', ') : `${e.subscription_count}`}
+                          </Text>
+                        </Table.Td>
+                      </Table.Tr>
+                    ))}
+                  </Table.Tbody>
+                </Table>
+              </Table.ScrollContainer>
+            )}
+          </>
+        )}
+      </Card>
 
       <Card mb="sm">
         <CardHeader title="Connect" />

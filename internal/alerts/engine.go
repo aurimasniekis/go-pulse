@@ -20,6 +20,7 @@ import (
 	"github.com/aurimasniekis/go-pulse/internal/metrics"
 	"github.com/aurimasniekis/go-pulse/internal/notify"
 	"github.com/aurimasniekis/go-pulse/internal/rollup"
+	"github.com/aurimasniekis/go-pulse/internal/slowconsumers"
 	"github.com/aurimasniekis/go-pulse/internal/store"
 	"github.com/aurimasniekis/go-pulse/internal/sysapi"
 	"github.com/aurimasniekis/go-pulse/pkg/pulse/envelope"
@@ -52,8 +53,10 @@ type BackupStatus struct {
 
 // Providers supply live data; nil providers make their rule report "no data" instead of firing.
 type Providers struct {
-	JS            jetstream.JetStream
-	Sys           *sysapi.Client
+	JS  jetstream.JetStream
+	Sys *sysapi.Client
+	// Slow names the connections behind slow_consumers findings; nil leaves them as a count.
+	Slow          *slowconsumers.Tracker
 	Rollup        *rollup.Engine
 	Certs         func() []Cert
 	Backup        func(ctx context.Context) (BackupStatus, bool)

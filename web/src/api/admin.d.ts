@@ -2041,6 +2041,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/system/slow-consumers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Recent slow consumer disconnects and who they were */
+        get: operations["list-slow-consumers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/tail": {
         parameters: {
             query?: never;
@@ -4652,6 +4669,8 @@ export interface components {
             routes: number;
             /** Format: int64 */
             slow_consumers: number;
+            /** @description slow_consumers split by connection kind */
+            slow_consumers_by_kind: components["schemas"]["SlowByKind"];
             /** Format: date-time */
             start: string;
             /** Format: int32 */
@@ -4678,6 +4697,64 @@ export interface components {
             last_seen_at: string;
             listener: string;
             user_agent: string;
+        };
+        SlowByKind: {
+            /** Format: int64 */
+            clients: number;
+            /** Format: int64 */
+            gateways: number;
+            /** Format: int64 */
+            leafs: number;
+            /** Format: int64 */
+            routes: number;
+        };
+        SlowConsumers: {
+            /**
+             * Format: uri
+             * @description A URL to the JSON Schema for this object.
+             * @example /api/admin/v1/schemas/SlowConsumers.json
+             */
+            readonly $schema?: string;
+            /** @description The same count by connection kind; only clients can be named */
+            by_kind: components["schemas"]["SlowByKind"];
+            /** @description Connections the server closed as slow consumers, newest first, from its closed connection list (a bounded ring: old entries age out, and routes, gateways and leaf nodes are not in it) */
+            events: components["schemas"]["SlowEvent"][];
+            /**
+             * Format: int64
+             * @description Slow consumers the server has counted since it started
+             */
+            total: number;
+        };
+        SlowEvent: {
+            /**
+             * Format: int64
+             * @description NATS connection ID
+             */
+            cid: number;
+            /** @description The Pulse client the connection authenticated as; empty when it is not one */
+            client_id?: string;
+            client_name?: string;
+            /** @description The name the connection gave itself */
+            connection_name?: string;
+            ip?: string;
+            /** @description Connection kind, e.g. client or leafnode */
+            kind: string;
+            /**
+             * Format: int64
+             * @description Bytes the server had queued for the connection when it was closed
+             */
+            pending_bytes: number;
+            /** @description Why it was closed: Slow Consumer (Pending Bytes) or Slow Consumer (Write Deadline) */
+            reason: string;
+            /** @description Some of its subscription subjects (only for the newest events) */
+            subjects?: string[];
+            /** Format: int32 */
+            subscription_count: number;
+            /**
+             * Format: date-time
+             * @description When the server closed the connection
+             */
+            time: string;
         };
         StateActionBody: {
             /**
@@ -5208,6 +5285,8 @@ export interface components {
              * @example /api/admin/v1/schemas/SystemInfo.json
              */
             readonly $schema?: string;
+            /** @description Short git commit pulsed was built from; absent for builds without it */
+            commit?: string;
             connect: components["schemas"]["SystemInfoConnectStruct"];
             /** @description What the JetStream store really occupies on disk (compressed) and its filesystem; absent when the store directory is not visible to pulsed */
             disk?: components["schemas"]["DiskStats"];
@@ -10203,6 +10282,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SystemInfo"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    "list-slow-consumers": {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SlowConsumers"];
                 };
             };
             /** @description Error */

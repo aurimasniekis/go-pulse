@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Schemas } from '@/api/client'
 import {
-  alertsHealth, backupsHealth, certificatesHealth, fillPercent, jetstreamHealth, natsHealth, filesystemText, onDiskText, natsMode, needsAttention, parseRange, parseStream, peakRate,
+  pulsedVersionText, alertsHealth, backupsHealth, certificatesHealth, fillPercent, jetstreamHealth, natsHealth, filesystemText, onDiskText, natsMode, needsAttention, parseRange, parseStream, peakRate,
   eventsKpi, periodDelta, periodTotals, statesHealth, tlsText, untilText, uptimeText,
 } from './overview'
 
@@ -157,6 +157,15 @@ describe('failed queries show an error, not Loading', () => {
   })
   it('keeps showing data when a refetch fails after a success', () => {
     expect(natsHealth(sys(), NOW, err).value).toContain('Connected')
+  })
+})
+
+describe('pulsedVersionText', () => {
+  it('shows the version with its commit, once', () => {
+    expect(pulsedVersionText({ version: 'v0.2.2', commit: '1a2b3c4' })).toBe('v0.2.2 (1a2b3c4)')
+    expect(pulsedVersionText({ version: 'v0.2.2-3-g1a2b3c4', commit: '1a2b3c4' })).toBe('v0.2.2-3-g1a2b3c4')
+    expect(pulsedVersionText({ version: 'dev' })).toBe('dev')
+    expect(pulsedVersionText(undefined)).toBe('—')
   })
 })
 

@@ -59,10 +59,28 @@ evaluate now, and shows the firing and resolved history.
 | `backup_stale` | The last backup failed, or none succeeded within the given hours | 36 h | critical |
 | `client_expiry` | An active client's credentials expire within the given days | 30 days | warning |
 | `ban_storm` | At least the given number of bans within the window | 10 in 10 min | warning |
-| `slow_consumers` | NATS reported new slow consumers within the window | 10 min | warning |
+| `slow_consumers` | NATS reported new slow consumers within the window; the message names them | 10 min | warning |
 | `dead_letters` | An outbound webhook gave up on an event within the look-back window | 24 h | warning |
 | `nats_down` | pulsed has no connection to NATS, for 60 seconds | — | critical |
 | `state_unverified` | Messages on the state change subjects failed signature verification within the window (pulsed and its webhooks ignore them) | 60 min | warning |
+
+### Which consumer was slow?
+
+The server only counts slow consumers; pulsed finds out who they were from the server's closed connection list. When
+`slow_consumers` fires, its message names them, for example:
+
+```text
+1 new slow consumers in the last 10 minutes: media-indexer (client), 1 slow-consumer disconnect, pending 3.2 MiB
+```
+
+The name is the Pulse client the connection authenticated as; a connection that is not a Pulse client is named by the
+name it gave itself (or its address). What cannot be attributed stays a count ("N not attributed"): routes, gateways and
+leaf-node links are not in the closed list, and the list is a ring (`max_closed_clients`, 10000 by default) that old
+entries fall out of. The **System** page has a *Slow consumers* card with the recent disconnects (time, client,
+connection, reason, pending bytes, subscriptions), and `GET /system/slow-consumers` returns the same. Reading the closed
+list costs a few small requests, made only when the count grew and at most every few seconds for the page.
+`pulse_slow_consumer_disconnects_total{client}` counts them per Pulse client. To stop a client from being cut off, make
+it read faster (or subscribe through a JetStream consumer), or raise `max_pending` in NATS.
 
 `backup_stale` reports *no data* until backups are configured and have run. With `EVENTS` set to discard old,
 `stream_usage` keeps firing once history fills the stream; disable it for `EVENTS` if that is the steady state you want.
