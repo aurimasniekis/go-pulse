@@ -3210,6 +3210,23 @@ export interface components {
             /** Format: date-time */
             time: string;
         };
+        DiskStats: {
+            /**
+             * Format: int64
+             * @description Bytes available on that filesystem (0 if unknown)
+             */
+            fs_avail_bytes: number;
+            /**
+             * Format: int64
+             * @description Size of the filesystem holding the store (0 if unknown)
+             */
+            fs_size_bytes: number;
+            /**
+             * Format: int64
+             * @description Bytes the store directory actually uses on disk (after compression); cached for 30 s
+             */
+            store_bytes: number;
+        };
         DryStep: {
             active: boolean;
             changed: boolean;
@@ -5192,6 +5209,9 @@ export interface components {
              */
             readonly $schema?: string;
             connect: components["schemas"]["SystemInfoConnectStruct"];
+            /** @description What the JetStream store really occupies on disk (compressed) and its filesystem; absent when the store directory is not visible to pulsed */
+            disk?: components["schemas"]["DiskStats"];
+            /** @description JetStream usage; storage counts uncompressed message bytes and is what max_storage limits */
             jetstream?: components["schemas"]["Jsz"];
             nats: components["schemas"]["SystemInfoNATSStruct"];
             profile: string;

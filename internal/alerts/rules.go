@@ -53,7 +53,7 @@ type builtin struct {
 var builtins = []builtin{
 	{KindDiskForecast, "Disk forecast", "A stream reaches max_bytes within the given days at the current rate; after that its oldest events are discarded.",
 		notify.Warning, RuleParams{Days: 30}, 0},
-	{KindStreamUsage, "Stream usage", "A stream uses more than the given fraction of max_bytes, or JetStream more than that fraction of its storage limit. " +
+	{KindStreamUsage, "Stream usage", "A stream uses more than the given fraction of max_bytes, or JetStream's stored data (uncompressed message bytes, the figure its storage limit applies to; not disk usage) more than that fraction of that limit. " +
 		"For EVENTS (discard old) this stays firing once history fills max_bytes.", notify.Warning, RuleParams{Ratio: 0.85}, 0},
 	{KindCertExpiry, "Certificate expiry", "A TLS certificate (internal leaf, Let's Encrypt, origin, AOP CA) expires within the given days.",
 		notify.Critical, RuleParams{Days: 14}, 0},

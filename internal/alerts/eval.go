@@ -144,7 +144,7 @@ func (e *Engine) evalStreams(ctx context.Context, kind string, p RuleParams, now
 			ratio := float64(jsz.Store) / float64(jsz.Config.MaxStore)
 			if ratio > p.Ratio {
 				out = append(out, Finding{Key: "jetstream", Value: math.Round(ratio*1000) / 1000,
-					Summary: fmt.Sprintf("JetStream uses %.1f%% of its storage limit", ratio*100)})
+					Summary: fmt.Sprintf("JetStream data (uncompressed) is %.1f%% of its storage limit (max_file_store)", ratio*100)})
 			}
 		}
 	}

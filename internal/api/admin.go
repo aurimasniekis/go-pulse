@@ -21,6 +21,7 @@ import (
 	"github.com/aurimasniekis/go-pulse/internal/backup"
 	"github.com/aurimasniekis/go-pulse/internal/ban"
 	"github.com/aurimasniekis/go-pulse/internal/clients"
+	"github.com/aurimasniekis/go-pulse/internal/diskusage"
 	"github.com/aurimasniekis/go-pulse/internal/hooks"
 	"github.com/aurimasniekis/go-pulse/internal/oauth"
 	"github.com/aurimasniekis/go-pulse/internal/oidc"
@@ -235,7 +236,8 @@ type SystemInfo struct {
 		Version    string  `json:"version"`
 		RTTMillis  float64 `json:"rtt_ms"`
 	} `json:"nats"`
-	JetStream *sysapi.Jsz  `json:"jetstream,omitempty"`
+	JetStream *sysapi.Jsz  `json:"jetstream,omitempty" doc:"JetStream usage; storage counts uncompressed message bytes and is what max_storage limits"`
+	Disk      *DiskStats   `json:"disk,omitempty" doc:"What the JetStream store really occupies on disk (compressed) and its filesystem; absent when the store directory is not visible to pulsed"`
 	Server    *ServerStats `json:"server,omitempty" doc:"NATS server statistics (VARZ)"`
 	Runtime   RuntimeStats `json:"runtime"`
 	Connect   struct {
@@ -243,6 +245,13 @@ type SystemInfo struct {
 		PublicURL string `json:"public_url" doc:"Base URL of the public HTTP API"`
 		CACert    string `json:"ca_cert" doc:"Internal CA (PEM); clients need it while 4222 serves the bootstrap certificate"`
 	} `json:"connect"`
+}
+
+// DiskStats is the on-disk view of the JetStream store, next to JetStream's uncompressed byte count.
+type DiskStats struct {
+	StoreBytes int64 `json:"store_bytes" doc:"Bytes the store directory actually uses on disk (after compression); cached for 30 s"`
+	FSSize     int64 `json:"fs_size_bytes" doc:"Size of the filesystem holding the store (0 if unknown)"`
+	FSAvail    int64 `json:"fs_avail_bytes" doc:"Bytes available on that filesystem (0 if unknown)"`
 }
 
 // ServerStats is the NATS VARZ subset shown on the System page.
@@ -331,6 +340,9 @@ func registerSystem(api huma.API, d *Deps) {
 		if d.Sys != nil {
 			if jsz, err := d.Sys.Jsz(ctx); err == nil {
 				b.JetStream = jsz
+				if s, ok := diskusage.Get(jsz.Config.StoreDir); ok {
+					b.Disk = &DiskStats{StoreBytes: s.StoreBytes, FSSize: s.FSSize, FSAvail: s.FSAvail}
+				}
 			}
 			if v, err := d.Sys.Varz(ctx); err == nil {
 				b.Server = serverStats(v)

@@ -81,6 +81,17 @@ export function natsHealth(sys: Schemas['SystemInfo'] | undefined, now = Date.no
   return { ...base, tone: sys.ready ? 'ok' : 'warn', value: `Connected · ${sys.nats.version}`, meta: `RTT ${sys.nats.rtt_ms.toFixed(1)} ms${up}` }
 }
 
+/** What the JetStream store really occupies on disk (compressed), not its uncompressed size. */
+export function onDiskText(sys: Schemas['SystemInfo'] | undefined): string {
+  return sys?.disk ? formatBytes(sys.disk.store_bytes) : '—'
+}
+
+/** "<free> free of <size>": the filesystem holding the JetStream store. */
+export function filesystemText(sys: Schemas['SystemInfo'] | undefined): string {
+  const d = sys?.disk
+  return d && d.fs_size_bytes > 0 ? `${formatBytes(d.fs_avail_bytes)} free of ${formatBytes(d.fs_size_bytes)}` : '—'
+}
+
 export function jetstreamHealth(sys: Schemas['SystemInfo'] | undefined, error?: unknown): HealthItem {
   const base = { key: 'jetstream', title: 'JetStream', to: '/system' }
   if (!sys && error) return unavailable(base, error)
