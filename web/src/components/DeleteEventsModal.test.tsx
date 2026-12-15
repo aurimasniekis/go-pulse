@@ -103,6 +103,30 @@ describe('DeleteEventsModal', () => {
     expect(screen.getByRole('button', { name: /^Delete/ })).toBeDisabled()
   })
 
+  it.each([
+    ['the filter', () => fireEvent.change(screen.getByTestId('delete-filter'), { target: { value: 'evt.home.window.>' } })],
+    ['mode all to older-than without a date', () => fireEvent.click(screen.getByText('Older than'))],
+    ['mode all to keep', () => fireEvent.click(screen.getByText('Keep newest N per subject'))],
+    ['the cutoff date', () => {
+      fireEvent.click(screen.getByText('Older than'))
+      fireEvent.change(screen.getByLabelText(/stored before/), { target: { value: '2026-12-01T10:00' } })
+    }],
+    ['the keep value', () => {
+      fireEvent.click(screen.getByText('Keep newest N per subject'))
+      fireEvent.change(screen.getByLabelText(/Keep the newest N/), { target: { value: '5' } })
+    }],
+  ])('drops an in-flight preview when %s changes', async (_name, edit) => {
+    let resolve!: (v: unknown) => void
+    post.mockReturnValueOnce(new Promise((r) => (resolve = r)))
+    open()
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    edit()
+    resolve(ok(preview))
+    await new Promise((r) => setTimeout(r, 30))
+    expect(screen.queryByTestId('delete-preview')).toBeNull()
+    expect(screen.getByRole('button', { name: /^Delete/ })).toBeDisabled()
+  })
+
   it('notes that the events of the node itself are not included', () => {
     open('evt.home.>', 'evt.home')
     expect(screen.getByTestId('delete-self-note')).toHaveTextContent('evt.home itself are not included')

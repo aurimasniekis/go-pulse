@@ -66,7 +66,7 @@ export function DeleteEventsModal({ opened, onClose, filter: initial = '', selfP
   const everything = matchesEverything(f)
   // The request body as of the latest render: a preview answer is kept only if it was asked for this one.
   const currentKey = useRef('')
-  currentKey.current = JSON.stringify(body())
+  currentKey.current = JSON.stringify([mode, body()])
   const stale = () => {
     setPreview(null)
     setTyped('')
@@ -74,10 +74,10 @@ export function DeleteEventsModal({ opened, onClose, filter: initial = '', selfP
   }
 
   const doPreview = useMutation({
-    mutationFn: async (b: Schemas['DeleteEventsInput']) => {
+    mutationFn: async ({ b, requestMode }: { b: Schemas['DeleteEventsInput']; requestMode: Mode }) => {
       const p = unwrap(await admin.POST('/events/delete/preview', { body: b }))
       // An answer for a filter or option the user has since changed is dropped.
-      return JSON.stringify(b) === currentKey.current ? p : null
+      return JSON.stringify([requestMode, b]) === currentKey.current ? p : null
     },
     onSuccess: (p) => {
       if (!p) return
@@ -116,7 +116,7 @@ export function DeleteEventsModal({ opened, onClose, filter: initial = '', selfP
   })
 
   const empty = preview !== null && preview.events === 0
-  const canDelete = preview !== null && !empty && typed === f && f !== ''
+  const canDelete = preview !== null && !empty && typed === f && f !== '' && optionsValid
 
   return (
     <Modal opened={opened} onClose={onClose} title="Delete events" size="lg">
@@ -196,7 +196,7 @@ export function DeleteEventsModal({ opened, onClose, filter: initial = '', selfP
             />
           )}
           <Group justify="flex-end">
-            <Button variant="default" onClick={() => doPreview.mutate(body())} loading={doPreview.isPending} disabled={!f || !optionsValid}>
+            <Button variant="default" onClick={() => doPreview.mutate({ b: body(), requestMode: mode })} loading={doPreview.isPending} disabled={!f || !optionsValid}>
               Preview
             </Button>
           </Group>
