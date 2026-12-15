@@ -83,7 +83,8 @@ export function natsHealth(sys: Schemas['SystemInfo'] | undefined, now = Date.no
 
 /** What the JetStream store really occupies on disk (compressed), not its uncompressed size. */
 export function onDiskText(sys: Schemas['SystemInfo'] | undefined): string {
-  return sys?.disk ? formatBytes(sys.disk.store_bytes) : '—'
+  const b = sys?.disk?.store_bytes
+  return b === undefined ? '—' : formatBytes(b)
 }
 
 /** "<free> free of <size>": the filesystem holding the JetStream store. */

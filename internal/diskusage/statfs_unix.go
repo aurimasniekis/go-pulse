@@ -4,8 +4,18 @@ package diskusage
 
 import (
 	"errors"
+	"io/fs"
 	"syscall"
 )
+
+// usedBytes is the space the file occupies (allocated 512-byte blocks, as du reports), or its size when the platform
+// does not say.
+func usedBytes(info fs.FileInfo) int64 {
+	if st, ok := info.Sys().(*syscall.Stat_t); ok && st.Blocks > 0 {
+		return int64(st.Blocks) * 512
+	}
+	return info.Size()
+}
 
 func statfs(dir string) (size, avail int64, err error) {
 	var st syscall.Statfs_t

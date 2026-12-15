@@ -282,7 +282,7 @@ function Overview() {
               testId="storage-card"
               rows={[
                 { label: 'Average per day', value: f ? formatBytes(f.avg_daily_bytes) : '—' },
-                { label: 'Limit', value: f ? (f.max_bytes > 0 ? formatBytes(f.max_bytes) : 'none') : '—' },
+                { label: 'EVENTS limit', hint: 'Forecast rows (average per day, holds about, reaches limit) count uncompressed bytes, like the limit; the store on disk is smaller.', value: f ? (f.max_bytes > 0 ? formatBytes(f.max_bytes) : 'none') : '—' },
                 { label: 'Holds about', value: horizonText(f?.horizon_days, f?.sample_days) },
                 { label: 'Reaches limit', value: settled && f?.full_at ? new Date(f.full_at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '—' },
                 { label: 'Subject index', value: o ? `${formatNumber(o.index.indexed)} of ${formatNumber(o.index.cap)}${o.index.dropped ? ` · ${formatNumber(o.index.dropped)} over cap` : ''}` : '—' },

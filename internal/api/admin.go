@@ -249,9 +249,9 @@ type SystemInfo struct {
 
 // DiskStats is the on-disk view of the JetStream store, next to JetStream's uncompressed byte count.
 type DiskStats struct {
-	StoreBytes int64 `json:"store_bytes" doc:"Bytes the store directory actually uses on disk (after compression); cached for 30 s"`
-	FSSize     int64 `json:"fs_size_bytes" doc:"Size of the filesystem holding the store (0 if unknown)"`
-	FSAvail    int64 `json:"fs_avail_bytes" doc:"Bytes available on that filesystem (0 if unknown)"`
+	StoreBytes *int64 `json:"store_bytes,omitempty" doc:"Bytes the store directory actually uses on disk (after compression); cached for 30 s; absent when the directory could not be fully read"`
+	FSSize     int64  `json:"fs_size_bytes" doc:"Size of the filesystem holding the store (0 if unknown)"`
+	FSAvail    int64  `json:"fs_avail_bytes" doc:"Bytes available on that filesystem (0 if unknown)"`
 }
 
 // ServerStats is the NATS VARZ subset shown on the System page.
@@ -341,7 +341,10 @@ func registerSystem(api huma.API, d *Deps) {
 			if jsz, err := d.Sys.Jsz(ctx); err == nil {
 				b.JetStream = jsz
 				if s, ok := diskusage.Get(jsz.Config.StoreDir); ok {
-					b.Disk = &DiskStats{StoreBytes: s.StoreBytes, FSSize: s.FSSize, FSAvail: s.FSAvail}
+					b.Disk = &DiskStats{FSSize: s.FSSize, FSAvail: s.FSAvail}
+					if s.HaveStore {
+						b.Disk.StoreBytes = &s.StoreBytes
+					}
 				}
 			}
 			if v, err := d.Sys.Varz(ctx); err == nil {

@@ -3223,9 +3223,9 @@ export interface components {
             fs_size_bytes: number;
             /**
              * Format: int64
-             * @description Bytes the store directory actually uses on disk (after compression); cached for 30 s
+             * @description Bytes the store directory actually uses on disk (after compression); cached for 30 s; absent when the directory could not be fully read
              */
-            store_bytes: number;
+            store_bytes?: number;
         };
         DryStep: {
             active: boolean;

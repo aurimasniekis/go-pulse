@@ -2437,13 +2437,12 @@
             "type": "integer"
           },
           "store_bytes": {
-            "description": "Bytes the store directory actually uses on disk (after compression); cached for 30 s",
+            "description": "Bytes the store directory actually uses on disk (after compression); cached for 30 s; absent when the directory could not be fully read",
             "format": "int64",
             "type": "integer"
           }
         },
         "required": [
-          "store_bytes",
           "fs_size_bytes",
           "fs_avail_bytes"
         ],

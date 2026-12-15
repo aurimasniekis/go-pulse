@@ -227,7 +227,9 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 		gauge(ch, dJSStore, float64(jsz.Store))
 		gauge(ch, dJSStoreMax, float64(jsz.Config.MaxStore))
 		if st, ok := diskusage.Get(jsz.Config.StoreDir); ok {
-			gauge(ch, dStoreDisk, float64(st.StoreBytes))
+			if st.HaveStore {
+				gauge(ch, dStoreDisk, float64(st.StoreBytes))
+			}
 			if st.FSSize > 0 {
 				gauge(ch, dStoreFSSize, float64(st.FSSize))
 				gauge(ch, dStoreFSAvail, float64(st.FSAvail))

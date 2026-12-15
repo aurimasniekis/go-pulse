@@ -104,6 +104,10 @@ describe('health cards', () => {
     expect(filesystemText(sys({ disk }))).toBe('60.0 GiB free of 100.0 GiB')
     expect(filesystemText(sys({ disk: { ...disk, fs_size_bytes: 0, fs_avail_bytes: 0 } }))).toBe('—')
     expect(onDiskText(sys())).toBe('—')
+    // The walk failed: the size is absent, the filesystem figures stay.
+    const { store_bytes: _omit, ...noStore } = disk
+    expect(onDiskText(sys({ disk: noStore }))).toBe('—')
+    expect(filesystemText(sys({ disk: noStore }))).toBe('60.0 GiB free of 100.0 GiB')
     expect(filesystemText(sys())).toBe('—')
   })
   const engine = (over: Partial<Schemas['StatesEngineHealth']> = {}): Schemas['StatesEngineHealth'] =>
