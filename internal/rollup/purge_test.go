@@ -303,6 +303,48 @@ func TestPurgeCrashRecovery(t *testing.T) {
 	}
 }
 
+// A scan that times out before it reads what the plan expects stops incomplete: nothing it did not commit is counted
+// as deleted, the journal is empty and the rollups still match a rebuild once the worker counts again.
+func TestPurgeScanTimeout(t *testing.T) {
+	old := purgeScanWait
+	purgeScanWait = time.Nanosecond // the first wait for a message ends before the server delivers it
+	t.Cleanup(func() { purgeScanWait = old })
+	f := setup(t)
+	ctx := context.Background()
+	f.seed(t)
+	e, stop := f.start(t, Options{})
+	f.waitCheckpoint(t, 35)
+	stop()
+	before := f.stored(t, "evt.home.>")
+	res, err := e.Purge(ctx, streams.Events, PurgeSpec{Filter: "evt.home.>"})
+	if !errors.Is(err, ErrPurgeIncomplete) {
+		t.Fatalf("want ErrPurgeIncomplete, got %+v %v", res, err)
+	}
+	var stored uint64
+	for _, n := range f.stored(t, "evt.home.>") {
+		stored += n
+	}
+	var was uint64
+	for _, n := range before {
+		was += n
+	}
+	if res.Deleted != was-stored {
+		t.Fatalf("deleted %d but the stream lost %d", res.Deleted, was-stored)
+	}
+	var n int
+	_ = f.db.R().QueryRow("SELECT COUNT(*) FROM event_purge_batches").Scan(&n)
+	if n != 0 {
+		t.Fatalf("journal rows %d", n)
+	}
+	_, stop = f.start(t, Options{})
+	last := f.sentinel(t)
+	f.waitCheckpoint(t, last)
+	stop()
+	if d := diff(f.rebuild(t, last), snapshot(t, f.db)); d != "" {
+		t.Fatalf("rollups differ from a rebuild:\n%s", d)
+	}
+}
+
 func TestPurgeBusyAndPreview(t *testing.T) {
 	f := setup(t)
 	ctx := context.Background()

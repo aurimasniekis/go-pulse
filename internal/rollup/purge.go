@@ -27,15 +27,15 @@ import (
 // counts again, so each correction applies exactly once and the uncounted messages the batch deleted are never
 // counted.
 
-// Bounds of one batch: messages deleted and distinct rollup rows corrected (variables for tests).
+// Bounds of one batch: messages deleted and distinct rollup rows corrected, and how long the scan waits for a message
+// it expects (variables for tests).
 var (
 	purgeBatchMsgs int64 = 5000
 	purgeBatchRows       = 50_000
+	purgeScanWait        = 5 * time.Second
 )
 
 const (
-	// purgeScanWait is how long the scan waits for a message it expects before it ends.
-	purgeScanWait = 5 * time.Second
 	// PreviewSubjects caps the subjects a preview lists.
 	PreviewSubjects = 1000
 )
@@ -281,7 +281,9 @@ func (e *Engine) purge(ctx context.Context, s jetstream.Stream, stream string, s
 		b = newPurgeBatch()
 		return nil
 	}
-	pending := uint64(0) // NumPending after the last message read
+	// Messages the scan still expects: the planned total until a message is read, then the NumPending of the last one.
+	// Starting from the plan makes a timeout before the first message incomplete too, not a silent empty success.
+	pending := p.events
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
