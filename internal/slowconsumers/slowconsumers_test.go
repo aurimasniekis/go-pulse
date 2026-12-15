@@ -9,10 +9,12 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go"
+	dto "github.com/prometheus/client_model/go"
 
 	"github.com/aurimasniekis/go-pulse/internal/alerts"
 	"github.com/aurimasniekis/go-pulse/internal/audit"
 	"github.com/aurimasniekis/go-pulse/internal/clients"
+	"github.com/aurimasniekis/go-pulse/internal/metrics"
 	"github.com/aurimasniekis/go-pulse/internal/natsauth"
 	"github.com/aurimasniekis/go-pulse/internal/slowconsumers"
 	"github.com/aurimasniekis/go-pulse/internal/store"
@@ -96,9 +98,6 @@ func TestSlowConsumerIsNamed(t *testing.T) {
 		}
 		return m, nil
 	})
-	if evs, err := tr.Recent(ctx, time.Time{}, 0, 0); err != nil || len(evs) != 0 { // primes the counter baseline
-		t.Fatalf("before: %v %v", evs, err)
-	}
 	eng := alerts.New(db, alerts.Providers{Sys: sys, Slow: tr}, alerts.Options{})
 	if err := eng.Seed(ctx); err != nil {
 		t.Fatal(err)
@@ -115,7 +114,7 @@ func TestSlowConsumerIsNamed(t *testing.T) {
 		}
 		_ = pub.Flush()
 		time.Sleep(100 * time.Millisecond)
-		if evs, err = tr.Recent(ctx, time.Time{}, 0, 0); err != nil {
+		if evs, err = tr.Recent(ctx, time.Time{}, 0, 0, true); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -140,6 +139,13 @@ func TestSlowConsumerIsNamed(t *testing.T) {
 		t.Errorf("summary: %q", got)
 	}
 	eng.Evaluate(ctx)
+	var m dto.Metric
+	if err := metrics.SlowConsumerDisconnects.WithLabelValues("media-indexer").Write(&m); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.GetCounter().GetValue(); got != 1 {
+		t.Errorf("counter = %v, want 1 (the first slow consumer after start-up)", got)
+	}
 	rules, err := eng.List(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -153,7 +159,7 @@ func TestSlowConsumerIsNamed(t *testing.T) {
 	if want := "1 new slow consumers in the last 10 minutes: media-indexer (client), 1 slow-consumer disconnect, pending "; !strings.HasPrefix(summary, want) || strings.Contains(summary, "not attributed") {
 		t.Errorf("alert summary %q, want prefix %q", summary, want)
 	}
-	if recent, _ := tr.Recent(ctx, time.Now().Add(time.Minute), 0, time.Minute); len(recent) != 0 {
+	if recent, _ := tr.Recent(ctx, time.Now().Add(time.Minute), 0, time.Minute, false); len(recent) != 0 {
 		t.Errorf("since filter kept %d events", len(recent))
 	}
 }

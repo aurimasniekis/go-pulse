@@ -4717,7 +4717,7 @@ export interface components {
             readonly $schema?: string;
             /** @description The same count by connection kind; only clients can be named */
             by_kind: components["schemas"]["SlowByKind"];
-            /** @description Connections the server closed as slow consumers, newest first, from its closed connection list (a bounded ring: old entries age out, and routes, gateways and leaf nodes are not in it) */
+            /** @description Connections the server closed as slow consumers, newest first, from its closed connection list (a bounded ring: old entries age out, and routes and gateways are not in it) */
             events: components["schemas"]["SlowEvent"][];
             /**
              * Format: int64

@@ -79,31 +79,31 @@ type Tracker struct {
 	resolve Resolver
 	now     func() time.Time
 
-	mu       sync.Mutex
-	events   []Event // newest first
-	at       time.Time
-	seen     map[string]struct{}
-	seenList []string
-	primed   bool
+	mu          sync.Mutex
+	events      []Event // newest first
+	at          time.Time
+	seen        map[string]struct{}
+	seenList    []string
+	started     time.Time // closes before this happened before pulsed started and are not counted
+	hasSubjects bool
+	checked     int64 // the VARZ slow_consumers total at the last Check
 }
 
 // New returns a tracker. resolve may be nil (events are then not attributed to Pulse clients).
 func New(sys *sysapi.Client, resolve Resolver) *Tracker {
-	return &Tracker{sys: sys, resolve: resolve, now: time.Now, seen: map[string]struct{}{}}
+	return &Tracker{sys: sys, resolve: resolve, now: time.Now, seen: map[string]struct{}{}, started: time.Now()}
 }
 
 // Recent returns the slow-consumer events at or after since, newest first, at most limit (0: all kept). A refresh
-// reads the closed connection list unless the last one is newer than maxAge.
-func (t *Tracker) Recent(ctx context.Context, since time.Time, limit int, maxAge time.Duration) ([]Event, error) {
+// reads the closed connection list unless the last one is newer than maxAge; subjects asks for the subscription
+// subjects too (a request each for the newest events), which only the System page needs.
+func (t *Tracker) Recent(ctx context.Context, since time.Time, limit int, maxAge time.Duration, subjects bool) ([]Event, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.at.IsZero() || t.now().Sub(t.at) > maxAge {
-		evs, err := t.scan(ctx)
-		if err != nil {
+	if t.at.IsZero() || t.now().Sub(t.at) > maxAge || (subjects && !t.hasSubjects) {
+		if err := t.refresh(ctx, subjects); err != nil {
 			return nil, err
 		}
-		t.events, t.at = evs, t.now()
-		t.count(evs)
 	}
 	var out []Event
 	for _, e := range t.events {
@@ -118,18 +118,41 @@ func (t *Tracker) Recent(ctx context.Context, since time.Time, limit int, maxAge
 	return out, nil
 }
 
-// count feeds the per-client Prometheus counter once per event.
-func (t *Tracker) count(evs []Event) {
-	if !t.primed {
-		// Events already in the ring when pulsed started were not seen as they happened; do not count them.
-		t.primed = true
-		for _, e := range evs {
-			t.remember(e)
-		}
-		return
+// Check reads the closed connection list when the server's slow consumer total grew since the last check (or
+// since pulsed started), so the Prometheus counter and the kept events follow the server whether or not anyone is
+// watching. When the total did not grow it costs nothing. A total that went down means the server restarted.
+func (t *Tracker) Check(ctx context.Context, total int64) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if total <= t.checked {
+		t.checked = total
+		return nil
 	}
+	if err := t.refresh(ctx, false); err != nil {
+		return err
+	}
+	t.checked = total
+	return nil
+}
+
+func (t *Tracker) refresh(ctx context.Context, subjects bool) error {
+	evs, err := t.scan(ctx, subjects)
+	if err != nil {
+		return err
+	}
+	t.events, t.at, t.hasSubjects = evs, t.now(), subjects
+	t.count(evs)
+	return nil
+}
+
+// count feeds the per-client Prometheus counter once per event. Closes from before pulsed started are skipped:
+// they were not seen as they happened, and the counter starts at zero with the process.
+func (t *Tracker) count(evs []Event) {
 	for i := len(evs) - 1; i >= 0; i-- {
 		e := evs[i]
+		if e.Time.Before(t.started) {
+			continue
+		}
 		if t.remember(e) {
 			metrics.SlowConsumerDisconnects.WithLabelValues(counterLabel(e)).Inc()
 		}
@@ -159,7 +182,7 @@ func counterLabel(e Event) string {
 	return "other"
 }
 
-func (t *Tracker) scan(ctx context.Context) ([]Event, error) {
+func (t *Tracker) scan(ctx context.Context, subjects bool) ([]Event, error) {
 	var refs map[string]ClientRef
 	if t.resolve != nil {
 		if m, err := t.resolve(ctx); err == nil {
@@ -167,6 +190,8 @@ func (t *Tracker) scan(ctx context.Context) ([]Event, error) {
 		}
 	}
 	var out []Event
+	// Paging by offset is not a snapshot: a close between two pages shifts the entries, so one may show up twice.
+	dup := map[string]struct{}{}
 	for page := range maxPages {
 		cz, err := t.sys.Connz(ctx, sysapi.ConnzOptions{State: sysapi.ConnClosed, Sort: "stop", Auth: true, Limit: pageSize, Offset: page * pageSize})
 		if err != nil {
@@ -176,7 +201,13 @@ func (t *Tracker) scan(ctx context.Context) ([]Event, error) {
 			if !strings.HasPrefix(c.Reason, reasonPrefix) {
 				continue
 			}
-			out = append(out, event(c, refs))
+			e := event(c, refs)
+			k := fmt.Sprintf("%d/%d", e.CID, e.start.UnixNano())
+			if _, ok := dup[k]; ok {
+				continue
+			}
+			dup[k] = struct{}{}
+			out = append(out, e)
 		}
 		if len(cz.Conns) < pageSize {
 			break
@@ -186,7 +217,9 @@ func (t *Tracker) scan(ctx context.Context) ([]Event, error) {
 	if len(out) > maxEvents {
 		out = out[:maxEvents]
 	}
-	t.fillSubjects(ctx, out)
+	if subjects {
+		t.fillSubjects(ctx, out)
+	}
 	return out, nil
 }
 

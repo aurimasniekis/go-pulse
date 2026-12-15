@@ -499,9 +499,13 @@ func (e *Engine) Evaluate(ctx context.Context) {
 	}
 	now := e.o.Now()
 	var out []transition
+	slowRan := false
 	for _, r := range rules {
 		if !r.Enabled {
 			continue
+		}
+		if r.Kind == KindSlowConsumers {
+			slowRan = true
 		}
 		findings, noData, err := e.eval(ctx, r, now)
 		info := evalInfo{at: now.UTC(), noData: noData}
@@ -521,6 +525,9 @@ func (e *Engine) Evaluate(ctx context.Context) {
 			continue
 		}
 		out = append(out, ts...)
+	}
+	if !slowRan {
+		e.trackSlow(ctx)
 	}
 	for _, t := range out {
 		e.emit(t)

@@ -123,7 +123,7 @@ function System() {
           <>
             <Text size="xs" c="dimmed" mb="xs">
               The server disconnects a connection it cannot send to fast enough (its pending bytes grow past the limit, or a write times out). It keeps
-              the most recent closed connections; older ones, and routes, gateways and leaf nodes, are only counted.
+              the most recent closed connections; older ones, and routes and gateways, are only counted.
             </Text>
             {slow.data.events.length === 0 ? (
               <Text size="sm" c="dimmed">

@@ -198,21 +198,22 @@ func (e *Engine) evalSlow(ctx context.Context, p RuleParams, now time.Time) ([]F
 		return nil, "", nil
 	}
 	e.mu.Unlock() // the identity lookup below is a network call
+	e.checkSlow(ctx, v.SlowConsumers)
 	if d := v.SlowConsumers - base.count; d > 0 {
 		summary := fmt.Sprintf("%d new slow consumers in the last %d minutes", d, p.WindowMinutes)
-		return []Finding{{Value: float64(d), Summary: summary + e.slowWho(ctx, d, base.at)}}, "", nil
+		return []Finding{{Value: float64(d), Summary: summary + e.slowWho(ctx, d, base.at, window)}}, "", nil
 	}
 	return nil, "", nil
 }
 
 // slowWho says which consumers the server disconnected since the window's baseline, from its closed connection list:
 // ": media-indexer (client), 1 slow-consumer disconnect, pending 3.2 MiB". What the list cannot account for (routes,
-// gateways, leaf nodes, or an entry that aged out of the list) stays a count. Best effort: "" when unavailable.
-func (e *Engine) slowWho(ctx context.Context, total int64, since time.Time) string {
+// gateways, or an entry that aged out of the list) stays a count. Best effort: "" when unavailable.
+func (e *Engine) slowWho(ctx context.Context, total int64, since time.Time, window time.Duration) string {
 	if e.p.Slow == nil {
 		return ""
 	}
-	evs, err := e.p.Slow.Recent(ctx, since, 0, 0)
+	evs, err := e.p.Slow.Recent(ctx, since, 0, window, false) // Check has refreshed the list when the total grew; no subjects needed
 	if err != nil {
 		e.o.Log.Warn("slow consumer identities", "err", err)
 		return ""
@@ -223,11 +224,31 @@ func (e *Engine) slowWho(ctx context.Context, total int64, since time.Time) stri
 	}
 	if rest := total - int64(len(evs)); rest > 0 {
 		if len(evs) == 0 {
-			return fmt.Sprintf(": %d not attributed to a connection (a route, gateway or leaf node, or no longer in the closed connection list)", rest)
+			return fmt.Sprintf(": %d not attributed to a connection (a route or gateway, or no longer in the closed connection list)", rest)
 		}
 		out += fmt.Sprintf("; %d not attributed", rest)
 	}
 	return out
+}
+
+// checkSlow lets the slow consumer tracker follow the server's total, best effort.
+func (e *Engine) checkSlow(ctx context.Context, total int64) {
+	if e.p.Slow == nil {
+		return
+	}
+	if err := e.p.Slow.Check(ctx, total); err != nil {
+		e.o.Log.Warn("slow consumer identities", "err", err)
+	}
+}
+
+// trackSlow keeps the per-client slow consumer counter running when the rule is disabled: one VARZ read per tick.
+func (e *Engine) trackSlow(ctx context.Context) {
+	if e.p.Slow == nil || e.p.Sys == nil {
+		return
+	}
+	if v, err := e.p.Sys.Varz(ctx); err == nil {
+		e.checkSlow(ctx, v.SlowConsumers)
+	}
 }
 
 func (e *Engine) evalStateUnverified(p RuleParams, now time.Time) []Finding {

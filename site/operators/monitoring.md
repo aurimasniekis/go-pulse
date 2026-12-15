@@ -75,7 +75,7 @@ The server only counts slow consumers; pulsed finds out who they were from the s
 
 The name is the Pulse client the connection authenticated as; a connection that is not a Pulse client is named by the
 name it gave itself (or its address). What cannot be attributed stays a count ("N not attributed"): routes, gateways and
-leaf-node links are not in the closed list, and the list is a ring (`max_closed_clients`, 10000 by default) that old
+route and gateway links are not in the closed list, and the list is a ring (`max_closed_clients`, 10000 by default) that old
 entries fall out of. The **System** page has a *Slow consumers* card with the recent disconnects (time, client,
 connection, reason, pending bytes, subscriptions), and `GET /system/slow-consumers` returns the same. Reading the closed
 list costs a few small requests, made only when the count grew and at most every few seconds for the page.

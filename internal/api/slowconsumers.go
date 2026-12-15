@@ -14,7 +14,7 @@ import (
 type SlowConsumers struct {
 	Total  int64       `json:"total" doc:"Slow consumers the server has counted since it started"`
 	ByKind SlowByKind  `json:"by_kind" doc:"The same count by connection kind; only clients can be named"`
-	Events []SlowEvent `json:"events" doc:"Connections the server closed as slow consumers, newest first, from its closed connection list (a bounded ring: old entries age out, and routes, gateways and leaf nodes are not in it)"`
+	Events []SlowEvent `json:"events" doc:"Connections the server closed as slow consumers, newest first, from its closed connection list (a bounded ring: old entries age out, and routes and gateways are not in it)"`
 }
 
 // SlowEvent is one connection closed as a slow consumer.
@@ -50,7 +50,7 @@ func registerSlowConsumers(api huma.API, d *Deps) {
 			out.ByKind = SlowByKind{Clients: v.SlowConsumerStats.Clients, Routes: v.SlowConsumerStats.Routes, Gateways: v.SlowConsumerStats.Gateways, Leafs: v.SlowConsumerStats.Leafs}
 			if d.Slow != nil && out.Total > 0 {
 				// A few seconds old is fine for a page that refreshes.
-				evs, err := d.Slow.Recent(ctx, time.Time{}, in.Limit, 5*time.Second)
+				evs, err := d.Slow.Recent(ctx, time.Time{}, in.Limit, 5*time.Second, true)
 				if err != nil {
 					return nil, d.internalErr("list-slow-consumers", err)
 				}
