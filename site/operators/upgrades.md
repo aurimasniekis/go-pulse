@@ -25,6 +25,16 @@ provenance. The [GitHub releases](https://github.com/aurimasniekis/go-pulse/rele
    applies SQLite migrations at start.
 5. Check `curl -fsS 127.0.0.1:9464/readyz`, the System page and the Alerts page.
 
+## Upgrading to 0.2.3
+
+- **Migrations.** pulsed applies SQLite migration 0019 (`event_purge_batches`, the event deletion journal) at start.
+  It only moves forward, so take the backup first and see [rolling back](#rolling-back).
+- **Configuration.** No changes: no new, renamed or removed `PULSE_*` variables.
+- **New permission.** `events.delete` (administrators only) gates deleting events from `EVENTS` by subject filter,
+  from the Subjects page or the Explorer. It needs a recent sign-in and a second factor, and every deletion is audited.
+  Earlier backups still hold deleted events; see [Deleting events](/operators/deleting-events) for what a deletion
+  does and does not remove.
+
 ## Upgrading to 0.2.2
 
 - **Migrations.** None. pulsed applies no new SQLite migrations in 0.2.2.

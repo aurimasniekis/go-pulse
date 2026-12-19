@@ -5,6 +5,8 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-19
+
 ### Added
 
 - The `slow_consumers` alert names who was disconnected. pulsed reads the NATS server's closed connection list (CONNZ `state=closed`, the only place the server keeps the identity of a slow consumer) and maps the connection back to the Pulse client, e.g. "1 new slow consumers in the last 10 minutes: media-indexer (client), 1 slow-consumer disconnect, pending 3.2 MiB". Connections that are not Pulse clients are named by their own connection name or address; routes, gateways and entries that aged out of the closed list stay a count ("N not attributed").
@@ -16,7 +18,9 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ### Upgrading
 
-pulsed applies SQLite migration 0019 (the event deletion journal) at start. No configuration changes.
+- **Migrations.** pulsed applies SQLite migration 0019 (`event_purge_batches`, the event deletion journal) at start. It only moves forward, so take the backup first.
+- **Configuration.** No changes: no new, renamed or removed `PULSE_*` variables.
+- **New permission.** `events.delete` (administrators only, with a recent sign-in and a second factor) gates deleting events from `EVENTS` by subject filter. Operators, auditors and viewers do not see the action. See [Upgrading to 0.2.3](https://aurimasniekis.github.io/go-pulse/operators/upgrades#upgrading-to-0-2-3).
 
 ## [0.2.2] - 2026-12-15
 
@@ -601,7 +605,8 @@ clients, webhooks, bans, alerts and backups. The image is `docker.io/aurimasniek
   throttled, audited and, on the public listener, count toward bans (`dashboard` source).
 - Outbound webhook delivery errors never include the destination URL, which can carry a secret.
 
-[Unreleased]: https://github.com/aurimasniekis/go-pulse/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/aurimasniekis/go-pulse/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/aurimasniekis/go-pulse/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/aurimasniekis/go-pulse/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/aurimasniekis/go-pulse/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/aurimasniekis/go-pulse/compare/v0.1.9...v0.2.0
