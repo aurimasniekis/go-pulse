@@ -5,6 +5,17 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-20
+
+### Changed
+
+- Build tooling security update: the dashboard and the TypeScript SDK now build with vite 8.3.8 (was 8.3.5).
+
+### Documentation
+
+- Upgrading to 0.2.3 lists the `pulse_slow_consumer_disconnects_total{client}` metric and `GET /system/slow-consumers`.
+- The plan records the dashboard event deletion (PL-BUS-010) as tested.
+
 ## [0.2.3] - 2026-12-19
 
 ### Added
@@ -605,7 +616,8 @@ clients, webhooks, bans, alerts and backups. The image is `docker.io/aurimasniek
   throttled, audited and, on the public listener, count toward bans (`dashboard` source).
 - Outbound webhook delivery errors never include the destination URL, which can carry a secret.
 
-[Unreleased]: https://github.com/aurimasniekis/go-pulse/compare/v0.2.3...HEAD
+[Unreleased]: https://github.com/aurimasniekis/go-pulse/compare/v0.2.4...HEAD
+[0.2.4]: https://github.com/aurimasniekis/go-pulse/compare/v0.2.3...v0.2.4
 [0.2.3]: https://github.com/aurimasniekis/go-pulse/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/aurimasniekis/go-pulse/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/aurimasniekis/go-pulse/compare/v0.2.0...v0.2.1
