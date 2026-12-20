@@ -177,7 +177,7 @@ E browser E2E · C CI/static check · S spike/perf · R restore drill · X exter
 - [x] `PL-BUS-007` Replay by time — M2 — ✅ tested: pkg/pulse TestPublishReplaySince; cmd/pulse TestCLIPubSubFlow
 - [x] `PL-BUS-008` Internal state isolation — M1 — ✅ tested: state in SQLite (internal/store), nothing internal stored in NATS
 - [ ] `PL-BUS-009` Subject cardinality guidance — M2 — ◐ provisional guideline in docs/SIZING.md; to be confirmed by the spike
-- [ ] `PL-BUS-010` Deleting events — v0.2.3 — ◐ backend implemented and tested: internal/rollup TestPurgeMatchesRebuild, TestPurgeRemovesEmptySubjects, TestPurgeUncountedEvents, TestPurgeCrashRecovery, TestPurgeBusyAndPreview; internal/api TestDeleteEvents. Dashboard UI pending
+- [x] `PL-BUS-010` Deleting events — v0.2.3 — ✅ tested: internal/rollup TestPurgeMatchesRebuild, TestPurgeRemovesEmptySubjects, TestPurgeUncountedEvents, TestPurgeCrashRecovery, TestPurgeBusyAndPreview; internal/api TestDeleteEvents; dashboard web DeleteEventsModal.test.tsx, e2e delete-events.spec.ts (shipped in 0.2.3, #74)
 
 #### PL-ENV — Envelope
 

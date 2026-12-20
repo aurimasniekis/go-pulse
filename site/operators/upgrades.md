@@ -25,6 +25,12 @@ provenance. The [GitHub releases](https://github.com/aurimasniekis/go-pulse/rele
    applies SQLite migrations at start.
 5. Check `curl -fsS 127.0.0.1:9464/readyz`, the System page and the Alerts page.
 
+## Upgrading to 0.2.4
+
+- **Migrations.** None. pulsed applies no new SQLite migrations in 0.2.4.
+- **Configuration.** No changes: no new, renamed or removed `PULSE_*` variables.
+- **Permissions, metrics and endpoints.** No new ones. The release updates the build tooling of the dashboard and the TypeScript SDK (vite 8.3.8).
+
 ## Upgrading to 0.2.3
 
 - **Migrations.** pulsed applies SQLite migration 0019 (`event_purge_batches`, the event deletion journal) at start.
@@ -34,6 +40,10 @@ provenance. The [GitHub releases](https://github.com/aurimasniekis/go-pulse/rele
   from the Subjects page or the Explorer. It needs a recent sign-in and a second factor, and every deletion is audited.
   Earlier backups still hold deleted events; see [Deleting events](/operators/deleting-events) for what a deletion
   does and does not remove.
+- **New metric.** `pulse_slow_consumer_disconnects_total{client}` counts slow-consumer disconnects by Pulse client
+  (`other` for connections that are not Pulse clients); see [monitoring](/operators/monitoring).
+- **New endpoint.** `GET /system/slow-consumers` (`system.read`) returns the slow consumer count by kind and the recent
+  slow-consumer disconnects.
 
 ## Upgrading to 0.2.2
 
