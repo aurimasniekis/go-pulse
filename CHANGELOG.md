@@ -5,6 +5,23 @@ versioning: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-19
+
+### Added
+
+- The `slow_consumers` alert names who was disconnected. pulsed reads the NATS server's closed connection list (CONNZ `state=closed`, the only place the server keeps the identity of a slow consumer) and maps the connection back to the Pulse client, e.g. "1 new slow consumers in the last 10 minutes: media-indexer (client), 1 slow-consumer disconnect, pending 3.2 MiB". Connections that are not Pulse clients are named by their own connection name or address; routes, gateways and entries that aged out of the closed list stay a count ("N not attributed").
+- `GET /system/slow-consumers` (`system.read`): the server's slow consumer count by kind and the recent slow-consumer disconnects (time, Pulse client, connection name, reason, pending bytes, subjects). `GET /system/info` adds `server.slow_consumers_by_kind` and `commit`.
+- Dashboard: a *Slow consumers* card on the System page lists those disconnects; the Overview's slow count and the firing alert link to it. The Overview shows the pulsed version and commit in its header and its Server card.
+- New counter `pulse_slow_consumer_disconnects_total{client}`, by Pulse client name (`other` for connections that are not Pulse clients).
+- Deleting events by subject filter: `POST /events/delete?confirm=<filter>` deletes events of `EVENTS` matching a filter within `evt.>`, either all of them, those stored before a time (`before`) or all but the newest N per subject (`keep`); `POST /events/delete/preview` shows what would go, from subject counts. The throughput counts and the subject index are corrected so they equal a fresh count of what is left, exactly once even across a crash; subjects with no event left leave the Subjects tree. One deletion at a time, never beside a backup, prune or restore (409). New permission `events.delete` (administrators), with a recent sign-in and second factor; every deletion is audited as `events.delete.start` (before the first batch) and `events.delete` (the outcome, with `complete`); a scan that stops early answers 504 and can be repeated. A scheduled backup that meets the deletion's lock retries every five minutes instead of skipping the day. The EVENTS rollup worker pauses while a deletion runs, so the charts catch up afterwards.
+- Dashboard: **Delete events…** on the Subjects page (per row and in a subject's panel) and in the Explorer (from the applied subject filter), for administrators (`events.delete`). A dialog previews the count and subjects (all matching, older than a time, or keep the newest N per subject), asks you to type the filter, then shows the result or a partial (504) or busy (409) answer. New operator page *Deleting events* on what a deletion does and does not remove (backups, States, delivered webhooks, consumers).
+
+### Upgrading
+
+- **Migrations.** pulsed applies SQLite migration 0019 (`event_purge_batches`, the event deletion journal) at start. It only moves forward, so take the backup first.
+- **Configuration.** No changes: no new, renamed or removed `PULSE_*` variables.
+- **New permission.** `events.delete` (administrators only, with a recent sign-in and a second factor) gates deleting events from `EVENTS` by subject filter. Operators, auditors and viewers do not see the action. See [Upgrading to 0.2.3](https://aurimasniekis.github.io/go-pulse/operators/upgrades#upgrading-to-0-2-3).
+
 ## [0.2.2] - 2026-12-15
 
 ### Added
@@ -588,7 +605,8 @@ clients, webhooks, bans, alerts and backups. The image is `docker.io/aurimasniek
   throttled, audited and, on the public listener, count toward bans (`dashboard` source).
 - Outbound webhook delivery errors never include the destination URL, which can carry a secret.
 
-[Unreleased]: https://github.com/aurimasniekis/go-pulse/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/aurimasniekis/go-pulse/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/aurimasniekis/go-pulse/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/aurimasniekis/go-pulse/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/aurimasniekis/go-pulse/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/aurimasniekis/go-pulse/compare/v0.1.9...v0.2.0

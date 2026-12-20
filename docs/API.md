@@ -50,8 +50,9 @@ Administration: `/users`, `/users/{id}` (+ `/reset-link`, `/sessions`, `/identit
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/system/info` | Version, profile, NATS connection and server stats (VARZ), JetStream usage (`jetstream.storage` is uncompressed message bytes, the figure `max_storage` limits), on-disk store size and filesystem size/free (`disk`), pulsed runtime |
+| GET | `/system/info` | Version, commit, profile, NATS connection and server stats (VARZ), JetStream usage (`jetstream.storage` is uncompressed message bytes, the figure `max_storage` limits), on-disk store size and filesystem size/free (`disk`), pulsed runtime |
 | GET | `/system/connections` | NATS connections across accounts (SYS, APP), busiest first (`sort`, `limit`) |
+| GET | `/system/slow-consumers` | `system.read`. The server's slow consumer count (`total`, `by_kind`) and `events`: connections it closed as slow consumers, newest first, read from its closed connection list (`time`, `kind`, `reason`, `pending_bytes`, `connection_name`, `client_id`/`client_name` when the connection authenticated as a Pulse client, `ip`, `subjects`). The list is a bounded ring (`max_closed_clients`) and holds client and leaf connections only, so a count can exceed its events (routes, gateways, aged-out entries). `limit` (default 50) |
 | GET | `/system/certificates` | Internal CA, NATS leaf, Let's Encrypt, origin and AOP CA certificates (names, issuer, serial, expiry, days left) plus ACME status when enabled |
 | GET | `/streams` | Streams in the APP account (`kind`: stream, kv, object; `managed` for EVENTS and blobs) |
 | GET/PUT/DELETE | `/streams/{name}` | Read, update, delete a user stream (EVENTS and blobs are managed) |
@@ -66,6 +67,8 @@ Administration: `/users`, `/users/{id}` (+ `/reset-link`, `/sessions`, `/identit
 | PUT, DELETE | `/explorer/views/{id}` | Rename or replace a view; delete it |
 | GET | `/tail` | Live tail (SSE) |
 | POST | `/events` | Publish one event as the operator (subject grammar enforced, audited) |
+| POST | `/events/delete/preview` | What deleting events would delete (`events.delete`): body `{filter, before?, keep?}`; `events`, `subjects[]` (`subject`, `stored`, `deleted` except with `before`), `subjects_total`, `truncated` (more than 1,000). Reads counts only (ADR-0056) |
+| POST | `/events/delete` | Delete events of `EVENTS` by subject filter (`events.delete`, administrators, recent sign-in with MFA; `?confirm=<filter>`): `filter` within `evt.>`, optional `before` (time) or `keep` (newest N per subject), `all_events: true` for a filter with only wildcards after `evt`. Corrects rollups and the subject index (ADR-0056). Answers `deleted`, `subjects_removed`, `batches`; 409 while another deletion, a backup, prune or restore runs; 504 if the scan stopped early (batches already deleted are corrected; repeat); `before` must not be the zero time; audited `events.delete.start` then `events.delete` |
 | GET | `/overview` | KPIs, top domains/types/subjects, disk forecast, subject index stats |
 | GET | `/throughput` | Time series: `range` 1h/24h/7d/30d/1y, `dim` total/type/p1–p4, `top` N keys |
 | GET | `/subjects/tree` | One level of the subject tree below `prefix` |
@@ -300,7 +303,7 @@ rule), `PUT /alerts/rules/{id}`, `DELETE /alerts/rules/{id}` (custom only; built
 
 Built-in rules (ids = kinds): `disk_forecast` (30 d), `stream_usage` (85 %), `cert_expiry` (14 d), `backup_stale` (36 h,
 reports *no data* until backups exist), `client_expiry` (30 d), `ban_storm` (10 in 10 min),
-`slow_consumers` (new ones in 10 min), `dead_letters` (24 h), `nats_down` (held 60 s), `state_unverified` (state change
+`slow_consumers` (new ones in 10 min; the message names the Pulse client or connection from the server's closed connection list, and keeps a count for what it cannot attribute), `dead_letters` (24 h), `nats_down` (held 60 s), `state_unverified` (state change
 messages that failed signature verification in 60 min). Custom `threshold` rules count
 events or payload bytes for the whole stream, one ce-type or one subject prefix over a window, `above` or `below` a
 threshold (`below 1` is a dead-man switch). Prefixes of 1–2 tokens are counted per minute, 3 tokens per hour, 4 per day;
@@ -329,6 +332,7 @@ Tools subscribe with a `subscribe` grant on `_sys.alert.>` (one of two grantable
 | `pulse_auth_failures_total`, `pulse_bans_total` | counter | `source` |
 | `pulse_bans_active` | gauge | — |
 | `pulse_inbound_hooks_total`, `pulse_outbound_deliveries_total` | counter | `result` / `outcome` |
+| `pulse_slow_consumer_disconnects_total` | counter | `client` (Pulse client name, or `other`) |
 | `pulse_alerts_firing`, `pulse_alert_transitions_total`, `pulse_notifications_total` | gauge, counter, counter | `severity` / `rule`,`state` / `notifier`,`result` |
 | `pulse_certificate_not_after_timestamp_seconds` | gauge | `certificate` |
 | `pulse_state_eval_slow_total`, `pulse_state_eval_aborted_total` | counter, counter | — / `reason` (`cost`, `deadline`) |

@@ -67,6 +67,7 @@ export default defineConfig({
           { text: 'Firewall and bans', link: '/operators/bans' },
           { text: 'Keys and credentials', link: '/operators/keys' },
           { text: 'Backup and restore', link: '/operators/backups' },
+          { text: 'Deleting events', link: '/operators/deleting-events' },
           { text: 'Monitoring and alerts', link: '/operators/monitoring' },
           { text: 'Upgrades', link: '/operators/upgrades' },
           { text: 'Terraform', link: '/operators/terraform' },

@@ -47,6 +47,7 @@ export type Perm =
   | 'dashboard.read'
   | 'events.read'
   | 'events.publish'
+  | 'events.delete'
   | 'streams.write'
   | 'clients.read'
   | 'clients.write'

@@ -48,9 +48,9 @@ alerts, each with its tone and a link to its page. Two selections sit above the 
 
 <Shot name="overview" themed alt="Overview with the health strip, KPI cards, throughput chart, and the streams and NATS server cards" caption="Overview" />
 
-The KPI row has six cards: **Stored events** (the stream's total, with the age of its oldest event), **Events** for the range with the change against the period before it, the **rate** over the last hour with its peak, the **stream size** against its limit, the **retention horizon** (how much history fits in `max_bytes` at the current daily volume; meaningful after a day of traffic), and **Connections**, with subscriptions and slow consumers. The throughput chart follows the same stream and range; it can be split by total, by type or by domain (the first subject tokens), and count events or bytes.
+The KPI row has six cards: **Stored events** (the stream's total, with the age of its oldest event), **Events** for the range with the change against the period before it, the **rate** over the last hour with its peak, the **stream size** against its limit, the **retention horizon** (how much history fits in `max_bytes` at the current daily volume; meaningful after a day of traffic), and **Connections**, with subscriptions and slow consumers (the count links to the System page, which names them). The throughput chart follows the same stream and range; it can be split by total, by type or by domain (the first subject tokens), and count events or bytes.
 
-The **Streams** card lists each stream with a fill bar against its limit. The **NATS server** card shows the server and mode, client TLS, leaf nodes and routes, connections, memory and CPU, slow consumers and **JetStream API errors**. **Storage & retention** shows the average bytes per day, the stream's limit, how much history it holds and when it reaches the limit, the subject index (subjects indexed against its cap) and the JetStream store's disk use against its maximum. The **top** card ranks domains and types over the last 24 hours and subjects over 7 days; *Rank by* switches between Domains, Types and Subjects, and clicking an entry opens it in the Explorer.
+The **Streams** card lists each stream with a fill bar against its limit. The **Server** card shows the pulsed version and commit (also in the page header), the NATS server and mode, client TLS, leaf nodes and routes, connections, memory and CPU, slow consumers and **JetStream API errors**. **Storage & retention** shows the average bytes per day, the stream's limit, how much history it holds and when it reaches the limit, the subject index (subjects indexed against its cap) and the JetStream store's disk use against its maximum. The **top** card ranks domains and types over the last 24 hours and subjects over 7 days; *Rank by* switches between Domains, Types and Subjects, and clicking an entry opens it in the Explorer.
 
 **Needs attention** lists what wants a look: firing alerts, States evaluation errors, outbound webhooks whose last
 delivery failed for good or that are paused with events waiting, and active bans. Each entry links to its page. Only the health items and the needs-attention entries depend on your role: items for pages you may not read are left out.
@@ -140,6 +140,15 @@ Every subject seen in `EVENTS` as a tree, with all-time counts, first and last s
 from payloads. The index holds up to 50,000 subjects.
 
 <Shot name="subjects" alt="The subject tree with counts and sampled JSON keys" caption="Subjects" />
+
+Administrators also see **Delete events…**: a trash button on each row and a button in a subject's panel (the Explorer has the
+same button and starts from its subject filter). The dialog takes a subject filter and either all matching events, those
+older than a time, or all but the newest N of each subject. **Preview** shows how many events would go and from which
+subjects without changing anything; then you type the filter to confirm, and the dialog asks you to re-authenticate if your
+sign-in is older than the reauthentication window (5 minutes by default): the second factor for password accounts, a fresh login at the identity provider for SSO. The result says how many events and subjects were removed; a deletion that stopped early
+(504) or met a backup or another deletion (409) says so and can be repeated. Backups, States, webhook deliveries and
+consumers are not undone: see [Deleting events](/operators/deleting-events). The action is hidden without the
+`events.delete` permission.
 
 ### Streams
 

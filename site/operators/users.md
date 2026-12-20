@@ -35,7 +35,7 @@ least 12 bytes, then sign in. Administrators must enroll TOTP before the session
 
 | Role | Can |
 |---|---|
-| administrator | Everything, including users, single sign-on and backup restores. |
+| administrator | Everything, including users, single sign-on, backup restores and deleting events. |
 | operator | Run the bus: clients and HTTP tokens, webhooks, streams, KV and objects, bans, alert rules, running backups, publishing events, the audit log. Not users, SSO or restores. |
 | auditor | Everything a viewer reads, plus the audit log and the user list (not SSO settings). |
 | viewer | Read the dashboards, events and payloads, clients, webhooks, bans, alerts, backups and settings; not the audit log or users. |
@@ -94,7 +94,7 @@ from the last 5 minutes. The dashboard asks and then retries the action:
 
 | Needs recent sign-in | Also needs a recent second factor (password accounts) |
 |---|---|
-| Creating clients, rotating them, changing their grants; creating HTTP tokens and webhooks, updating webhooks (secrets are shown once); deleting streams, KV and object buckets | Creating, changing and deleting users; password links, invitations and link invitations; linking and unlinking identities; SSO provider, mapping and sign-in settings changes; backup restore dry runs and restores; creating personal access tokens |
+| Creating clients, rotating them, changing their grants; creating HTTP tokens and webhooks, updating webhooks (secrets are shown once); deleting streams, KV and object buckets | Creating, changing and deleting users; password links, invitations and link invitations; linking and unlinking identities; SSO provider, mapping and sign-in settings changes; backup restore dry runs and restores; deleting events; creating personal access tokens |
 
 Password sessions confirm with the password (and a TOTP or recovery code when enrolled). SSO sessions confirm with a
 fresh login at the identity provider (see [step-up](#step-up)).

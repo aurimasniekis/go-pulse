@@ -38,6 +38,21 @@ func (c *minuteCache) add(stream string, bucket, size int64) {
 	b.bytes += size
 }
 
+// sub removes deleted events from a cached minute.
+func (c *minuteCache) sub(stream string, bucket, msgs, bytes int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	b := c.m[stream][bucket]
+	if b == nil {
+		return
+	}
+	b.msgs -= msgs
+	b.bytes -= bytes
+	if b.msgs <= 0 {
+		delete(c.m[stream], bucket)
+	}
+}
+
 // Point is one time-series value.
 type Point struct {
 	T     int64 `json:"t"` // bucket start, unix seconds

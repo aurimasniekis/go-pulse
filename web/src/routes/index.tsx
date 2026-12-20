@@ -17,7 +17,7 @@ import { RankList } from '@/components/RankList'
 import { ThroughputChart } from '@/components/ThroughputChart'
 import { formatBytes, formatNumber, formatTime, timeAgo } from '@/lib/format'
 import {
-  alertsHealth, attentionTone, backupsHealth, certificatesHealth, eventsKpi, fillPercent, jetstreamHealth, longerRange, natsHealth, natsMode, needsAttention, onDiskText, filesystemText, parseRange,
+  alertsHealth, attentionTone, backupsHealth, certificatesHealth, eventsKpi, fillPercent, jetstreamHealth, longerRange, natsHealth, natsMode, needsAttention, pulsedVersionText, onDiskText, filesystemText, parseRange,
   parseStream, peakRate, rangeLabel, rangeKeys, statesHealth, tlsText, type HealthItem, type RangeKey,
 } from '@/lib/overview'
 
@@ -115,7 +115,7 @@ function Overview() {
     <>
       <PageHeader
         title="Overview"
-        description="Health of this Pulse server and traffic in the selected stream."
+        description={`Health of this Pulse server and traffic in the selected stream.${sys.data ? ` · pulsed ${pulsedVersionText(sys.data)}` : ''}`}
         actions={
           <Group gap="sm" wrap="wrap" justify="flex-end">
             <Select
@@ -193,7 +193,20 @@ function Overview() {
           <Kpi
             label="Connections"
             value={server ? formatNumber(server.connections) : '—'}
-            sub={server ? `${formatNumber(server.subscriptions)} subscriptions · ${formatNumber(server.slow_consumers)} slow` : undefined}
+            sub={
+              server ? (
+                <>
+                  {formatNumber(server.subscriptions)} subscriptions ·{' '}
+                  {server.slow_consumers > 0 ? (
+                    <Link to="/system" hash="slow-consumers" className="pulse-link">
+                      {formatNumber(server.slow_consumers)} slow
+                    </Link>
+                  ) : (
+                    '0 slow'
+                  )}
+                </>
+              ) : undefined
+            }
             testId="kpi-connections"
           />
         </SimpleGrid>
@@ -254,11 +267,12 @@ function Overview() {
             </Table.ScrollContainer>
           </Card>
           <Card>
-            <CardHeader title="NATS server" />
+            <CardHeader title="Server" />
             <KeyValueList
               testId="nats-card"
               rows={[
-                { label: 'Server', value: sys.data ? `${sys.data.nats.server_name} · ${sys.data.nats.version}` : '—', mono: true },
+                { label: 'pulsed', value: sys.data ? pulsedVersionText(sys.data) : '—', mono: true },
+                { label: 'NATS', value: sys.data ? `${sys.data.nats.server_name} · ${sys.data.nats.version}` : '—', mono: true },
                 { label: 'Mode', value: natsMode(server) + (server?.jetstream_domain ? ` · domain ${server.jetstream_domain}` : '') },
                 { label: 'Leaf nodes / routes', value: server ? `${server.leafnodes} / ${server.routes}` : '—' },
                 { label: 'Client TLS', value: server ? <Badge variant="light" color={tlsText(server).tone}>{tlsText(server).label}</Badge> : '—' },
@@ -267,7 +281,15 @@ function Overview() {
                 { label: 'Memory / CPU', value: server ? `${formatBytes(server.mem_bytes, 0)} · ${server.cpu_percent.toFixed(1)}%` : '—' },
                 {
                   label: 'Slow consumers',
-                  value: server ? <Badge variant="light" color={server.slow_consumers > 0 ? 'warn' : 'gray'}>{server.slow_consumers > 0 ? `${formatNumber(server.slow_consumers)} since start` : 'none'}</Badge> : '—',
+                  value: server ? (
+                    server.slow_consumers > 0 ? (
+                      <Link to="/system" hash="slow-consumers" data-testid="slow-link">
+                        <Badge variant="light" color="warn" style={{ cursor: 'pointer' }}>{formatNumber(server.slow_consumers)} since start · who?</Badge>
+                      </Link>
+                    ) : (
+                      <Badge variant="light" color="gray">none</Badge>
+                    )
+                  ) : '—',
                 },
                 { label: 'JetStream API errors', value: sys.data?.jetstream ? `${formatNumber(sys.data.jetstream.api.errors)} of ${formatNumber(sys.data.jetstream.api.total)}` : '—' },
               ]}

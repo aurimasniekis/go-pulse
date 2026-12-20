@@ -34,6 +34,7 @@ import (
 	"github.com/aurimasniekis/go-pulse/internal/outbound"
 	"github.com/aurimasniekis/go-pulse/internal/query"
 	"github.com/aurimasniekis/go-pulse/internal/rollup"
+	"github.com/aurimasniekis/go-pulse/internal/slowconsumers"
 	"github.com/aurimasniekis/go-pulse/internal/states"
 	"github.com/aurimasniekis/go-pulse/internal/store"
 	"github.com/aurimasniekis/go-pulse/internal/streams"
@@ -58,6 +59,7 @@ type App struct {
 	JS         jetstream.JetStream
 	Sys        *sysapi.Client
 	Clients    *clients.Service
+	Slow       *slowconsumers.Tracker
 	Query      *query.Engine
 	Tail       *tail.Manager
 	Rollup     *rollup.Engine
@@ -152,6 +154,7 @@ func Start(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 	}
 	a.Sys = sysapi.New(a.SysConn)
 	a.Clients = clients.New(a.DB, a.Keys, a.Sys, log)
+	a.Slow = slowconsumers.New(a.Sys, a.slowResolver)
 	if pushed, err := a.Clients.Sync(ctx, false); err != nil {
 		return nil, fmt.Errorf("sync APP account: %w", err)
 	} else if pushed {
@@ -222,7 +225,7 @@ func Start(ctx context.Context, cfg *config.Config, log *slog.Logger) (*App, err
 	if err != nil {
 		return nil, err
 	}
-	deps := &api.Deps{Log: log, Version: Version, Profile: cfg.Profile, DB: a.DB, NC: a.AppConn, Bridge: a.BridgeConn, JS: a.JS, Sys: a.Sys,
+	deps := &api.Deps{Log: log, Version: Version, Commit: Commit, Slow: a.Slow, Profile: cfg.Profile, DB: a.DB, NC: a.AppConn, Bridge: a.BridgeConn, JS: a.JS, Sys: a.Sys,
 		Query: a.Query, Tail: a.Tail, Rollup: a.Rollup, Tokens: tokens.New(a.DB), Clients: a.Clients,
 		Hooks: hookSvc, Outbound: a.Outbound, StateKeys: stateKeys, States: a.StateEng, StateSvc: a.States, StatesPublic: cfg.StatesPublic, Users: userSvc, OIDC: oidcSvc, ReauthWindow: cfg.ReauthWindow,
 		PublicNATSURL: cfg.PublicNATSURL, PublicURL: cfg.PublicURL, CACertPEM: a.Keys.CACert, AdminHosts: cfg.AdminHosts, Ready: a.Ready,

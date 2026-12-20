@@ -32,6 +32,7 @@ hostname. The admin commands of the `pulse` CLI (`pulse clients`, `pulse streams
 | HTTP tokens for scripts and services that cannot speak NATS | [Clients and grants](/operators/clients#http-tokens) |
 | Look at events, streams, consumers, KV buckets and objects | [Streams, KV and objects](/operators/streams) |
 | Keep a current value derived from events and serve it over HTTP | [States](/operators/states) |
+| Delete events by subject, and know what a deletion leaves behind | [Deleting events](/operators/deleting-events) |
 | See who changed what | [Clients and grants](/operators/clients#audit-log) |
 | Receive webhooks from GitHub or Stripe, send events to your services | [Webhooks in and out](/clients/webhooks) |
 

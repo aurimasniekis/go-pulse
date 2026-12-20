@@ -1,7 +1,7 @@
 import { Badge, Button, Group, Menu, NumberInput, SegmentedControl, Select, TagsInput, Text, TextInput } from '@mantine/core'
 import { useHotkeys, useLocalStorage } from '@mantine/hooks'
 import { notifications } from '@mantine/notifications'
-import { IconChevronDown, IconDownload, IconKeyboard, IconRefresh, IconRepeat, IconSend } from '@tabler/icons-react'
+import { IconChevronDown, IconDownload, IconKeyboard, IconRefresh, IconRepeat, IconSend, IconTrash } from '@tabler/icons-react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { EventDTO } from '@/api/client'
@@ -15,6 +15,7 @@ import { Field } from '@/components/Field'
 import { FilterBar } from '@/components/FilterBar'
 import { PageHeader } from '@/components/PageHeader'
 import { PublishModal } from '@/components/PublishModal'
+import { DeleteEventsModal } from '@/components/DeleteEventsModal'
 import { ReplayModal } from '@/components/ReplayModal'
 import { RangePicker } from '@/components/RangePicker'
 import { SavedViewsMenu } from '@/components/SavedViewsMenu'
@@ -124,6 +125,7 @@ function Explorer() {
   const [publishing, setPublishing] = useState(false)
   const [density, setDensity] = useLocalStorage<Density>({ key: 'pulse.explorer.density', defaultValue: 'compact' })
   const [replaying, setReplaying] = useState(false)
+  const [deleting, setDeleting] = useState(false)
   const [exporting, setExporting] = useState<ExportFormat | null>(null)
   // Saved views live in pulsed, per user. Views an earlier version kept in this browser can be imported once.
   const savedViews = useExplorerViews()
@@ -205,6 +207,18 @@ function Explorer() {
             <Can perm="events.publish">
               <Button variant="default" leftSection={<IconSend size={14} />} onClick={() => setPublishing(true)}>
                 Publish event
+              </Button>
+            </Can>
+            <Can perm="events.delete">
+              <Button
+                variant="default"
+                color="danger"
+                leftSection={<IconTrash size={14} />}
+                onClick={() => setDeleting(true)}
+                disabled={stream !== 'EVENTS'}
+                title={stream !== 'EVENTS' ? 'Only EVENTS holds deletable events' : undefined}
+              >
+                Delete events…
               </Button>
             </Can>
             <Can perm="webhooks.replay">
@@ -366,6 +380,9 @@ function Explorer() {
         )}
       </div>
       <PublishModal opened={publishing} onClose={() => setPublishing(false)} />
+      <Can perm="events.delete">
+        <DeleteEventsModal opened={deleting} onClose={() => setDeleting(false)} filter={applied.subject?.length === 1 ? applied.subject[0] : ''} />
+      </Can>
       <Can perm="webhooks.replay">
         <ReplayModal opened={replaying} onClose={() => setReplaying(false)} query={applied} />
       </Can>

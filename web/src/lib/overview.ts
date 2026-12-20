@@ -246,6 +246,12 @@ export function fillPercent(bytes: number, maxBytes: number): number | undefined
   return Math.min(100, Math.max(0, (bytes / maxBytes) * 100))
 }
 
+/** "v0.2.2 (1a2b3c4)": the pulsed build, with its commit unless the version already carries it (git describe). */
+export function pulsedVersionText(s: { version: string; commit?: string } | undefined): string {
+  if (!s?.version) return '—'
+  return s.commit && !s.version.includes(s.commit) ? `${s.version} (${s.commit})` : s.version
+}
+
 /** "Standalone", "Cluster nats-1" and so on, from the server stats. */
 export function natsMode(s: Schemas['ServerStats'] | undefined): string {
   if (!s) return '—'

@@ -28,6 +28,7 @@ import (
 	"github.com/aurimasniekis/go-pulse/internal/outbound"
 	"github.com/aurimasniekis/go-pulse/internal/query"
 	"github.com/aurimasniekis/go-pulse/internal/rollup"
+	"github.com/aurimasniekis/go-pulse/internal/slowconsumers"
 	"github.com/aurimasniekis/go-pulse/internal/states"
 	"github.com/aurimasniekis/go-pulse/internal/store"
 	"github.com/aurimasniekis/go-pulse/internal/sysapi"
@@ -49,13 +50,17 @@ const AdminPrefix = "/api/admin/v1"
 type Deps struct {
 	Log     *slog.Logger
 	Version string
+	// Commit is the short git commit the binary was built from ("" when unknown).
+	Commit  string
 	Profile string
 	DB      *store.DB
 	NC      *nats.Conn
 	// Bridge is the request bridge's own APP connection, with natsauth.BridgeInboxPrefix as its inbox prefix (ADR-0044).
-	Bridge  *nats.Conn
-	JS      jetstream.JetStream
-	Sys     *sysapi.Client
+	Bridge *nats.Conn
+	JS     jetstream.JetStream
+	Sys    *sysapi.Client
+	// Slow names the connections the NATS server closed as slow consumers; nil serves an empty list.
+	Slow    *slowconsumers.Tracker
 	Query   *query.Engine
 	Tail    *tail.Manager
 	Rollup  *rollup.Engine
@@ -186,6 +191,7 @@ func NewAdminAPI(mux *http.ServeMux, d *Deps) huma.API {
 	registerCertificates(api, d)
 	registerStreams(api, d)
 	registerEvents(api, d)
+	registerEventsDelete(api, d)
 	registerViews(api, d)
 	registerExport(api, d)
 	registerRollups(api, d)
@@ -199,6 +205,7 @@ func NewAdminAPI(mux *http.ServeMux, d *Deps) huma.API {
 	registerKV(api, d)
 	registerConfig(api, d)
 	registerConnections(api, d)
+	registerSlowConsumers(api, d)
 	registerStates(api, d)
 	registerStateAdmin(api, d)
 	registerMCPApps(api, d)
@@ -228,6 +235,7 @@ func (d *Deps) adminHandler(l listener) http.Handler {
 // SystemInfo is the dashboard header/status payload.
 type SystemInfo struct {
 	Version string `json:"version"`
+	Commit  string `json:"commit,omitempty" doc:"Short git commit pulsed was built from; absent for builds without it"`
 	Profile string `json:"profile"`
 	Ready   bool   `json:"ready"`
 	NATS    struct {
@@ -270,6 +278,7 @@ type ServerStats struct {
 	InBytes       int64          `json:"in_bytes"`
 	OutBytes      int64          `json:"out_bytes"`
 	SlowConsumers int64          `json:"slow_consumers"`
+	SlowByKind    SlowByKind     `json:"slow_consumers_by_kind" doc:"slow_consumers split by connection kind"`
 	MaxPayload    int            `json:"max_payload"`
 	ConfigLoaded  time.Time      `json:"config_load_time"`
 	TLSRequired   bool           `json:"tls_required" doc:"Client connections must use TLS"`
@@ -280,6 +289,14 @@ type ServerStats struct {
 	Cluster       *ListenerStats `json:"cluster,omitempty" doc:"The cluster listener; absent when clustering is off"`
 	Leaf          *ListenerStats `json:"leaf,omitempty" doc:"The leaf node listener; absent when it is off"`
 	JSDomain      string         `json:"jetstream_domain,omitempty" doc:"JetStream domain; empty when none is set"`
+}
+
+// SlowByKind is the server's slow consumer count per connection kind (VARZ slow_consumer_stats).
+type SlowByKind struct {
+	Clients  uint64 `json:"clients"`
+	Routes   uint64 `json:"routes"`
+	Gateways uint64 `json:"gateways"`
+	Leafs    uint64 `json:"leafs"`
 }
 
 // ListenerStats is the TLS posture of a cluster or leaf node listener.
@@ -293,7 +310,7 @@ type ListenerStats struct {
 func serverStats(v *sysapi.Varz) *ServerStats {
 	s := &ServerStats{Start: v.Start, Uptime: v.Uptime, Go: v.GoVersion, Mem: v.Mem, CPU: v.CPU, Cores: v.Cores,
 		Connections: v.Connections, TotalConns: v.TotalConns, Subscriptions: v.Subscriptions, InMsgs: v.InMsgs, OutMsgs: v.OutMsgs,
-		InBytes: v.InBytes, OutBytes: v.OutBytes, SlowConsumers: v.SlowConsumers, MaxPayload: v.MaxPayload, ConfigLoaded: v.ConfigLoadTime,
+		InBytes: v.InBytes, OutBytes: v.OutBytes, SlowConsumers: v.SlowConsumers, SlowByKind: SlowByKind{Clients: v.SlowConsumerStats.Clients, Routes: v.SlowConsumerStats.Routes, Gateways: v.SlowConsumerStats.Gateways, Leafs: v.SlowConsumerStats.Leafs}, MaxPayload: v.MaxPayload, ConfigLoaded: v.ConfigLoadTime,
 		TLSRequired: v.TLSRequired, TLSVerify: v.TLSVerify, MaxConns: v.MaxConn, Routes: v.Routes, LeafNodes: v.Leafs}
 	if c := v.Cluster; c.Name != "" || c.Port != 0 {
 		s.Cluster = &ListenerStats{Name: c.Name, Port: c.Port, TLSRequired: c.TLSRequired, TLSVerify: c.TLSVerify}
@@ -324,7 +341,7 @@ func registerSystem(api huma.API, d *Deps) {
 	}, func(ctx context.Context, _ *struct{}) (*struct{ Body SystemInfo }, error) {
 		out := &struct{ Body SystemInfo }{}
 		b := &out.Body
-		b.Version, b.Profile = d.Version, d.Profile
+		b.Version, b.Commit, b.Profile = d.Version, d.Commit, d.Profile
 		b.Connect.NATSURL, b.Connect.PublicURL, b.Connect.CACert = d.PublicNATSURL, d.PublicURL, d.CACertPEM
 		if d.Ready != nil {
 			b.Ready = d.Ready()

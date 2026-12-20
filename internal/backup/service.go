@@ -103,6 +103,9 @@ type StreamStats struct {
 	LastSeq  uint64 `json:"last_seq"`
 }
 
+// busyRetry is how long a scheduled backup waits before trying again while the lock is held.
+var busyRetry = 5 * time.Minute
+
 // ErrBusy means another backup, prune or restore is running.
 var ErrBusy = errors.New("a backup or restore is already running")
 
@@ -117,6 +120,15 @@ func (s *Service) lock(what string) error {
 func (s *Service) unlock() {
 	s.running.Store("")
 	s.mu.Unlock()
+}
+
+// Hold takes the lock that keeps backups, prunes and restores apart, for another operation that must not overlap
+// them (deleting events). It returns ErrBusy while one runs; Running reports what as the operation.
+func (s *Service) Hold(what string) (release func(), err error) {
+	if err := s.lock(what); err != nil {
+		return nil, err
+	}
+	return s.unlock, nil
 }
 
 // Running names the operation in progress ("" when idle).
@@ -139,8 +151,22 @@ func (s *Service) Run(ctx context.Context) {
 			return
 		case <-time.After(time.Until(next)):
 		}
-		if _, err := s.Backup(ctx, "schedule"); err != nil {
-			s.o.Log.Error("backup failed", "err", err)
+		for {
+			_, err := s.Backup(ctx, "schedule")
+			if err == nil {
+				break
+			}
+			if !errors.Is(err, ErrBusy) {
+				s.o.Log.Error("backup failed", "err", err)
+				break
+			}
+			// An event deletion, prune or restore holds the lock: try again shortly instead of skipping a day.
+			s.o.Log.Warn("scheduled backup waits: another operation is running", "retry_in", busyRetry)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(busyRetry):
+			}
 		}
 	}
 }

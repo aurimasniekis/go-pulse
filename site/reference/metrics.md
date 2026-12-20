@@ -32,6 +32,7 @@ The public listener has its own liveness routes, `GET /healthz` and `GET /api/v1
 | `pulse_outbound_deliveries_total` | counter | `outcome`: `delivered`, `retry`, `dead`, `manual`, `test` |
 | `pulse_alerts_firing` | gauge | `severity` |
 | `pulse_alert_transitions_total` | counter | `rule`, `state`: `firing`, `resolved` |
+| `pulse_slow_consumer_disconnects_total` | counter | `client`: the Pulse client's **name** (a rename starts a new series; a deleted client, or a connection that is not a Pulse client, counts as `other`). pulsed reads the server's closed connection list whenever the VARZ slow consumer total grew (checked every alert evaluation tick, whether or not the `slow_consumers` rule is enabled), so a disconnect is counted within one interval. Bounded: only the newest 200 slow-consumer closes within the last 2048 closed connections are looked at per read, and closes from before pulsed started are not counted |
 | `pulse_notifications_total` | counter | `notifier`, `result`: `sent`, `failed`, `suppressed` |
 | `pulse_certificate_not_after_timestamp_seconds` | gauge | `certificate` |
 | `pulse_acme_attempts_total` | counter | `result`: `ok`, `error` |
