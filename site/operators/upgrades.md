@@ -34,6 +34,10 @@ provenance. The [GitHub releases](https://github.com/aurimasniekis/go-pulse/rele
   from the Subjects page or the Explorer. It needs a recent sign-in and a second factor, and every deletion is audited.
   Earlier backups still hold deleted events; see [Deleting events](/operators/deleting-events) for what a deletion
   does and does not remove.
+- **New metric.** `pulse_slow_consumer_disconnects_total{client}` counts slow-consumer disconnects by Pulse client
+  (`other` for connections that are not Pulse clients); see [monitoring](/operators/monitoring).
+- **New endpoint.** `GET /system/slow-consumers` (`system.read`) returns the slow consumer count by kind and the recent
+  slow-consumer disconnects.
 
 ## Upgrading to 0.2.2
 
