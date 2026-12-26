@@ -330,8 +330,129 @@ func gate(t *testing.T, target string) (addr string, accepted <-chan struct{}, o
 	return l.Addr().String(), seen, open
 }
 
+// flakyProxy forwards to target. After breakIt it drops its connections and answers each new one with an INFO that
+// allows no payload, then closes it; attempts gets a value for each of those. After mend it forwards again.
+func flakyProxy(t *testing.T, target string) (addr string, breakIt, mend func(), attempts <-chan struct{}) {
+	t.Helper()
+	l, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var (
+		mu     sync.Mutex
+		broken bool
+		conns  []net.Conn
+		wg     sync.WaitGroup
+	)
+	seen := make(chan struct{}, 8)
+	drop := func() {
+		for _, c := range conns {
+			_ = c.Close()
+		}
+		conns = nil
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			in, err := l.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			if broken {
+				_, _ = io.WriteString(in, "INFO {\"headers\":true,\"max_payload\":0}\r\n")
+				_ = in.Close()
+				select {
+				case seen <- struct{}{}:
+				default:
+				}
+				mu.Unlock()
+				continue
+			}
+			out, err := (&net.Dialer{}).DialContext(context.Background(), "tcp", target)
+			if err != nil {
+				_ = in.Close()
+				mu.Unlock()
+				continue
+			}
+			conns = append(conns, in, out)
+			mu.Unlock()
+			for _, p := range [][2]net.Conn{{in, out}, {out, in}} {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					_, _ = io.Copy(p[0], p[1])
+					_ = p[0].Close()
+					_ = p[1].Close()
+				}()
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		_ = l.Close()
+		mu.Lock()
+		drop()
+		mu.Unlock()
+		wg.Wait()
+	})
+	set := func(v bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		broken = v
+		if v {
+			drop()
+		}
+	}
+	return l.Addr().String(), func() { set(true) }, func() { set(false) }, seen
+}
+
+func TestPublishStaleMaxPayload(t *testing.T) {
+	s := startServer(t)
+	addr, breakIt, mend, attempts := flakyProxy(t, s.srv.Addr().String())
+	c, err := pulseoutbox.Connect(context.Background(), "nats://"+addr, pulse.WithCreds(s.creds(t)),
+		pulse.WithNATSOptions(nats.ReconnectWait(10*time.Millisecond), nats.ReconnectJitter(0, 0)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	breakIt()
+	// By the second attempt the client has read the INFO of the first.
+	<-attempts
+	<-attempts
+	err = c.Publish(ctx, message("evt_stale"))
+	checkPermanent(t, err, false, natsoutbox.ErrNotConnected)
+	if errors.Is(err, nats.ErrMaxPayload) {
+		t.Errorf("the error still says max_payload: %v", err)
+	}
+
+	mend()
+	eventually(t, "the reconnect", c.Connected)
+	if err := c.Publish(ctx, message("evt_stale")); err != nil {
+		t.Fatal(err)
+	}
+	if n := s.count(t); n != 1 {
+		t.Fatalf("stored %d messages", n)
+	}
+
+	large := message("evt_large")
+	large.Payload = make([]byte, maxPayload+1)
+	checkPermanent(t, c.Publish(ctx, large), true, natsoutbox.ErrPayloadTooLarge)
+}
+
 func TestConnectContext(t *testing.T) {
 	s := startServer(t)
+
+	t.Run("nil options are skipped", func(t *testing.T) {
+		c, err := pulseoutbox.Connect(context.Background(), s.srv.ClientURL(), nil, pulse.WithCreds(s.creds(t)), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.Close()
+	})
 
 	t.Run("already ended", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())

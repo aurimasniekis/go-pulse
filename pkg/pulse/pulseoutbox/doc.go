@@ -23,8 +23,11 @@
 //     through an outbox message.
 //
 // An empty value of content-type, ce-source or ce-time is the same as leaving the header out. Every other header is
-// sent as it is. A header name that is not an HTTP token, a value with a line break or NUL, and two spellings of one
-// envelope field are permanent errors.
+// sent under its own name with its value, except that nats.go trims white space around the value. Other Nats-* headers
+// therefore act on the stream: a publish asking for a feature the stream refuses comes back as a temporary error, which
+// the relay retries until its limit, and on a stream that allows rollups Nats-Rollup deletes history. A header name
+// that is not an HTTP token, a value with a line break or NUL, and two spellings of one envelope field are permanent
+// errors.
 //
 // # What to expect
 //
@@ -43,6 +46,10 @@
 // ([natsoutbox.ErrInvalidMessage]) and a message above max_payload or the stream's max_msg_size
 // ([natsoutbox.ErrPayloadTooLarge]). Timeouts, no stream, a full stream, a lost connection, permissions and unknown
 // errors are temporary. errors.Is reaches the causes.
+//
+// While the connection is not up, a publish fails at once with a temporary [natsoutbox.ErrNotConnected]. The client's
+// own max_payload refusal is permanent only if the connection stayed up, because the limit it checks while reconnecting
+// can be stale.
 //
 // Errors never carry credentials. An error whose text would is replaced by one with a redacted text that still
 // answers errors.Is, but that cannot be unwrapped.

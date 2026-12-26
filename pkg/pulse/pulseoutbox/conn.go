@@ -42,6 +42,9 @@ func New(client *pulse.Client) *Conn { return &Conn{client: client} }
 // Connect dials url with pulse.Connect and returns a connection that owns the client. It returns when ctx ends, and a
 // connection that comes up after that is closed. ctx bounds the dial only: the connection is not tied to it.
 //
+// Nil options are skipped. After ctx has ended the dial can still be running, so do not change or wipe what the options
+// hold (the bytes given to pulse.WithCreds) after that.
+//
 // The result is a natsoutbox.Conn, so it can be returned from the dial function of natsoutbox.NewSwitch as it is: on
 // an error it is nil, never a nil *Conn.
 func Connect(ctx context.Context, url string, opts ...pulse.Option) (natsoutbox.Conn, error) {
@@ -53,7 +56,7 @@ func Connect(ctx context.Context, url string, opts ...pulse.Option) (natsoutbox.
 		err    error
 	}
 	done := make(chan result, 1)
-	opts = slices.Clone(opts)
+	opts = slices.DeleteFunc(slices.Clone(opts), func(o pulse.Option) bool { return o == nil })
 	go func() {
 		c, err := pulse.Connect(url, opts...)
 		done <- result{c, err}
@@ -76,12 +79,26 @@ func Connect(ctx context.Context, url string, opts ...pulse.Option) (natsoutbox.
 
 // Publish sends m as an event and returns nil once the stream has stored it, or already had it (a duplicate by ID).
 // The package documentation says how the fields of m are mapped and which errors are permanent. m is not changed.
+//
+// While the connection is not up, it returns a temporary error at once instead of leaving the message in the client's
+// reconnect buffer.
 func (c *Conn) Publish(ctx context.Context, m outbox.Message) error {
 	opts, err := publishOptions(m)
 	if err != nil {
 		return publishError(err)
 	}
+	nc := c.client.Conn()
+	// Read before the state: an unchanged count afterwards means the connection was not replaced in between.
+	reconnects := nc.Stats().Reconnects
+	if !nc.IsConnected() {
+		return notConnected(nc)
+	}
 	if _, err := c.client.Publish(ctx, m.Subject, m.Type, m.Payload, opts...); err != nil {
+		// nats.go checks the size against the last INFO it read, which while reconnecting can be stale or from a
+		// server that never became the connection. Its refusal counts only if the connection stayed up.
+		if errors.Is(err, nats.ErrMaxPayload) && (!nc.IsConnected() || nc.Stats().Reconnects != reconnects) {
+			return notConnected(nc)
+		}
 		return publishError(err)
 	}
 	return nil
@@ -92,13 +109,27 @@ func (c *Conn) Publish(ctx context.Context, m outbox.Message) error {
 func (c *Conn) Connected() bool { return c.client.Conn().IsConnected() }
 
 // Close closes the client as [pulse.Client.Close] does: it drains a connection the client owns and leaves any other
-// open. It waits until a draining connection has closed. It may be called more than once.
+// open. It may be called more than once.
+//
+// It waits until a draining connection has closed: normally milliseconds, but by default up to about 35 seconds (the 30
+// second drain timeout, settable with nats.DrainTimeout, and a 5 second flush). Switch.Close and Switch.Disable of
+// natsoutbox wait for it.
 func (c *Conn) Close() {
 	nc := c.client.Conn()
 	c.client.Close()
 	for nc.IsDraining() {
 		time.Sleep(drainPoll)
 	}
+}
+
+// notConnected is the temporary error of a publish without a connection. It must not wrap nats.ErrMaxPayload, which
+// natsoutbox.IsPermanent takes as permanent.
+func notConnected(nc *nats.Conn) error {
+	cause := nats.ErrDisconnected
+	if nc.IsClosed() {
+		cause = nats.ErrConnectionClosed
+	}
+	return fmt.Errorf("pulseoutbox: publish: %w: %w", natsoutbox.ErrNotConnected, cause)
 }
 
 func invalid(format string, args ...any) error {
