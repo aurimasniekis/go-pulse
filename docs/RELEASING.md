@@ -88,6 +88,24 @@ race tests, builds and scans the image, pushes it to Docker Hub and GHCR, and cr
 
 11. **After the release**, add an empty `## [Unreleased]` section to the CHANGELOG if it is missing.
 
+## The `pulseoutbox` module
+
+[`pkg/pulse/pulseoutbox`](../pkg/pulse/pulseoutbox) is a Go module of its own (ADR-0057), released apart from Pulse:
+a `v*` tag does not release it, and its tag starts no workflow. It requires a released go-pulse, so a change that needs
+new SDK code waits for the Pulse release that has it. Commit no `replace` directive and no `go.work`.
+
+1. In a PR into `main`, add the version's section to [its changelog](../pkg/pulse/pulseoutbox/CHANGELOG.md) and, if
+   wanted, raise the required go-pulse version. CI lints, tests and scans the module along with the root.
+2. Tag the merge commit, once CI on `main` is green. The tag carries the module's directory:
+
+   ```sh
+   git tag -a pkg/pulse/pulseoutbox/vX.Y.Z -m "pulseoutbox vX.Y.Z"
+   git push origin pkg/pulse/pulseoutbox/vX.Y.Z
+   ```
+
+3. Check that it resolves: `go list -m github.com/aurimasniekis/go-pulse/pkg/pulse/pulseoutbox@vX.Y.Z`. Never move or
+   reuse a published tag.
+
 ## If something goes wrong
 
 - **The workflow fails before publishing** (tests, Trivy): fix on `main`, delete the tag

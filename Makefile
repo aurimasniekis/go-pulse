@@ -1,10 +1,12 @@
 SHELL        := /usr/bin/env bash
 GO           ?= go
-VERSION      ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+VERSION      ?= $(shell git describe --tags --match 'v*' --always --dirty 2>/dev/null || echo dev)
 COMMIT       ?= $(shell git rev-parse --short HEAD 2>/dev/null)
 PKG          := github.com/aurimasniekis/go-pulse
 GO_LDFLAGS   := -s -w -X $(PKG)/internal/app.Version=$(VERSION) -X $(PKG)/internal/app.Commit=$(COMMIT)
 IMAGE        ?= pulsed:local
+# Nested Go modules: ./... in the root skips them, so vet, race, lint and vuln run in each (docs/RELEASING.md).
+MODULES      := pkg/pulse/pulseoutbox
 GITLEAKS     ?= $(GO) run github.com/zricethezav/gitleaks/v8@v8.30.1
 GOVULNCHECK  ?= $(GO) run golang.org/x/vuln/cmd/govulncheck@v1.9.0
 DEV          := docker compose -f deploy/compose.dev.yaml -p pulse-dev
@@ -40,11 +42,13 @@ api: ## Regenerate api/*.openapi.json and the UI's TypeScript types
 
 vet: ## go vet
 	$(GO) vet ./...
+	@set -e; for m in $(MODULES); do echo "go vet ($$m)"; (cd $$m && $(GO) vet ./...); done
 
 test: vet race ## go vet + race tests (embedded nats-server)
 
 race: ## Go tests with the race detector
 	$(GO) test -race -count=1 ./...
+	@set -e; for m in $(MODULES); do echo "go test -race ($$m)"; (cd $$m && $(GO) test -race -count=1 ./...); done
 
 test-cost: ## Timing gates without -race: the cost model's budget attacks, calibration and fuzz seeds against the real 50 ms bound (x3), the States tick latency (p99 < 100 ms)
 	$(GO) test -count=3 -run 'TestBuiltinsEndByBudget|TestCostCalibration|TestEstimateCalibration|TestRegexBound|TestRegexCompileCost|FuzzEval' ./internal/states/expr/
@@ -55,9 +59,11 @@ fuzz: ## Fuzz the state expression sandbox for 30 s (each evaluation must stay u
 
 lint: ## golangci-lint
 	golangci-lint run ./...
+	@set -e; for m in $(MODULES); do echo "golangci-lint ($$m)"; (cd $$m && golangci-lint run ./...); done
 
 vuln: ## govulncheck
 	$(GOVULNCHECK) ./...
+	@set -e; for m in $(MODULES); do echo "govulncheck ($$m)"; (cd $$m && $(GOVULNCHECK) ./...); done
 
 secrets: ## gitleaks over the git history (ignores user git config: forced colour breaks its parser)
 	GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 $(GITLEAKS) git --redact --config .gitleaks.toml .
