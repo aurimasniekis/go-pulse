@@ -1309,6 +1309,26 @@ Threat: an administrator, or a stolen administrator session with a fresh second 
 Mitigated by the role, step-up with MFA, the typed confirmation, the `all_events` guard, the audit record and backups
 (deleted events stay in earlier backups).
 
+### ADR-0057 — `pulseoutbox`, an outbox adapter in a nested Go module
+
+Status: accepted (implementor, 2026-12-26; another project's request). New requirement PL-SDK-008.
+
+`pkg/pulse/pulseoutbox` makes a `pulse.Client` a `natsoutbox.Conn` (github.com/aurimasniekis/go-x). It is a module of its
+own because natsoutbox would raise the versions of nats-server and other modules in the root `go.mod`, which `pulsed`
+is built from. It requires a released go-pulse, has no `replace` directive or `go.work`, and is tagged
+`pkg/pulse/pulseoutbox/vX.Y.Z`, apart from the `v*` server releases. Root `./...` skips it, so the Makefile and CI run
+lint, vet, race tests and govulncheck in it too; `make build` now describes the version from `v*` tags only.
+
+**Mapping.** The package documentation is the reference. The choices it makes: a payload that is valid JSON is
+`application/json` unless a `content-type` header says otherwise; a `ce-time` header that is not RFC 3339 is a
+permanent error rather than silently replaced by the publish time; an empty message ID is a permanent error, as a
+random one would defeat de-duplication; `Nats-Msg-Id` and `ce-type` headers are ignored; `pulse-blob*` headers are a
+permanent error, as an outbox message carries no checked blob reference.
+
+**Secrets.** Errors whose text holds credentials are replaced by a redacted stand-in that answers `errors.Is` but has
+no `Unwrap` or `As`. A connect error for a URL with user info keeps none of the original text, because URL parse and
+dial errors quote parts of a password that no pattern recognizes.
+
 ## 2. Open review items
 
 | ID | Item | Default until decided |

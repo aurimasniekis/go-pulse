@@ -409,6 +409,7 @@ E browser E2E · C CI/static check · S spike/perf · R restore drill · X exter
 - [x] `PL-SDK-005` Interop e2e — M13 — ✅ tested: make test-sdk-interop (Go publishes 6 envelope shapes incl. a blob; Python/TS replay identically, resume durables, publish events + blobs Go reads); browser via /ws in e2e
 - [x] `PL-SDK-006` CLI — M2/M13 — ✅ tested: `context`, `pub`, `sub --since/--seq/--new/--durable/--json`, `tail`, `req` (cmd/pulse); `streams`, `clients ls|create|rotate|revoke`, `backup ls|run|restore` via the admin API (cmd/pulse TestClientsCreateAndAdminErrors; exercised against the dev stack)
 - [x] `PL-SDK-007` Inbox prefix — M2/M13 — ✅ tested: pkg/pulse (inbox prefix from creds tag; client permissions only allow _INBOX_<id>); Python and TS derive it from the creds and run within the scoped grants in TestInterop
+- [x] `PL-SDK-008` Outbox adapter — ADR-0057 — ✅ tested: pkg/pulse/pulseoutbox against an in-process nats-server (mapping, permanent and temporary errors, redaction, Connect and ctx, Close/Connected, Switch); not yet tagged or used against a live deployment
 
 #### PL-OPS — Packaging and operations
 

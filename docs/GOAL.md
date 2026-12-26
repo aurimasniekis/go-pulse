@@ -401,6 +401,7 @@ Requirement IDs are stable: `PL-<AREA>-NNN`. They are never reused or renumbered
 | PL-SDK-005 | **Interop e2e.** Go publishes; Python, TS-node and TS-browser (via `/ws`) replay with `since` and see identical events. |
 | PL-SDK-006 | **CLI.** `pulse` with `context` (add/use/list, stored creds paths), `pub`, `sub --since/--seq/--durable`, `req`, `streams`, `tail`, `clients` (admin API via tunnel), `backup`/`restore`. |
 | PL-SDK-007 | **Inbox prefix.** SDKs use the per-client inbox prefix `_INBOX_<client-id>` from the creds metadata. |
+| PL-SDK-008 | **Outbox adapter.** `pkg/pulse/pulseoutbox`, a Go module of its own, makes a Go SDK client a go-x `natsoutbox.Conn`: message ID, type and envelope headers map to the envelope, errors a resend cannot fix are permanent, and no error carries credentials (ADR-0057). |
 
 ### PL-OPS — Packaging and operations
 

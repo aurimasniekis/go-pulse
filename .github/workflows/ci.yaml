@@ -32,6 +32,11 @@ jobs:
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.15.0
+      - name: golangci-lint (pkg/pulse/pulseoutbox, a module of its own)
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+          working-directory: pkg/pulse/pulseoutbox
       - name: vet and race tests
         run: make test
       - name: cost model gate (no -race, unscaled 50 ms bound)

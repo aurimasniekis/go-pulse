@@ -121,6 +121,32 @@ name.
 | `Extra` | Other headers (`nats.Header`). |
 | `Stream`, `Sequence`, `StreamTime` | Where and when NATS stored it. |
 
+## Transactional outbox
+
+[`pkg/pulse/pulseoutbox`](https://github.com/aurimasniekis/go-pulse/tree/main/pkg/pulse/pulseoutbox) makes a client a
+`natsoutbox.Conn` of [go-x natsoutbox](https://pkg.go.dev/github.com/aurimasniekis/go-x/natsoutbox), so an application
+with a [transactional outbox](https://pkg.go.dev/github.com/aurimasniekis/go-x/outbox) can relay it to Pulse. It is a
+module of its own, with its own versions:
+
+```sh
+go get github.com/aurimasniekis/go-pulse/pkg/pulse/pulseoutbox
+```
+
+```go
+sw, err := natsoutbox.NewSwitch(func(ctx context.Context, s Settings) (natsoutbox.Conn, error) {
+	return pulseoutbox.Connect(ctx, s.URL, pulse.WithCreds(s.Creds), pulse.WithSource("shop"))
+})
+```
+
+`pulseoutbox.New(client)` wraps a client you already have. A message's subject, ID, type and payload become the
+event's subject, ID, `ce-type` and data. The headers `content-type`, `ce-source` and `ce-time` set those envelope
+fields; the [package documentation](https://pkg.go.dev/github.com/aurimasniekis/go-pulse/pkg/pulse/pulseoutbox) lists
+the rest of the mapping and which errors are permanent. Keep in mind:
+
+- De-duplication lasts 2 minutes. A later relay retry can store the event again, so consumers must tolerate repeats.
+- Without a `ce-time` header the event time is the time of the publish, not of the enqueue.
+- A publish the client has no grant for shows up as a timeout and is retried.
+
 ## Request/reply
 
 ```go
